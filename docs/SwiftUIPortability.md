@@ -2,15 +2,25 @@
 
 `SwiftUIPortability` adds the Foundation API that Apple platforms have and swift-corelibs-foundation lacks, so code
 written for Apple platforms builds on Linux, Windows and Android: the Trash, the user's well-known folders, file
-bookmarks, file coordination, item providers, and a few types SwiftUI's API mentions. It also has two tools for
-things Foundation does badly off Apple platforms: `ChildProcess` (Windows, Linux) and `DirectoryWatcher` (Linux).
+bookmarks, file coordination, item providers, `String(localized:)`, and a few types SwiftUI's API mentions. It also
+has two tools for things Foundation does badly off Apple platforms: `ChildProcess` (Windows, Linux) and
+`DirectoryWatcher` (Linux).
 
-`import SwiftUI` re-exports it. Libraries that don't import SwiftUI depend on the product directly. On Apple
-platforms the module is empty (and the product isn't defined), so code calls the same names there and gets Apple's.
+<!-- platforms: linux windows android=partial -->
+
+## Purpose
+
+Code calls the same names on every platform. On macOS and iOS the app gets Apple's Foundation: the module is empty
+there, and the product isn't defined. Off Apple platforms `import SwiftUI` re-exports it (and it re-exports the
+`CoreGraphics` stand-in); libraries that don't import SwiftUI depend on the product directly.
+
+It fills gaps; it doesn't emulate what the platform can't do. A bookmark is a path, there is no iCloud, and file
+coordination doesn't reach other processes.
 
 ## Getting started
 
-Add it only for builds off Apple platforms (see [SwiftUI](SwiftUI.md#adding-the-package)):
+Add it only for builds off Apple platforms, in the `if offApple` branch that [SwiftUI](SwiftUI.md#adding-the-package)
+shows:
 
 ```swift
 .package(url: "https://github.com/v57/SwiftUI.git", branch: "main")
@@ -55,6 +65,9 @@ let status = git.waitUntilExit()
 - `NSItemProvider` (with `register(_:)` and `loadTransferable(type:completionHandler:)` for `Transferable` types),
   `NSUserActivity`, `FileWrapper`, `InlinePresentationIntent` and the `inlinePresentationIntent` attributed-string
   key (Markdown attributed strings).
+- `String(localized:table:bundle:locale:comment:)`, `String(localized:defaultValue:table:bundle:locale:comment:)` and
+  `String.LocalizationValue`: keys are Foundation's (an interpolation becomes its format specifier, so `"Open \(name)"`
+  is the key `"Open %@"`), looked up in the bundle's strings, or through the lookup SwiftUI installs at launch.
 - `setenv` and `unsetenv` on Windows, whose C runtime lacks them.
 
 **ChildProcess** (Windows, Linux)
@@ -77,7 +90,8 @@ Watches folder trees with inotify, as FSEvents streams do on macOS.
 
 - `DirectoryWatcher(paths:fileEvents:latency:queue:handler:)`: nil when inotify can't be used. Adds every folder
   below the roots and each folder made or moved in later (symbolic links aren't followed), and hands the changes
-  gathered over `latency` seconds to `handler` on `queue`.
+  gathered over `latency` seconds (0.3 by default) to `handler` on `queue`. With `fileEvents: false` a change names the
+  folder whose items changed, as an FSEvents stream without its file-events flag does.
 - `Change`: `path`, `structural` (created, removed or renamed), `rescan` (events were dropped; everything under
   `path` may have changed).
 - `stop()`: no handler call is scheduled after it returns.
@@ -92,9 +106,14 @@ Watches folder trees with inotify, as FSEvents streams do on macOS.
 ## Testing
 
 `CompatTests` (built on Linux and Windows) cover `ChildProcess` (exit codes, input, children side by side,
-terminating a group on Linux; argument quoting on Windows) and `DirectoryWatcher`:
+terminating a group on Linux; argument quoting on Windows), `DirectoryWatcher` and `String(localized:)`:
 
 ```bash
 swift test --filter ChildProcessTests
 swift test --filter DirectoryWatcherTests
+swift test --filter LocalizedStringTests
 ```
+
+## Related
+
+- [SwiftUI](SwiftUI.md): re-exports this module off Apple platforms, and shows how to add stand-ins only there.

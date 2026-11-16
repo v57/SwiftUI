@@ -74,7 +74,7 @@ against both Apple SwiftUI and this SwiftUI):
   fills), shapes (trim, inset, stroke styles, transforms), opacity/clip/shadow/scale/rotation.
 
 Not implemented by design: shaders, blur and compositing filters, Apple-only views (Maps, Photos,
-ShareLink, ...). SwiftData is a stand-in off Apple platforms (`@Model`, containers and contexts over a JSON file;
+...). SwiftData is a stand-in off Apple platforms (`@Model`, containers and contexts over a JSON file;
 `@Query` through SwiftUI), below.
 
 ## Libraries

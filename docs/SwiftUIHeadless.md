@@ -5,11 +5,19 @@ buttons, type into its fields and read what it shows. Updates run only when the 
 fixed metrics (0.5 × the point size per character, 1.2 × the point size per line), so the results are the same on
 every machine and platform. This package's own core and parity tests run on it.
 
+<!-- platforms: macos linux windows android=partial -->
+
+## Purpose
+
+It is for unit tests of views: what a view shows, how it reacts to input, and how much update work it does.
+
 It is not a renderer: nothing is drawn, and each rendered view is a `HeadlessView` with a frame and its content. It
 hosts views of this SwiftUI only, so a test target that uses it builds against this package, not Apple's
 SwiftUI (see [SwiftUI](SwiftUI.md#adding-the-package)).
 
 ## Getting started
+
+Add the package and both products to the test target:
 
 ```swift
 .package(url: "https://github.com/v57/SwiftUI.git", branch: "main")
@@ -101,4 +109,9 @@ depend on the platform backend; a test that imports `SwiftUI` still links the ba
 
 The package's own suites use it: `swift test --filter SwiftUICoreTests` (behaviour, layout isolation, presentations,
 animations) and `swift test --filter ParityTests` (update counts compared with Apple's SwiftUI, see
-[PARITY.md](PARITY.md)). `Tests/SwiftUICoreTests` is the best source of examples.
+[SwiftUI](SwiftUI.md#testing)). `Tests/SwiftUICoreTests` is the best source of examples.
+
+## Related
+
+- [SwiftUI](SwiftUI.md): the views it hosts, and the package's test commands.
+- [SwiftUICharts](SwiftUICharts.md): charts are views, tested the same way.

@@ -1,12 +1,19 @@
 # SQLite3
 
 Off Apple platforms the `SQLite3` product stands in for Apple's `SQLite3` module: the SQLite C API, so code that
-writes `import SQLite3` builds unchanged on Linux, Windows and Android. It is the plain C API, not a Swift wrapper.
+writes `import SQLite3` builds unchanged on Linux, Windows and Android.
+
+<!-- platforms: linux windows=partial android=partial -->
+
+## Purpose
+
+It gives code that calls SQLite through Apple's module the same module elsewhere. On macOS and iOS the app gets the
+SDK's `SQLite3`: the product isn't defined there. It is the plain C API, not a Swift wrapper.
 
 ## Getting started
 
-Add it only for builds off Apple platforms (see [SwiftUI](SwiftUI.md#adding-the-package); the product is only
-defined there):
+Add it only for builds off Apple platforms, in the `if offApple` branch that [SwiftUI](SwiftUI.md#adding-the-package)
+shows:
 
 ```swift
 .package(url: "https://github.com/v57/SwiftUI.git", branch: "main")
@@ -50,3 +57,7 @@ documentation.
 ```bash
 swift test --filter StandInFrameworkTests
 ```
+
+## Related
+
+- [SwiftUI](SwiftUI.md#adding-the-package): adding a stand-in only off Apple platforms.

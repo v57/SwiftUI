@@ -5,8 +5,10 @@ the same update semantics, and a backend per platform: AppKit on macOS, GTK 3 on
 Android views on Android. An app writes `import SwiftUI` as it would on a Mac, and the same source builds against
 Apple's framework on Apple platforms and against this package elsewhere.
 
-It is not a port of every Apple framework. Apple-only views (Maps, Photos, `ShareLink`, ...), shaders, blur and
-compositing filters are left out by design, and there is no UIKit backend: on iOS and iPadOS an app uses Apple's
+<!-- platforms: macos linux windows android=partial -->
+
+It is not a port of every Apple framework. Apple-only views (Maps, Photos, ...), shaders, blur and compositing
+filters are left out by design, and there is no UIKit backend: on iOS and iPadOS an app uses Apple's
 SwiftUI. How the view graph, identity and layout work is in [ARCHITECTURE.md](../ARCHITECTURE.md).
 
 Other libraries in this package: [SwiftUIHeadless](SwiftUIHeadless.md) (testing views),
@@ -14,6 +16,9 @@ Other libraries in this package: [SwiftUIHeadless](SwiftUIHeadless.md) (testing 
 ([CryptoKit](CryptoKit.md), [Network](Network.md), [SwiftData](SwiftData.md), [os](os.md), [SQLite3](SQLite3.md),
 [SwiftUIPortability](SwiftUIPortability.md), [SecretService](SecretService.md)). The full list is in the
 [README](../README.md#libraries).
+
+To bring an existing Mac app to Linux and Windows, start with [Porting a Mac App](Porting-a-Mac-App.md);
+[What's Supported](Supported.md) says what each backend does today.
 
 ## Getting started
 
@@ -273,3 +278,10 @@ Tools/corpus/check.sh                                    # the API corpus must t
 ```
 
 The corpus also runs as a test (`CorpusRuntimeTests` in the AppKit tests), which hosts every corpus view.
+
+## Related
+
+- [Porting a Mac App](Porting-a-Mac-App.md) and [What's Supported](Supported.md).
+- [SwiftUIHeadless](SwiftUIHeadless.md): testing views in memory.
+- [Platform](https://github.com/v57/Platform): Apple frameworks beyond SwiftUI, with a backend per platform.
+- [ComponentKit](../../Component/docs/ComponentKit.md): v57's shared design, built on this SwiftUI off Apple platforms.

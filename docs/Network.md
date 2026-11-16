@@ -4,14 +4,21 @@ Off Apple platforms the `Network` product stands in for the part of Apple's Netw
 plain connections: `NWConnection` (TCP with optional TLS, connected UDP), `NWListener` (TCP), endpoints and
 parameters. Code that writes `import Network` builds unchanged on Linux and Windows.
 
-It is not the whole framework. There is no Bonjour browsing or advertising, no `NWPathMonitor`, no QUIC or WebSocket
-protocols, and connections take host-and-port endpoints only (`.unix`, `.service` and `.url` endpoints fail with
-`EAFNOSUPPORT`). `currentPath` is nil and `restart()` does nothing.
+<!-- platforms: linux windows android=partial -->
+
+## Purpose
+
+It covers outgoing TCP, TLS and UDP connections and a plain TCP listener. On macOS and iOS the app gets Apple's
+Network framework: the product isn't defined there.
+
+It is not the whole framework. There is no Bonjour browsing or advertising, no `NWPathMonitor`, no QUIC, WebSocket
+or DTLS, and connections take host-and-port endpoints only (`.unix`, `.service` and `.url` endpoints fail with
+`EAFNOSUPPORT`). `NWListener` takes TCP only, without TLS. `currentPath` is nil and `restart()` does nothing.
 
 ## Getting started
 
-Add it only for builds off Apple platforms (see [SwiftUI](SwiftUI.md#adding-the-package); the product is only
-defined there):
+Add it only for builds off Apple platforms, in the `if offApple` branch that [SwiftUI](SwiftUI.md#adding-the-package)
+shows:
 
 ```swift
 .package(url: "https://github.com/v57/SwiftUI.git", branch: "main")
@@ -44,21 +51,36 @@ connection.start(queue: .main)
 
 ## Main API
 
+**Connections**
+
 - `NWConnection(host:port:using:)`, `NWConnection(to:using:)`; `stateUpdateHandler` and `state` (`setup`,
   `preparing`, `ready`, `waiting`, `failed`, `cancelled`), `start(queue:)`, `cancel()`, `forceCancel()`.
 - Sending and receiving: `send(content:contentContext:isComplete:completion:)` with `.contentProcessed { error in }`
   or `.idempotent`; `receive(minimumIncompleteLength:maximumLength:completion:)` for streams;
   `receiveMessage(completion:)` for one UDP datagram.
-- `NWListener(using:on:)`: `port`, `stateUpdateHandler`, `newConnectionHandler`, `start(queue:)`, `cancel()`.
-- `NWParameters`: `.tcp`, `.tls`, `.udp`, `init(tls:tcp:)`, `init(dtls:udp:)`; `allowLocalEndpointReuse`.
-  `NWProtocolTCP.Options` has `noDelay`, `connectionTimeout`, `enableKeepalive`, `keepaliveIdle`.
+- `NWListener(using:on:)` (throws for UDP parameters): `port` (known once it is ready), `stateUpdateHandler`,
+  `newConnectionHandler`, `start(queue:)`, `cancel()`.
+
+**Parameters and TLS**
+
+- `NWParameters`: `.tcp`, `.tls`, `.udp`, `init(tls:tcp:)`, `init(dtls:udp:)` (plain UDP: the TLS options are
+  ignored); `allowLocalEndpointReuse` (for listeners). `NWProtocolTCP.Options` applies `noDelay`;
+  `connectionTimeout`, `enableKeepalive` and `keepaliveIdle` are accepted and ignored, as are `requiredLocalEndpoint`
+  and `includePeerToPeer`.
 - TLS settings through `NWProtocolTLS.Options().securityProtocolOptions` and the `sec_protocol_options_*` functions:
   `set_tls_server_name`, `add_tls_application_protocol` (ALPN) and `set_verify_block`.
+
+**Endpoints and errors**
+
 - `NWEndpoint` (`.hostPort`), `NWEndpoint.Host` (a name, `IPv4Address` or `IPv6Address`; string literals work),
   `NWEndpoint.Port` (integer literals, `.any`, `.http`, `.https`), `NWError` (`.posix`, `.dns`, `.tls`) with
   Apple's POSIX code names (`NWPOSIXErrorCode`).
-- `TLSSession.connect(serverName:alpn:allowUntrusted:write:read:)` (not Apple API): TLS over any byte stream, such as
-  an SSH channel.
+
+**TLS over other streams** (Linux and Windows, not Apple API)
+
+- `TLSSession.connect(serverName:alpn:allowUntrusted:write:read:)`: TLS over any byte stream, such as an SSH channel
+  (`write` sends bytes, `read` returns the next ones, empty at the end). Then `encrypt(_:)`, `decrypt(read:)` and
+  `negotiatedProtocol` (the ALPN protocol).
 
 Each connection runs on a thread of its own with blocking sockets (Winsock or BSD sockets); handlers are called on
 the connection's queue.
@@ -72,8 +94,8 @@ decides alone whether to trust the server.
 - **macOS, iOS**: not built. Use Apple's Network framework.
 - **Linux**: TLS on OpenSSL (link `libssl` and `libcrypto`; `libssl-dev` to build).
 - **Windows**: TLS on SChannel.
-- **Android**: the product is built when cross-compiling, but there is no TLS backend: TLS connections fail. Plain
-  TCP and UDP are untested there.
+- **Android**: the product is built when cross-compiling, but there is no TLS backend: TLS connections fail, and
+  `TLSSession` has no public API.
 
 ## Testing
 
@@ -85,3 +107,7 @@ only with `NETWORK_TESTS_ONLINE=1`:
 swift test --filter NetworkTests
 NETWORK_TESTS_ONLINE=1 swift test --filter NetworkTests
 ```
+
+## Related
+
+- [SwiftUI](SwiftUI.md#adding-the-package): adding a stand-in only off Apple platforms.
