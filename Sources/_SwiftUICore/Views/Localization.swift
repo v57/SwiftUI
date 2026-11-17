@@ -288,6 +288,99 @@ enum LocalizedTextResolver {
         return next == arguments.count ? result : nil
     }
 
+    /// What a conversion reads: an object (`%@`), a whole number, a floating-point number, or something else (`%s`,
+    /// `%p`, `%n`: never passed by interpolation).
+    enum ArgumentKind { case object, integer, floatingPoint, other }
+
+    /// The arguments `format`'s conversions read, by index (positional `%2$@` included); nil when it can't tell.
+    static func conversions(in format: String) -> [(index: Int, kind: ArgumentKind)]? {
+        var result: [(index: Int, kind: ArgumentKind)] = []
+        var next = 0
+        let scalars = Array(format.unicodeScalars)
+        var i = 0
+        while i < scalars.count {
+            guard scalars[i] == "%" else { i += 1; continue }
+            i += 1
+            guard i < scalars.count else { return nil }
+            if scalars[i] == "%" { i += 1; continue }
+            // An optional position (`2$`), flags, width, precision and length, then the conversion.
+            var digits = 0, position: Int?
+            var j = i
+            while j < scalars.count, let digit = Int(String(scalars[j])) {
+                digits = digits * 10 + digit
+                j += 1
+            }
+            if j > i, j < scalars.count, scalars[j] == "$" { position = digits - 1; i = j + 1 }
+            while i < scalars.count, "-+ #0123456789.*'hlqLzjt".unicodeScalars.contains(scalars[i]) {
+                if scalars[i] == "*" { return nil }
+                i += 1
+            }
+            guard i < scalars.count else { return nil }
+            let kind: ArgumentKind
+            switch scalars[i] {
+            case "@": kind = .object
+            case "d", "i", "u", "x", "X", "o", "c", "C": kind = .integer
+            case "f", "F", "e", "E", "g", "G", "a", "A": kind = .floatingPoint
+            default: kind = .other
+            }
+            i += 1
+            let index = position ?? next
+            if position == nil { next += 1 }
+            result.append((index, kind))
+        }
+        return result
+    }
+
+    /// `String(format:)`, unless the format's conversions don't match the arguments (a translation with another
+    /// specifier than its key, a count passed where text goes): Foundation off Apple platforms crashes on an `%@` given
+    /// a number. Then each conversion is filled with its argument as text, and the mismatch is logged once.
+    static func checkedFormat(_ format: String, arguments: [CVarArg]) -> String {
+        if let conversions = conversions(in: format), conversions.allSatisfy({ conversion in
+            guard arguments.indices.contains(conversion.index) else { return false }
+            // Exact types: on Apple platforms `is` bridges a number to NSNumber, which `%@` can't read from an integer.
+            let type = type(of: arguments[conversion.index])
+            switch conversion.kind {
+            case .object: return type == String.self || type is AnyObject.Type
+            case .integer: return [Int64.self, UInt64.self, Int.self, Int32.self, UInt.self, UInt32.self].contains { $0 == type }
+            case .floatingPoint: return type == Double.self || type == Float.self
+            case .other: return false
+            }
+        }) {
+            return String(format: format, locale: _AppLocale.current, arguments: arguments)
+        }
+        reportMismatch(format, arguments)
+        // Each conversion as its argument's text, in order (positions honored).
+        var result = ""
+        var next = 0
+        let scalars = Array(format.unicodeScalars)
+        var i = 0
+        while i < scalars.count {
+            guard scalars[i] == "%" else { result.unicodeScalars.append(scalars[i]); i += 1; continue }
+            i += 1
+            guard i < scalars.count else { break }
+            if scalars[i] == "%" { result.append("%"); i += 1; continue }
+            var digits = 0
+            var j = i
+            while j < scalars.count, let digit = Int(String(scalars[j])) { digits = digits * 10 + digit; j += 1 }
+            var index = next
+            if j > i, j < scalars.count, scalars[j] == "$" { index = digits - 1; i = j + 1 } else { next += 1 }
+            while i < scalars.count, "-+ #0123456789.*'hlqLzjt".unicodeScalars.contains(scalars[i]) { i += 1 }
+            i += 1  // the conversion
+            if arguments.indices.contains(index) { result += "\(arguments[index])" }
+        }
+        return result
+    }
+
+    nonisolated(unsafe) private static var reportedMismatches: Set<String> = []
+    private static let reportedLock = NSLock()
+
+    private static func reportMismatch(_ format: String, _ arguments: [CVarArg]) {
+        let isNew = reportedLock.withLock { reportedMismatches.insert(format).inserted }
+        guard isNew else { return }
+        let kinds = arguments.map { "\(type(of: $0))" }.joined(separator: ", ")
+        FileHandle.standardError.write(Data("SwiftUI: the format \"\(format)\" doesn't match its arguments (\(kinds)); filled in as text\n".utf8))
+    }
+
     static func pieces(format: String, arguments: [LocalizedStringKey.FormatArgument], hasFormatting: Bool) -> [Piece] {
         guard hasFormatting else { return [.string(format)] }
         // Text/Image arguments are formatted as markers, then split back out.
@@ -307,7 +400,7 @@ enum LocalizedTextResolver {
         // Foundation applies stringsdict plural rules to translated formats; keys made by plain
         // interpolation (`%@`, `%lld`, `%llu`, `%%` only) are filled in directly.
         let formatted = simpleFormat(format, arguments: cArguments)
-            ?? String(format: format, locale: _AppLocale.current, arguments: cArguments)
+            ?? checkedFormat(format, arguments: cArguments)
         guard !embedded.isEmpty else { return [.string(formatted)] }
         var result: [Piece] = []
         let parts = formatted.split(separator: marker, omittingEmptySubsequences: false)

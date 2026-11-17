@@ -178,4 +178,15 @@ struct TextLocalizationTests {
         #expect(LocalizedTextResolver.simpleFormat("%1$@", arguments: ["x"]) == nil)
         #expect(LocalizedTextResolver.simpleFormat("%d", arguments: [Int64(3)]) == nil)
     }
+
+    @Test func mismatchedFormatsAreFilledInAsText() {
+        // Matching: Foundation formats it.
+        #expect(LocalizedTextResolver.checkedFormat("%.0f%%", arguments: [42.0]) == "42%")
+        #expect(LocalizedTextResolver.checkedFormat("%2$@ %1$d", arguments: [Int64(3), "x"]) == "x 3")
+        // A number where an object goes (Foundation off Apple platforms crashes on it), a missing argument, `%s`.
+        #expect(LocalizedTextResolver.checkedFormat("%@ commits", arguments: [Int64(3)]) == "3 commits")
+        #expect(LocalizedTextResolver.checkedFormat("%lld of %lld (%.0f%%)", arguments: [Int64(1), Int64(2)]) == "1 of 2 (%)")
+        #expect(LocalizedTextResolver.checkedFormat("%2$@ then %1$@", arguments: [Int64(1), "b"]) == "b then 1")
+        #expect(LocalizedTextResolver.checkedFormat("%s", arguments: ["x"]) == "x")
+    }
 }
