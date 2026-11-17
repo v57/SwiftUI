@@ -98,6 +98,20 @@ enum GtkDebug {
 /// Monotonic seconds (animation clock).
 func monotonicSeconds() -> Double { Double(g_get_monotonic_time()) / 1_000_000 }
 
+/// Whether two texts have the same UTF-8 bytes: at once for the same storage, else one memcmp. A cache keyed by a
+/// long text compares with this, not `==`, which compares Unicode canonical equivalence (a 10 MB file with non-ASCII
+/// text took tens of milliseconds a comparison, on every scroll event).
+func sameUTF8(_ a: String, _ b: String) -> Bool {
+    guard a.utf8.count == b.utf8.count else { return false }
+    var a = a, b = b
+    return a.withUTF8 { x in
+        b.withUTF8 { y in
+            guard let p = x.baseAddress, let q = y.baseAddress, p != q else { return true }
+            return memcmp(p, q, x.count) == 0
+        }
+    }
+}
+
 // MARK: - Cairo helpers
 
 typealias Cairo = OpaquePointer

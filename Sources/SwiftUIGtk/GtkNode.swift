@@ -30,6 +30,8 @@ final class GtkNode {
     /// A `TextEditor`: its text laid out for the canvas, and how far it is scrolled (the native text view takes the
     /// offset while editing and gives it back).
     var textArea: GtkTextArea?
+    /// A text editor's line count for the gutter, for the text it was counted in.
+    private var textLines: (text: String, count: Int)?
     var textScroll: CGFloat = 0
     /// The selection the canvas last scrolled to.
     var revealedSelection: Range<Int>?
@@ -533,11 +535,29 @@ final class GtkNode {
         var insets = field.style == .plain ? EdgeInsets() : GtkTheme.metrics.entryInsets
         var gutter: CGFloat = 0
         if field.showsLineNumbers {
-            let lines = field.text.utf8.reduce(1) { $1 == 0x0A ? $0 + 1 : $0 }
-            gutter = GtkLineNumbers.width(font: field.font, lineCount: lines)
+            gutter = GtkLineNumbers.width(font: field.font, lineCount: lineCount(of: field.text))
             insets.leading += gutter
         }
         return (gutter, insets)
+    }
+
+    /// The text's line count, counted once per text: the gutter's width is asked for on every scroll event and draw,
+    /// and counting a 10 MB file's lines took 500 ms each time (a closure per byte, each checking it ran on the main
+    /// actor).
+    private func lineCount(of text: String) -> Int {
+        if let textLines, sameUTF8(textLines.text, text) { return textLines.count }
+        let count = Self.countLines(text)
+        textLines = (text, count)
+        return count
+    }
+
+    nonisolated private static func countLines(_ text: String) -> Int {
+        var text = text
+        return text.withUTF8 { bytes in
+            var count = 1
+            for byte in bytes where byte == 0x0A { count += 1 }
+            return count
+        }
     }
 
     /// The editor's text laid out for its current width.
@@ -561,6 +581,7 @@ final class GtkNode {
         let size = frame.size
         let (gutter, insets) = textAreaGeometry(field)
         let area = layoutTextArea(field)
+        area.onProgress = { [weak host = backend.host] in host?.setNeedsDisplay() }
         textScroll = min(max(0, textScroll), max(0, area.height + insets.top + insets.bottom - size.height))
         cairo_save(cr)
         cairo_rectangle(cr, 0, 0, Double(size.width), Double(size.height))
