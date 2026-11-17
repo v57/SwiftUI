@@ -81,6 +81,17 @@ struct PluralTests {
         #expect(String(format: format.resolved { $0 == 0 ? 3 : nil }, 3 as Int64, "src") == "3 files in src")
     }
 
+    /// ComponentKit's refs badge: "%lld more refs: %@" with the whole format in the variable's forms.
+    @Test func formReadsTheArgumentsAfterItsNumber() {
+        let format = PluralFormat(
+            format: "%#@value@",
+            variables: ["value": ["one": "%lld more ref: %@", "other": "%lld more refs: %@"]], language: "en")
+        let one = format.resolved { $0 == 0 ? 1 : nil }
+        #expect(one == "%1$lld more ref: %2$@")
+        #expect(String(format: one, 1 as Int64, "main") == "1 more ref: main")
+        #expect(String(format: format.resolved { $0 == 0 ? 2 : nil }, 2 as Int64, "a, b") == "2 more refs: a, b")
+    }
+
     @Test func zeroFormForZeroInEveryLanguage() {
         let format = PluralFormat(
             format: "%#@n@", variables: ["n": ["zero": "No servers", "one": "%lld server", "other": "%lld servers"]],

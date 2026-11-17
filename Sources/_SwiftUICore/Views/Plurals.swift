@@ -222,13 +222,19 @@ struct PluralFormat: Equatable {
                 let form = self.form(name, count: count(index))
                 let inner = Spec.parse(form)
                 if inner.filter(\.isSpec).count != 1 { keepsOrder = false }
+                // A form's first specifier is its variable's argument; the ones after it read the arguments that follow,
+                // as in Apple's Foundation ("%lld more refs: %@" is the count, then the names), unless numbered.
+                var following = 0
                 for part in inner {
                     switch part {
                     case .literal(let text): pieces.append((text, nil, ""))
-                    // A form's specifiers stand for its variable's argument.
-                    case .spec(_, let conversion, _): pieces.append(("", index, conversion))
+                    case .spec(let own, let conversion, let positional):
+                        pieces.append(("", positional ? own : index + following, conversion))
+                        if !positional { following += 1 }
                     // A variable inside a form isn't supported: its number stands there.
-                    case .variable: pieces.append(("", index, "lld"))
+                    case .variable:
+                        pieces.append(("", index + following, "lld"))
+                        following += 1
                     }
                 }
             }
