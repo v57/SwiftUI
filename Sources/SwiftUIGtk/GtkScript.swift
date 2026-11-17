@@ -30,6 +30,8 @@ import _SwiftUICore
 ///     resize <w> <h>               resizes the current window
 ///     expect <text>                fails (exit status 1 at the end) unless the text shows
 ///     log <message>                writes to stderr
+///     perf start [ms] | report <label> | launch    main-loop stalls and frame times (`GtkPerf`)
+///     scrollrun <x> <y> <dy> <n> [ms]   n wheel events, one every ms (default 8)
 ///     exit                         quits (status 1 if an expect failed)
 ///
 /// Output goes to stderr with a `[script]` prefix. Run headless with `xvfb-run -a <app> --script <file>`.
@@ -63,6 +65,10 @@ enum GtkScript {
 
     private static func report(_ message: String) {
         FileHandle.standardError.write(Data(("[script] " + message + "\n").utf8))
+    }
+
+    private static func perf(_ message: String) {
+        FileHandle.standardError.write(Data(("[perf] " + message + "\n").utf8))
     }
 
     /// Bumped by each scheduled step: a step whose generation is stale doesn't run (a screenshot taken after the
@@ -230,6 +236,39 @@ enum GtkScript {
             event.delta_y = numbers[2]
             event.delta_x = numbers.count > 3 ? numbers[3] : 0
             _ = host.scrolled(event)
+        case "scrollrun":
+            // scrollrun <x> <y> <dy> <count> [interval ms] (GtkPerf)
+            let numbers = argument.split(separator: " ").compactMap { Double($0) }
+            guard numbers.count >= 4, let (host, local) = hostAt(CGPoint(x: numbers[0], y: numbers[1])) else {
+                report("scrollrun: expected <x> <y> <dy> <count> [interval ms]")
+                break
+            }
+            let dy = numbers[2]
+            return GtkPerf.scroll(count: Int(numbers[3]), interval: numbers.count > 4 ? Int(numbers[4]) : 8) { [weak host] in
+                var event = GdkEventScroll()
+                event.type = GDK_SCROLL
+                event.direction = GDK_SCROLL_SMOOTH
+                event.x = Double(local.x)
+                event.y = Double(local.y)
+                event.delta_y = dy
+                _ = host?.scrolled(event)
+            }
+        case "perf":
+            let parts = argument.split(separator: " ", maxSplits: 1).map(String.init)
+            switch parts.first ?? "" {
+            case "start":
+                let clock = window().flatMap { gtk_widget_get_frame_clock($0.window) }.map { UnsafeMutableRawPointer($0) }
+                GtkPerf.start(threshold: parts.count > 1 ? Double(parts[1]) : nil, clock: clock)
+            case "report":
+                if let clock = window().flatMap({ gtk_widget_get_frame_clock($0.window) }) {
+                    GtkPerf.watch(UnsafeMutableRawPointer(clock))
+                }
+                perf(GtkPerf.report(parts.count > 1 ? parts[1] : "-"))
+            case "launch":
+                perf("launch: \(GtkPerf.sinceLaunch().map { String(format: "%.0f", $0) } ?? "?") ms since the process started")
+            default:
+                report("perf: expected start [ms] | report <label> | launch")
+            }
         case "type":
             guard let (host, node) = focusedField() ?? fields().first else { report("type: no text field"); break }
             setText(argument, of: node, in: host)
