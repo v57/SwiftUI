@@ -704,10 +704,12 @@ public final class GtkHost {
         if event.state & GDK_SHIFT_MASK.rawValue != 0, dx == 0 { swap(&dx, &dy) }
         let hits = hitPath(CGPoint(x: event.x, y: event.y))
         let path = geometricPath(CGPoint(x: event.x, y: event.y))
-        // A text editor under the pointer (by hit testing: a transparent group laid over it would take the point
-        // in the geometric path), else the scroll views around the point.
+        // A text editor or scroll view under the pointer by hit testing (a transparent group laid over it, such as
+        // an overlay spanning the split view's columns, takes the point in the geometric path), else the scroll
+        // views around the point (where nothing is hit: between rows, below the content).
         let editors = hits.filter { if case .textField(let field) = $0.node.content { field.isTextArea } else { false } }
-        for entry in editors.reversed() + path.reversed() {
+        let hitScrollViews = hits.filter { $0.node.scrollModel != nil }
+        for entry in editors.reversed() + hitScrollViews.reversed() + path.reversed() {
             let node = entry.node
             if case .textField(let field) = node.content, field.isTextArea, node.editor == nil, dy != 0 {
                 // A text editor drawn on the canvas scrolls its text (the native view takes the offset when edited).
