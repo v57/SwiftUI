@@ -18,8 +18,9 @@ extension PreferenceKey where Value: ExpressibleByNilLiteral {
 @MainActor
 protocol AnyPreferenceKeyBox {
     var id: ObjectIdentifier { get }
-    /// The value of `attribute` (an `Attribute<Value>` of this key), type-erased.
-    func value(of attribute: AnyAttribute) -> Any
+    /// The value of `attribute` (an `Attribute<Value>` of this key), type-erased; nil when it was destroyed before it
+    /// had one.
+    func value(of attribute: AnyAttribute) -> Any?
     /// `next` reduced into `accumulated` (the first contribution is taken as it is).
     func reduce(_ accumulated: Any?, _ next: Any) -> Any
     /// A typed attribute with this key's value in `bag` (the default value when it has none).
@@ -29,8 +30,8 @@ protocol AnyPreferenceKeyBox {
 struct PreferenceKeyBox<K: PreferenceKey>: AnyPreferenceKeyBox {
     var id: ObjectIdentifier { ObjectIdentifier(K.self) }
 
-    func value(of attribute: AnyAttribute) -> Any {
-        (attribute as! Attribute<K.Value>).value
+    func value(of attribute: AnyAttribute) -> Any? {
+        (attribute as! Attribute<K.Value>).valueUnlessDestroyed
     }
 
     func reduce(_ accumulated: Any?, _ next: Any) -> Any {
@@ -67,6 +68,17 @@ struct PreferenceBag {
     }
 }
 
+extension Attribute {
+    /// The value, or what it last had (nil if none) when updating it destroyed it: a dynamic container can drop a
+    /// child's subgraph while the update that collects the child's preferences is running (Git's history on Linux
+    /// read such a bag before it had a value and trapped).
+    @MainActor
+    var valueUnlessDestroyed: Value? {
+        updateIfNeeded()
+        return isDestroyed ? peekValue : value
+    }
+}
+
 /// Preference values produced by a view: typed attributes by key (writers), and the bag of a
 /// container (or of overlay and background content combined with their view).
 public struct PreferenceOutputs {
@@ -100,7 +112,7 @@ public struct PreferenceOutputs {
     @MainActor
     func contribute(to accumulated: inout [Any?], keys: [any AnyPreferenceKeyBox]) {
         if values.isEmpty, bag == nil { return }
-        let inner = bag?.value
+        let inner = bag?.valueUnlessDestroyed
         for (index, key) in keys.enumerated() {
             var next: Any?
             if let value = values[key.id] {
