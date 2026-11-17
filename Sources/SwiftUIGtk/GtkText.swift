@@ -154,9 +154,18 @@ enum GtkText {
     /// Pango attributes coloring `string`'s runs (Unicode scalar offsets, as `ResolvedTextField` gives them). The
     /// caller unrefs the list.
     static func foregroundAttributes(_ runs: [ResolvedTextField.ForegroundRun], in string: String) -> OpaquePointer {
-        let attributes = pango_attr_list_new()!
-        func color16(_ value: Float) -> UInt16 { UInt16(max(0, min(1, value)) * 65535) }
-        // UTF-8 offsets of the runs' bounds, in one pass over the string.
+        foregroundAttributes(foregroundByteRuns(runs, in: string)[...], within: 0..<Int.max)
+    }
+
+    /// A foreground run's UTF-8 range in its text.
+    struct ByteRun {
+        var bytes: Range<Int>
+        var color: Color.Resolved
+    }
+
+    /// The runs' UTF-8 ranges in `string`, in order, in one pass over the string (a run overlapping the one before is
+    /// left out).
+    static func foregroundByteRuns(_ runs: [ResolvedTextField.ForegroundRun], in string: String) -> [ByteRun] {
         var scalar = 0, byte = 0
         var scalars = string.unicodeScalars.makeIterator()
         func advance(to target: Int) -> Int {
@@ -166,8 +175,21 @@ enum GtkText {
             }
             return byte
         }
+        var result: [ByteRun] = []
         for run in runs.sorted(by: { $0.range.lowerBound < $1.range.lowerBound }) where run.range.lowerBound >= scalar {
             let start = advance(to: run.range.lowerBound), end = advance(to: run.range.upperBound)
+            guard end > start else { continue }
+            result.append(ByteRun(bytes: start..<end, color: run.color))
+        }
+        return result
+    }
+
+    /// Pango foreground attributes for the parts of `runs` (in order) within `bytes`, at offsets from its start.
+    static func foregroundAttributes(_ runs: ArraySlice<ByteRun>, within bytes: Range<Int>) -> OpaquePointer {
+        let attributes = pango_attr_list_new()!
+        func color16(_ value: Float) -> UInt16 { UInt16(max(0, min(1, value)) * 65535) }
+        for run in runs {
+            let start = max(run.bytes.lowerBound, bytes.lowerBound), end = min(run.bytes.upperBound, bytes.upperBound)
             guard end > start else { continue }
             let c = run.color
             for attribute in [
@@ -175,8 +197,8 @@ enum GtkText {
                 pango_attr_foreground_alpha_new(max(1, color16(c.opacity))),
             ] {
                 guard let attribute else { continue }
-                attribute.pointee.start_index = guint(start)
-                attribute.pointee.end_index = guint(end)
+                attribute.pointee.start_index = guint(start - bytes.lowerBound)
+                attribute.pointee.end_index = guint(end - bytes.lowerBound)
                 pango_attr_list_insert(attributes, attribute)
             }
         }

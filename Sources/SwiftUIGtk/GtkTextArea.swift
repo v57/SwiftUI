@@ -7,6 +7,10 @@ import _SwiftUICore
 /// (until the text, font, colors or width change), drawn from the editor's scroll offset one visible line at a time,
 /// so a long file scrolls and redraws without laying out again, with the line-number gutter
 /// (`textEditorLineNumbers`) the native text view shows while editing.
+///
+/// The text is laid out in blocks of whole paragraphs, a Pango layout each: one layout for a whole long text costs
+/// time quadratic in its paragraph count inside Pango (`pango_layout_get_iter` measuring each paragraph's offset from
+/// the start), 10 s for a 1 MB note of 30,000 lines.
 @MainActor
 final class GtkTextArea {
     private struct Key: Equatable {
@@ -19,25 +23,37 @@ final class GtkTextArea {
     /// A visual line of the layout.
     struct Line {
         var line: UnsafeMutablePointer<PangoLayoutLine>
-        /// Top and height in the layout, in points.
+        /// Top and height in the text, in points.
         var top: CGFloat
         var height: CGFloat
-        /// Baseline from the layout's top.
+        /// Baseline from the text's top.
         var baseline: CGFloat
         /// The paragraph (text line, from 0) the line belongs to.
         var paragraph: Int
         var startsParagraph: Bool
     }
 
+    /// A Pango layout of some whole paragraphs.
+    private struct Block {
+        var layout: OpaquePointer
+        /// Its text in the whole text's UTF-8: its paragraphs, without the line break after the last one.
+        var bytes: Range<Int>
+        /// Its top in the text, in points.
+        var top: CGFloat
+    }
+
+    /// A block ends with the first paragraph that brings it to this many bytes.
+    static let blockBytes = 4096
+
     private var key: Key?
-    nonisolated(unsafe) private var layout: OpaquePointer?
+    nonisolated(unsafe) private var blocks: [Block] = []
     private(set) var lines: [Line] = []
     /// The text's height.
     private(set) var height: CGFloat = 0
     private(set) var paragraphCount = 1
 
     deinit {
-        if let layout { g_object_unref(UnsafeMutableRawPointer(layout)) }
+        for block in blocks { g_object_unref(UnsafeMutableRawPointer(block.layout)) }
     }
 
     /// Lays `field`'s text out for `width` points (text width, the gutter left out) unless it already is.
@@ -45,75 +61,139 @@ final class GtkTextArea {
         let key = Key(text: field.text, font: field.font, width: width, runs: field.foregroundRuns)
         guard key != self.key else { return }
         self.key = key
-        if let layout { g_object_unref(UnsafeMutableRawPointer(layout)) }
-        let layout = pango_layout_new(GtkText.context)!
-        self.layout = layout
-        let description = GtkText.fontDescription(field.font)
-        pango_layout_set_font_description(layout, description)
-        pango_font_description_free(description)
-        pango_layout_set_text(layout, field.text, -1)
-        if !field.foregroundRuns.isEmpty {
-            let attributes = GtkText.foregroundAttributes(field.foregroundRuns, in: field.text)
-            pango_layout_set_attributes(layout, attributes)
-            pango_attr_list_unref(attributes)
-        }
-        pango_layout_set_width(layout, Int32(max(1, width) * CGFloat(PANGO_SCALE)))
-        pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR)
+        for block in blocks { g_object_unref(UnsafeMutableRawPointer(block.layout)) }
+        blocks.removeAll(keepingCapacity: true)
         lines.removeAll(keepingCapacity: true)
+        let utf8 = Array(field.text.utf8)
+        let runs = field.foregroundRuns.isEmpty ? [] : GtkText.foregroundByteRuns(field.foregroundRuns, in: field.text)
+        var runIndex = 0
+        let description = GtkText.fontDescription(field.font)
+        defer { pango_font_description_free(description) }
         let scale = CGFloat(PANGO_SCALE)
-        let iter = pango_layout_get_iter(layout)!
-        defer { pango_layout_iter_free(iter) }
+        var top: CGFloat = 0
         var paragraph = -1
-        repeat {
-            guard let line = pango_layout_iter_get_line_readonly(iter) else { continue }
-            var y0: Int32 = 0, y1: Int32 = 0
-            pango_layout_iter_get_line_yrange(iter, &y0, &y1)
-            let starts = pango_layout_line_is_paragraph_start(line) != 0 || paragraph < 0
-            if starts { paragraph += 1 }
-            lines.append(Line(
-                line: line, top: CGFloat(y0) / scale, height: CGFloat(y1 - y0) / scale,
-                baseline: CGFloat(pango_layout_iter_get_baseline(iter)) / scale, paragraph: paragraph, startsParagraph: starts))
-        } while pango_layout_iter_next_line(iter) != 0
+        utf8.withUnsafeBufferPointer { buffer in
+            buffer.withMemoryRebound(to: CChar.self) { text in
+                for bytes in Self.blockRanges(buffer) {
+                    let layout = pango_layout_new(GtkText.context)!
+                    pango_layout_set_font_description(layout, description)
+                    if bytes.isEmpty {
+                        pango_layout_set_text(layout, "", 0)
+                    } else {
+                        pango_layout_set_text(layout, text.baseAddress! + bytes.lowerBound, Int32(bytes.count))
+                    }
+                    while runIndex < runs.count, runs[runIndex].bytes.upperBound <= bytes.lowerBound { runIndex += 1 }
+                    if runIndex < runs.count, runs[runIndex].bytes.lowerBound < bytes.upperBound {
+                        var last = runIndex
+                        while last < runs.count, runs[last].bytes.lowerBound < bytes.upperBound { last += 1 }
+                        let attributes = GtkText.foregroundAttributes(runs[runIndex..<last], within: bytes)
+                        pango_layout_set_attributes(layout, attributes)
+                        pango_attr_list_unref(attributes)
+                    }
+                    pango_layout_set_width(layout, Int32(max(1, width) * scale))
+                    pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR)
+                    blocks.append(Block(layout: layout, bytes: bytes, top: top))
+                    let iter = pango_layout_get_iter(layout)!
+                    var bottom = top
+                    repeat {
+                        guard let line = pango_layout_iter_get_line_readonly(iter) else { continue }
+                        var y0: Int32 = 0, y1: Int32 = 0
+                        pango_layout_iter_get_line_yrange(iter, &y0, &y1)
+                        let starts = pango_layout_line_is_paragraph_start(line) != 0 || paragraph < 0
+                        if starts { paragraph += 1 }
+                        lines.append(Line(
+                            line: line, top: top + CGFloat(y0) / scale, height: CGFloat(y1 - y0) / scale,
+                            baseline: top + CGFloat(pango_layout_iter_get_baseline(iter)) / scale, paragraph: paragraph,
+                            startsParagraph: starts))
+                        bottom = top + CGFloat(y1) / scale
+                    } while pango_layout_iter_next_line(iter) != 0
+                    pango_layout_iter_free(iter)
+                    top = bottom
+                }
+            }
+        }
         // Pango ends a text that ends with a newline with an empty line, as text views show it.
         paragraphCount = max(1, paragraph + 1)
         height = (lines.last.map { $0.top + $0.height } ?? 0).rounded(.up)
     }
 
+    /// The text's blocks: runs of whole paragraphs of about `blockBytes`, split at a line break (`\n`, or `\r\n`
+    /// left out whole). A text ending with a line break ends with an empty block (Pango's empty last line).
+    private static func blockRanges(_ utf8: UnsafeBufferPointer<UInt8>) -> [Range<Int>] {
+        var ranges: [Range<Int>] = []
+        var start = 0
+        for i in 0..<utf8.count where utf8[i] == 10 && i + 1 - start >= blockBytes {
+            ranges.append(start..<(i > start && utf8[i - 1] == 13 ? i - 1 : i))
+            start = i + 1
+        }
+        ranges.append(start..<utf8.count)
+        return ranges
+    }
+
+    /// The block at `y` (text coordinates).
+    private func block(atY y: CGFloat) -> Int {
+        var low = 0, high = blocks.count
+        while low < high {
+            let mid = (low + high) / 2
+            if blocks[mid].top <= y { low = mid + 1 } else { high = mid }
+        }
+        return max(0, low - 1)
+    }
+
+    /// The block holding UTF-8 offset `byte` of the text, and the offset in it (a line break between two blocks
+    /// counts as the end of the first).
+    private func block(atByte byte: Int) -> (block: Int, offset: Int) {
+        var low = 0, high = blocks.count
+        while low < high {
+            let mid = (low + high) / 2
+            if blocks[mid].bytes.lowerBound <= byte { low = mid + 1 } else { high = mid }
+        }
+        let index = max(0, low - 1)
+        let bytes = blocks[index].bytes
+        return (index, min(max(0, byte - bytes.lowerBound), bytes.count))
+    }
+
     /// The character (Unicode scalar) offset of the text at `point` (layout coordinates).
     func characterOffset(at point: CGPoint) -> Int {
-        guard let layout, let key else { return 0 }
+        guard !blocks.isEmpty, let key else { return 0 }
+        let block = blocks[block(atY: point.y)]
         var index: Int32 = 0, trailing: Int32 = 0
         let scale = CGFloat(PANGO_SCALE)
-        _ = pango_layout_xy_to_index(layout, Int32(point.x * scale), Int32(point.y * scale), &index, &trailing)
+        _ = pango_layout_xy_to_index(block.layout, Int32(point.x * scale), Int32((point.y - block.top) * scale), &index, &trailing)
         let utf8 = key.text.utf8
-        let byte = utf8.index(utf8.startIndex, offsetBy: min(max(0, Int(index)), utf8.count))
+        let byte = utf8.index(utf8.startIndex, offsetBy: min(max(0, block.bytes.lowerBound + Int(index)), utf8.count))
         let scalars = key.text.unicodeScalars
         let scalarIndex = byte.samePosition(in: scalars) ?? scalars.endIndex
         return scalars.distance(from: scalars.startIndex, to: scalarIndex) + Int(trailing)
     }
 
+    /// The UTF-8 offset of the character (Unicode scalar) `offset`.
+    private func byteOffset(ofCharacter offset: Int, in text: String) -> Int {
+        let scalars = text.unicodeScalars
+        let index = scalars.index(scalars.startIndex, offsetBy: min(max(0, offset), scalars.count))
+        return text.utf8.distance(from: text.utf8.startIndex, to: index)
+    }
+
     /// The caret's rectangle before the character (Unicode scalar) `offset` (layout coordinates, zero width).
     func caretRect(ofCharacter offset: Int) -> CGRect {
-        guard let layout, let key else { return .zero }
-        let scalars = key.text.unicodeScalars
-        let index = scalars.index(scalars.startIndex, offsetBy: min(max(0, offset), scalars.count))
-        let byte = key.text.utf8.distance(from: key.text.utf8.startIndex, to: index)
+        guard !blocks.isEmpty, let key else { return .zero }
+        let (index, byte) = block(atByte: byteOffset(ofCharacter: offset, in: key.text))
         var rect = PangoRectangle()
-        pango_layout_get_cursor_pos(layout, Int32(byte), &rect, nil)
+        pango_layout_get_cursor_pos(blocks[index].layout, Int32(byte), &rect, nil)
         let scale = CGFloat(PANGO_SCALE)
-        return CGRect(x: CGFloat(rect.x) / scale, y: CGFloat(rect.y) / scale, width: 0, height: CGFloat(rect.height) / scale)
+        return CGRect(
+            x: CGFloat(rect.x) / scale, y: blocks[index].top + CGFloat(rect.y) / scale, width: 0,
+            height: CGFloat(rect.height) / scale)
     }
 
     /// The top of the line holding the character (Unicode scalar) `offset`, and its height (layout coordinates).
     func lineRect(ofCharacter offset: Int) -> (top: CGFloat, height: CGFloat) {
-        guard let layout, let key else { return (0, 0) }
-        let scalars = key.text.unicodeScalars
-        let index = scalars.index(scalars.startIndex, offsetBy: min(max(0, offset), scalars.count))
-        let byte = key.text.utf8.distance(from: key.text.utf8.startIndex, to: index)
+        guard !blocks.isEmpty, let key else { return (0, 0) }
+        let (index, byte) = block(atByte: byteOffset(ofCharacter: offset, in: key.text))
         var rect = PangoRectangle()
-        pango_layout_index_to_pos(layout, Int32(byte), &rect)
+        pango_layout_index_to_pos(blocks[index].layout, Int32(byte), &rect)
         let scale = CGFloat(PANGO_SCALE)
-        return (CGFloat(rect.y) / scale, max(1, CGFloat(rect.height) / scale))
+        return (blocks[index].top + CGFloat(rect.y) / scale, max(1, CGFloat(rect.height) / scale))
     }
 
     /// The first line starting at or below `y` (layout coordinates): its first character (a Unicode scalar offset),
