@@ -10,7 +10,9 @@ import _SwiftUICore
 ///
 /// The text is laid out in blocks of whole paragraphs, a Pango layout each: one layout for a whole long text costs
 /// time quadratic in its paragraph count inside Pango (`pango_layout_get_iter` measuring each paragraph's offset from
-/// the start), 10 s for a 1 MB note of 30,000 lines.
+/// the start), 10 s for a 1 MB note of 30,000 lines. Opening, it lays out the blocks the first screens show and the
+/// rest in slices of a few milliseconds while the main loop is idle (a 10 MB file took 2.6 s before its first frame),
+/// estimating the height of what isn't laid out yet; what's asked about (drawn, a caret, a line) is laid out first.
 @MainActor
 final class GtkTextArea {
     private struct Key: Equatable {
@@ -18,6 +20,10 @@ final class GtkTextArea {
         var font: Font.Resolved
         var width: CGFloat
         var runs: [ResolvedTextField.ForegroundRun]
+
+        static func == (a: Key, b: Key) -> Bool {
+            a.width == b.width && a.font == b.font && sameUTF8(a.text, b.text) && a.runs == b.runs
+        }
     }
 
     /// A visual line of the layout.
@@ -45,18 +51,38 @@ final class GtkTextArea {
     /// A block ends with the first paragraph that brings it to this many bytes.
     static let blockBytes = 4096
 
+    /// The blocks not laid out yet, and what laying them out needs.
+    private struct Pending {
+        var utf8: [UInt8]
+        var runs: [GtkText.ByteRun]
+        var runIndex = 0
+        var ranges: [Range<Int>]
+        var next = 0
+        var width: CGFloat
+        var description: OpaquePointer
+        var paragraph = -1
+    }
+
     private var key: Key?
     nonisolated(unsafe) private var blocks: [Block] = []
+    nonisolated(unsafe) private var pending: Pending?
     private(set) var lines: [Line] = []
-    /// The text's height.
+    /// The bottom of the blocks laid out.
+    private var laidBottom: CGFloat = 0
+    /// The text's height (estimated from the blocks laid out until all are).
     private(set) var height: CGFloat = 0
     private(set) var paragraphCount = 1
+    private var idleScheduled = false
+    /// Called when the last blocks were laid out while idle (the height is final): the host draws again.
+    var onProgress: (() -> Void)?
 
     deinit {
         for block in blocks { g_object_unref(UnsafeMutableRawPointer(block.layout)) }
+        if let pending { pango_font_description_free(pending.description) }
     }
 
-    /// Lays `field`'s text out for `width` points (text width, the gutter left out) unless it already is.
+    /// Lays `field`'s text out for `width` points (text width, the gutter left out) unless it already is: the first
+    /// screens now, the rest while idle.
     func update(_ field: ResolvedTextField, width: CGFloat) {
         let key = Key(text: field.text, font: field.font, width: width, runs: field.foregroundRuns)
         guard key != self.key else { return }
@@ -64,57 +90,114 @@ final class GtkTextArea {
         for block in blocks { g_object_unref(UnsafeMutableRawPointer(block.layout)) }
         blocks.removeAll(keepingCapacity: true)
         lines.removeAll(keepingCapacity: true)
+        if let pending { pango_font_description_free(pending.description) }
         let utf8 = Array(field.text.utf8)
-        let runs = field.foregroundRuns.isEmpty ? [] : GtkText.foregroundByteRuns(field.foregroundRuns, in: field.text)
-        var runIndex = 0
-        let description = GtkText.fontDescription(field.font)
-        defer { pango_font_description_free(description) }
-        let scale = CGFloat(PANGO_SCALE)
-        var top: CGFloat = 0
-        var paragraph = -1
-        utf8.withUnsafeBufferPointer { buffer in
-            buffer.withMemoryRebound(to: CChar.self) { text in
-                for bytes in Self.blockRanges(buffer) {
-                    let layout = pango_layout_new(GtkText.context)!
-                    pango_layout_set_font_description(layout, description)
-                    if bytes.isEmpty {
-                        pango_layout_set_text(layout, "", 0)
-                    } else {
-                        pango_layout_set_text(layout, text.baseAddress! + bytes.lowerBound, Int32(bytes.count))
-                    }
-                    while runIndex < runs.count, runs[runIndex].bytes.upperBound <= bytes.lowerBound { runIndex += 1 }
-                    if runIndex < runs.count, runs[runIndex].bytes.lowerBound < bytes.upperBound {
-                        var last = runIndex
-                        while last < runs.count, runs[last].bytes.lowerBound < bytes.upperBound { last += 1 }
-                        let attributes = GtkText.foregroundAttributes(runs[runIndex..<last], within: bytes)
-                        pango_layout_set_attributes(layout, attributes)
-                        pango_attr_list_unref(attributes)
-                    }
-                    pango_layout_set_width(layout, Int32(max(1, width) * scale))
-                    pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR)
-                    blocks.append(Block(layout: layout, bytes: bytes, top: top))
-                    let iter = pango_layout_get_iter(layout)!
-                    var bottom = top
-                    repeat {
-                        guard let line = pango_layout_iter_get_line_readonly(iter) else { continue }
-                        var y0: Int32 = 0, y1: Int32 = 0
-                        pango_layout_iter_get_line_yrange(iter, &y0, &y1)
-                        let starts = pango_layout_line_is_paragraph_start(line) != 0 || paragraph < 0
-                        if starts { paragraph += 1 }
-                        lines.append(Line(
-                            line: line, top: top + CGFloat(y0) / scale, height: CGFloat(y1 - y0) / scale,
-                            baseline: top + CGFloat(pango_layout_iter_get_baseline(iter)) / scale, paragraph: paragraph,
-                            startsParagraph: starts))
-                        bottom = top + CGFloat(y1) / scale
-                    } while pango_layout_iter_next_line(iter) != 0
-                    pango_layout_iter_free(iter)
-                    top = bottom
+        pending = Pending(
+            utf8: utf8,
+            runs: field.foregroundRuns.isEmpty ? [] : GtkText.foregroundByteRuns(field.foregroundRuns, in: field.text),
+            ranges: utf8.withUnsafeBufferPointer(Self.blockRanges), width: width,
+            description: GtkText.fontDescription(field.font))
+        laidBottom = 0
+        ensureLaidOut(y: Self.firstScreens)
+        if pending != nil { scheduleIdle() }
+    }
+
+    /// How much of the text is laid out at once when it changes.
+    static let firstScreens: CGFloat = 3000
+
+    /// Lays out blocks until the text down to `y` is.
+    private func ensureLaidOut(y: CGFloat) {
+        while pending != nil, laidBottom <= y { layOutNextBlock() }
+    }
+
+    /// Lays out blocks until the one holding UTF-8 offset `byte` is.
+    private func ensureLaidOut(byte: Int) {
+        while let pending, pending.next < pending.ranges.count, pending.ranges[pending.next].lowerBound <= byte {
+            layOutNextBlock()
+        }
+    }
+
+    private func layOutNextBlock() {
+        guard var state = pending else { return }
+        pending = nil  // one copy of the text while this block is laid out
+        let bytes = state.ranges[state.next]
+        let layout = pango_layout_new(GtkText.context)!
+        pango_layout_set_font_description(layout, state.description)
+        if bytes.isEmpty {
+            pango_layout_set_text(layout, "", 0)
+        } else {
+            state.utf8.withUnsafeBufferPointer { buffer in
+                buffer.withMemoryRebound(to: CChar.self) { text in
+                    pango_layout_set_text(layout, text.baseAddress! + bytes.lowerBound, Int32(bytes.count))
                 }
             }
         }
-        // Pango ends a text that ends with a newline with an empty line, as text views show it.
-        paragraphCount = max(1, paragraph + 1)
-        height = (lines.last.map { $0.top + $0.height } ?? 0).rounded(.up)
+        let runs = state.runs
+        while state.runIndex < runs.count, runs[state.runIndex].bytes.upperBound <= bytes.lowerBound { state.runIndex += 1 }
+        if state.runIndex < runs.count, runs[state.runIndex].bytes.lowerBound < bytes.upperBound {
+            var last = state.runIndex
+            while last < runs.count, runs[last].bytes.lowerBound < bytes.upperBound { last += 1 }
+            let attributes = GtkText.foregroundAttributes(runs[state.runIndex..<last], within: bytes)
+            pango_layout_set_attributes(layout, attributes)
+            pango_attr_list_unref(attributes)
+        }
+        let scale = CGFloat(PANGO_SCALE)
+        pango_layout_set_width(layout, Int32(max(1, state.width) * scale))
+        pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR)
+        let top = laidBottom
+        blocks.append(Block(layout: layout, bytes: bytes, top: top))
+        let iter = pango_layout_get_iter(layout)!
+        var bottom = top
+        repeat {
+            guard let line = pango_layout_iter_get_line_readonly(iter) else { continue }
+            var y0: Int32 = 0, y1: Int32 = 0
+            pango_layout_iter_get_line_yrange(iter, &y0, &y1)
+            let starts = pango_layout_line_is_paragraph_start(line) != 0 || state.paragraph < 0
+            if starts { state.paragraph += 1 }
+            lines.append(Line(
+                line: line, top: top + CGFloat(y0) / scale, height: CGFloat(y1 - y0) / scale,
+                baseline: top + CGFloat(pango_layout_iter_get_baseline(iter)) / scale, paragraph: state.paragraph,
+                startsParagraph: starts))
+            bottom = top + CGFloat(y1) / scale
+        } while pango_layout_iter_next_line(iter) != 0
+        pango_layout_iter_free(iter)
+        laidBottom = bottom
+        state.next += 1
+        if state.next < state.ranges.count {
+            // The rest estimated at the height per byte so far.
+            let laid = CGFloat(max(1, bytes.upperBound)), total = CGFloat(state.utf8.count)
+            height = (bottom * max(1, total / laid)).rounded(.up)
+            paragraphCount = state.paragraph + 1
+            pending = state
+        } else {
+            pango_font_description_free(state.description)
+            // Pango ends a text that ends with a newline with an empty line, as text views show it.
+            paragraphCount = max(1, state.paragraph + 1)
+            height = (lines.last.map { $0.top + $0.height } ?? 0).rounded(.up)
+        }
+    }
+
+    /// Lays out the remaining blocks a few milliseconds at a time while the main loop is idle.
+    private func scheduleIdle() {
+        guard !idleScheduled else { return }
+        idleScheduled = true
+        let step: @convention(c) (gpointer?) -> gboolean = { data in
+            let area = Unmanaged<GtkTextArea>.fromOpaque(data!).takeUnretainedValue()
+            return MainActor.assumeIsolated { area.idleStep() } ? 1 : 0
+        }
+        let release: @convention(c) (gpointer?) -> Void = { data in
+            Unmanaged<GtkTextArea>.fromOpaque(data!).release()
+        }
+        g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, step, Unmanaged.passRetained(self).toOpaque(), release)
+    }
+
+    private func idleStep() -> Bool {
+        let deadline = g_get_monotonic_time() + 5000
+        while pending != nil, g_get_monotonic_time() < deadline { layOutNextBlock() }
+        guard pending == nil else { return true }
+        idleScheduled = false
+        onProgress?()
+        return false
     }
 
     /// The text's blocks: runs of whole paragraphs of about `blockBytes`, split at a line break (`\n`, or `\r\n`
@@ -155,6 +238,7 @@ final class GtkTextArea {
 
     /// The character (Unicode scalar) offset of the text at `point` (layout coordinates).
     func characterOffset(at point: CGPoint) -> Int {
+        ensureLaidOut(y: point.y)
         guard !blocks.isEmpty, let key else { return 0 }
         let block = blocks[block(atY: point.y)]
         var index: Int32 = 0, trailing: Int32 = 0
@@ -176,8 +260,11 @@ final class GtkTextArea {
 
     /// The caret's rectangle before the character (Unicode scalar) `offset` (layout coordinates, zero width).
     func caretRect(ofCharacter offset: Int) -> CGRect {
-        guard !blocks.isEmpty, let key else { return .zero }
-        let (index, byte) = block(atByte: byteOffset(ofCharacter: offset, in: key.text))
+        guard let key else { return .zero }
+        let target = byteOffset(ofCharacter: offset, in: key.text)
+        ensureLaidOut(byte: target)
+        guard !blocks.isEmpty else { return .zero }
+        let (index, byte) = block(atByte: target)
         var rect = PangoRectangle()
         pango_layout_get_cursor_pos(blocks[index].layout, Int32(byte), &rect, nil)
         let scale = CGFloat(PANGO_SCALE)
@@ -188,8 +275,11 @@ final class GtkTextArea {
 
     /// The top of the line holding the character (Unicode scalar) `offset`, and its height (layout coordinates).
     func lineRect(ofCharacter offset: Int) -> (top: CGFloat, height: CGFloat) {
-        guard !blocks.isEmpty, let key else { return (0, 0) }
-        let (index, byte) = block(atByte: byteOffset(ofCharacter: offset, in: key.text))
+        guard let key else { return (0, 0) }
+        let target = byteOffset(ofCharacter: offset, in: key.text)
+        ensureLaidOut(byte: target)
+        guard !blocks.isEmpty else { return (0, 0) }
+        let (index, byte) = block(atByte: target)
         var rect = PangoRectangle()
         pango_layout_index_to_pos(blocks[index].layout, Int32(byte), &rect)
         let scale = CGFloat(PANGO_SCALE)
@@ -199,6 +289,7 @@ final class GtkTextArea {
     /// The first line starting at or below `y` (layout coordinates): its first character (a Unicode scalar offset),
     /// top and height.
     func lineTop(below y: CGFloat) -> (offset: Int, y: CGFloat, height: CGFloat) {
+        ensureLaidOut(y: y + 1000)
         guard !lines.isEmpty else { return (0, 0, 0) }
         var index = min(firstLine(below: y), lines.count - 1)
         if lines[index].top < y, index + 1 < lines.count { index += 1 }
@@ -218,6 +309,7 @@ final class GtkTextArea {
 
     /// Draws the lines between `scroll` and `scroll + visibleHeight` at `origin` (the text's top left when unscrolled).
     func draw(in cr: Cairo, origin: CGPoint, scroll: CGFloat, visibleHeight: CGFloat, color: Color.Resolved, opacity: Double) {
+        ensureLaidOut(y: scroll + visibleHeight)
         guard !lines.isEmpty else { return }
         color.set(cr, opacity: opacity)
         var index = firstLine(below: scroll)
@@ -234,6 +326,7 @@ final class GtkTextArea {
         in cr: Cairo, font: Font.Resolved, gutterWidth: CGFloat, top: CGFloat, scroll: CGFloat, visibleHeight: CGFloat,
         color: Color.Resolved, currentLine: Int?
     ) {
+        ensureLaidOut(y: scroll + visibleHeight)
         let numbers = GtkLineNumbers(font: font)
         var index = firstLine(below: scroll)
         while index < lines.count, lines[index].top < scroll + visibleHeight {
