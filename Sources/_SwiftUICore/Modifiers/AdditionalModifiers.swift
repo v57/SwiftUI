@@ -178,6 +178,30 @@ extension AppRuntime {
         for url in urls { for handler in urlHandlers { handler.action?(url) } }
         return true
     }
+
+    /// Files and folders on the command line (`app <path>…`, or file URLs as a Linux .desktop file's `%U` passes them)
+    /// go to the windows' `onOpenURL` handlers once they are up, as the Mac's open events do (the GTK and WinUI
+    /// backends call this at launch). Options (`-name`, `--name`) and the argument after one are not paths.
+    public static func openLaunchFiles(_ arguments: [String] = Array(CommandLine.arguments.dropFirst())) {
+        let urls = arguments.indices.compactMap { index -> URL? in
+            let argument = arguments[index]
+            guard !argument.hasPrefix("-"), index == 0 || !arguments[index - 1].hasPrefix("-") else { return nil }
+            if argument.hasPrefix("file://") { return URL(string: argument) }
+            guard FileManager.default.fileExists(atPath: argument) else { return nil }
+            return URL(fileURLWithPath: argument).standardizedFileURL
+        }
+        guard !urls.isEmpty else { return }
+        deliverWhenHandled(urls, attempts: 100)
+    }
+
+    /// Until a window's views are up and have registered their handlers (every 50 ms, up to `attempts` times).
+    private static func deliverWhenHandled(_ urls: [URL], attempts: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + (attempts == 100 ? 0 : 0.05)) {
+            MainActor.assumeIsolated {
+                if !handleOpenURLs(urls), attempts > 1 { deliverWhenHandled(urls, attempts: attempts - 1) }
+            }
+        }
+    }
 }
 
 struct HorizontalRadioGroupKey: EnvironmentKey { static let defaultValue = false }
