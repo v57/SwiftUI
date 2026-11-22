@@ -44,6 +44,9 @@ sealed class ScrollNode : NodeView
 
     public override Panel ChildContainer => content;
 
+    /// Scrolls by dy without animation (script mode's `scrollrun`), as a wheel notch would.
+    public void ScrollBy(double dy) => viewer.ChangeView(null, viewer.VerticalOffset + dy, null, true);
+
     public override void ApplyContent(Reader r)
     {
         var axes = r.U8();

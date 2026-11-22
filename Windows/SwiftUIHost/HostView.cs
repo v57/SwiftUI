@@ -887,6 +887,9 @@ sealed class HostView
     }
 
     /// <summary>Text nodes whose text contains `text`.</summary>
+    /// The scroll views shown now (script mode's `scrollrun`).
+    public IEnumerable<ScrollNode> ScrollNodes() => nodes.Values.OfType<ScrollNode>();
+
     public IEnumerable<NodeView> Find(string text) => nodes.Values.Where(n => n is TextNode && n.Describe().Contains(text, StringComparison.Ordinal));
 
     public NodeView? FirstTextField() => nodes.Values.Where(n => n is TextFieldNode).OrderBy(n => n.Id).FirstOrDefault();

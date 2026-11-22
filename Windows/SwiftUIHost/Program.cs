@@ -170,7 +170,8 @@ static class HostWindow
 ///   around a text) · tapat &lt;x&gt; &lt;y&gt; (the tap target at a point, in dump coordinates)
 ///   · type &lt;text&gt; (into the first text field) · fill &lt;placeholder&gt;|&lt;text&gt; (into the
 ///   field with that placeholder, or #n: the nth field) · keys &lt;text&gt; (key presses to the focused
-///   view, \n for Return) · back · log &lt;message&gt; · exit
+///   view, \n for Return) · back · log &lt;message&gt; · waitfor &lt;text&gt; [ms] · perf start [ms] | report
+///   &lt;label&gt; | launch · scrollrun &lt;dy&gt; &lt;n&gt; [ms] (<see cref="Perf"/>) · exit
 /// </summary>
 static class Script
 {
@@ -222,6 +223,28 @@ static class Script
                         break;
                     case "log":
                         Console.Error.WriteLine("[script] " + argument);
+                        break;
+                    case "perf":
+                        var perf = argument.Split(' ', 2);
+                        switch (perf[0])
+                        {
+                            case "start": Perf.Start(perf.Length > 1 ? double.Parse(perf[1], CultureInfo.InvariantCulture) : null); break;
+                            case "report": Console.Error.WriteLine("[perf] " + Perf.Report(perf.Length > 1 ? perf[1] : "-")); break;
+                            case "launch": Console.Error.WriteLine("[perf] " + Perf.Launch()); break;
+                        }
+                        break;
+                    case "waitfor":
+                        // waitfor <text> [ms]: until a text shows, up to ms (default 5000)
+                        var words = argument.Split(' ');
+                        var limit = 5000;
+                        var wanted = argument;
+                        if (words.Length > 1 && int.TryParse(words[^1], out var ms)) { limit = ms; wanted = string.Join(' ', words[..^1]); }
+                        var until = DateTime.Now.AddMilliseconds(limit);
+                        while (DateTime.Now < until && !(HostWindow.Views.LastOrDefault()?.Find(wanted).Any() ?? false)) await Task.Delay(10);
+                        break;
+                    case "scrollrun":
+                        var numbers = argument.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(v => double.Parse(v, CultureInfo.InvariantCulture)).ToArray();
+                        if (view != null && numbers.Length >= 2) await Perf.ScrollRun(view, numbers[0], (int)numbers[1], numbers.Length > 2 ? (int)numbers[2] : 8);
                         break;
                     case "exit":
                         Application.Current.Exit();
