@@ -48,6 +48,7 @@ public enum WinUIAppRunner {
             openScene(index, value: nil)
         }
         for index in presented { openScene(index, value: nil) }
+        AppRuntime.openLaunchFiles()
     }
 
     /// The app's name, from its DLL (`CodeWinUI.dll` → "Code"): without a bundle, Foundation's name for the process
