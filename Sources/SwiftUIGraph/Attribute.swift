@@ -206,11 +206,14 @@ public class AnyAttribute {
         let old = inputs
         inputs = ContiguousArray(graph.readStack[base...])
         graph.readStack.removeLast(count)
-        // New inputs that were not inputs before gain this output (once, even when read twice).
+        // New inputs that were not inputs before gain this output (once, even when read twice). A destroyed
+        // input gains none: this attribute's own destruction skips destroyed inputs, so the output would
+        // outlive it there, and a later dirty propagation through the input would reach a freed attribute.
         let oldMark = graph.nextStamp()
         for edge in old { edge.attribute.mark = oldMark }
         for edge in inputs where edge.attribute.mark != oldMark {
             edge.attribute.mark = oldMark
+            if edge.attribute.flags.contains(.destroyed) { continue }
             edge.attribute.outputs.append(.passUnretained(self))
         }
         // Old inputs that are no longer read lose it.
@@ -275,7 +278,7 @@ public class AnyAttribute {
                 attribute.flags.insert(.dirtiedWhileComputing)
                 continue
             }
-            if attribute.flags.contains(.dirty) { continue }
+            if attribute.flags.contains(.dirty) || attribute.flags.contains(.destroyed) { continue }
             attribute.flags.insert(.dirty)
             if attribute.flags.contains(.eager) { graph.enqueue(attribute) }
             for output in attribute.outputs { stack.append(output.takeUnretainedValue()) }
