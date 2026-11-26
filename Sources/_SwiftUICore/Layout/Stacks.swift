@@ -162,24 +162,28 @@ nonisolated struct StackAlgorithm {
         }
         let distinctPriorities = uniform ? (count > 0 ? [priorities[0]] : []) : Array(Set(priorities)).sorted(by: >)
         var views: [Int] = []
-        var spacers: [Int] = []
         views.reserveCapacity(count)
+        // Spacers are offered space after every other view, whatever their priority (Apple's HStack: a
+        // `.layoutPriority(-1)` text beside a `Spacer` keeps its full width, beside a flexible view it gets none), in
+        // priority order among themselves; until then each keeps its minimum in reserve.
+        var spacers: [Int] = []
+        var spacerReserve: CGFloat = 0
+        for index in 0..<count where isSpacer[index] {
+            spacers.append(index)
+            spacerReserve += mins[index]
+        }
         for priority in distinctPriorities {
             var lowerMinimums: CGFloat = 0
             views.removeAll(keepingCapacity: true)
-            spacers.removeAll(keepingCapacity: true)
-            for index in 0..<count {
+            for index in 0..<count where !isSpacer[index] {
                 if priorities[index] < priority { lowerMinimums += mins[index] }
-                guard priorities[index] == priority else { continue }
-                if isSpacer[index] { spacers.append(index) } else { views.append(index) }
+                if priorities[index] == priority { views.append(index) }
             }
+            guard !views.isEmpty else { continue }
             var available = remaining - lowerMinimums
             var used: CGFloat = 0
-            // Views are offered space before spacers (least flexible first); spacers take what is
-            // left, so `Text` + `Spacer` gives the text everything but the spacer's minimum.
+            // Least flexible first: `Text` + `Spacer` gives the text everything but the spacer's minimum.
             views.sort { (maxs[$0] - mins[$0], $0) < (maxs[$1] - mins[$1], $1) }
-            var spacerReserve: CGFloat = 0
-            for index in spacers { spacerReserve += mins[index] }
             var left = views.count
             for index in views {
                 let size: CGSize
@@ -203,17 +207,19 @@ nonisolated struct StackAlgorithm {
                 used += size[axis]
                 left -= 1
             }
-            left = spacers.count
+            remaining -= used
+        }
+        if !spacers.isEmpty {
+            spacers.sort { (priorities[$0], -$0) > (priorities[$1], -$1) }
+            var available = remaining
+            var left = spacers.count
             for index in spacers {
-                spacerReserve -= mins[index]
                 let share = max(0, available / CGFloat(left))
                 let size = subviews[index].sizeThatFits(ProposedViewSize(main: share, cross: cross, axis: axis))
                 sizes[index] = size
                 available -= size[axis]
-                used += size[axis]
                 left -= 1
             }
-            remaining -= used
         }
         return sizes
     }
