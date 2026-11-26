@@ -276,7 +276,10 @@ enum GtkText {
         pango_layout_set_attributes(layout, attributes)
         pango_attr_list_unref(attributes)
         if let width, width.isFinite {
-            pango_layout_set_width(layout, Int32(max(0, width) * CGFloat(PANGO_SCALE)))
+            // Pango leaves letter spacing off a line's ends in its extents (the measured width) but counts it when it
+            // breaks or ellipsizes a line: a tracked text drawn at its own measured width came out as "786…772".
+            let slack = text.effectiveRuns.reduce(CGFloat(0)) { max($0, abs($1.tracking)) }
+            pango_layout_set_width(layout, Int32((max(0, width) + slack) * CGFloat(PANGO_SCALE)))
             pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR)
         }
         if let lineLimit = text.lineLimit {
