@@ -314,6 +314,27 @@ open class FileWrapper: NSObject, @unchecked Sendable {
 }
 /// Inline Markdown styling of an attributed string's runs (Apple's Foundation declares it; swift-foundation
 /// keeps it to Apple platforms).
+/// Joins items into a list in the user's language (`ListFormatter`, which swift-corelibs-foundation lacks): English's
+/// "A, B, and C" here, the form Apple's gives for English.
+open class ListFormatter: Formatter, @unchecked Sendable {
+    public class func localizedString(byJoining strings: [String]) -> String {
+        switch strings.count {
+        case 0: return ""
+        case 1: return strings[0]
+        case 2: return "\(strings[0]) and \(strings[1])"
+        default: return strings.dropLast().joined(separator: ", ") + ", and " + strings[strings.count - 1]
+        }
+    }
+
+    open func string(from items: [Any]) -> String? {
+        Self.localizedString(byJoining: items.map { "\($0)" })
+    }
+
+    open override func string(for obj: Any?) -> String? {
+        (obj as? [Any]).flatMap { string(from: $0) }
+    }
+}
+
 public struct InlinePresentationIntent: OptionSet, Hashable, Codable, Sendable {
     public let rawValue: UInt
     public init(rawValue: UInt) { self.rawValue = rawValue }
