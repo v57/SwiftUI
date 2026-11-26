@@ -160,6 +160,22 @@ public struct WindowGroup<Content: View>: Scene {
         self.init("", id: id, for: type, content: content)
     }
 
+    /// Windows presenting a value, with the value a window opened without one (the app's first window, File ▸ New
+    /// Window) presents.
+    @_disfavoredOverload public init<S: StringProtocol, D: Codable & Hashable>(_ title: S, id: String? = nil, for type: D.Type, @ViewBuilder content: @escaping (Binding<D>) -> Content, defaultValue: @escaping () -> D) {
+        self.title = String(title)
+        self.id = id
+        self.valueType = D.self
+        self.content = { value in
+            let box = _WindowValueBox(value: value?.base as? D ?? defaultValue())
+            return { content(Binding(get: { box.value ?? defaultValue() }, set: { box.value = $0 })) }
+        }
+    }
+
+    public init<D: Codable & Hashable>(id: String? = nil, for type: D.Type, @ViewBuilder content: @escaping (Binding<D>) -> Content, defaultValue: @escaping () -> D) {
+        self.init("", id: id, for: type, content: content, defaultValue: defaultValue)
+    }
+
     public var body: Never { fatalError() }
 
     public func _collectWindows(into windows: inout [WindowDescription]) {

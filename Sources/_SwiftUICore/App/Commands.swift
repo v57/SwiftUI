@@ -170,6 +170,14 @@ public struct DismissWindowAction: Sendable {
 
 struct OpenWindowKey: EnvironmentKey { static let defaultValue = OpenWindowAction() }
 struct DismissWindowKey: EnvironmentKey { static let defaultValue = DismissWindowAction() }
+/// The desktop backends (AppKit, GTK, WinUI) open more windows with `openWindow`; Android has one.
+struct SupportsMultipleWindowsKey: EnvironmentKey {
+    #if os(Android)
+    static let defaultValue = false
+    #else
+    static let defaultValue = true
+    #endif
+}
 
 extension EnvironmentValues {
     public var openWindow: OpenWindowAction {
@@ -179,5 +187,10 @@ extension EnvironmentValues {
     public var dismissWindow: DismissWindowAction {
         get { self[DismissWindowKey.self] }
         set { self[DismissWindowKey.self] = newValue }
+    }
+    /// Whether the app can show more than one window (`openWindow`).
+    public var supportsMultipleWindows: Bool {
+        get { self[SupportsMultipleWindowsKey.self] }
+        set { self[SupportsMultipleWindowsKey.self] = newValue }
     }
 }
