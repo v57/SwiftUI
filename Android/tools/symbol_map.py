@@ -76,7 +76,7 @@ M = {
     "folder.badge.minus": "folder_delete", "archivebox": "archive", "tray": "inbox", "tray.full": "inbox",
     "tray.and.arrow.down": "move_to_inbox", "tray.and.arrow.up": "outbox", "shippingbox": "package_2", "cylinder.split.1x2": "database",
     "book": "menu_book", "book.closed": "book", "books.vertical": "library_books", "text.book.closed": "book",
-    "newspaper": "newspaper", "magazine": "auto_stories", "bookmark": "bookmark", "paperclip": "attach_file",
+    "newspaper": "newspaper", "magazine": "auto_stories", "bookmark": "bookmark", "briefcase": "work", "umbrella": "umbrella", "paperclip": "attach_file",
     "link": "link", "pencil": "edit", "square.and.pencil": "edit_square", "pencil.and.outline": "edit_note",
     "highlighter": "ink_highlighter", "eraser": "ink_eraser", "scissors": "content_cut", "ruler": "straighten",
     "paintbrush": "brush", "paintpalette": "palette", "eyedropper": "colorize", "photo": "image", "photo.badge.magnifyingglass": "image_search",
