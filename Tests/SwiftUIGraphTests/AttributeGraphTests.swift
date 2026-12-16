@@ -35,6 +35,90 @@ struct AttributeGraphTests {
         #expect(labelRuns == 1) // cut off: isEven did not change
     }
 
+    /// A rule whose read destroys the subgraph it is in: the attribute must not stay registered with its inputs, or
+    /// they reach it after it is freed.
+    @Test func attributeDestroyedByItsOwnRuleLeavesNoEdges() {
+        let sg = Subgraph(graph: graph)
+        let child = sg.makeChild()
+        let source = Attribute(sg, value: 1)
+        let gate = Attribute(sg) { () -> Int in child.destroy(); return 0 }
+        let inner = Attribute(child) { () -> Int in source.value + gate.value }
+        #expect(inner.value == 1)
+        #expect(inner.isDestroyed)
+        #expect(inner.inputs.isEmpty)
+        #expect(source.outputs.isEmpty)
+        #expect(gate.outputs.isEmpty)
+        source.setValue(2)
+        #expect(!inner.isDirty)
+    }
+
+    /// The rest of such a rule may read attributes of the destroyed subgraph that never had a value, make new ones
+    /// there, and read those: they compute, then let go of their rules.
+    @Test func ruleDestroyingItsSubgraphReadsItsFirstValues() {
+        final class Token {}
+        weak var token: Token?
+        let sg = Subgraph(graph: graph)
+        let child = sg.makeChild()
+        let source = Attribute(sg, value: 1)
+        let gate = Attribute(sg) { () -> Int in child.destroy(); return 0 }
+        let sibling: Attribute<Int>
+        do {
+            let held = Token()
+            token = held
+            sibling = Attribute(child) { () -> Int in _ = held; return source.value + 10 }
+        }
+        let unread = Attribute(child) { () -> Int in source.value }
+        var late: Attribute<Int>?
+        let inner = Attribute(child) { () -> Int in
+            let first = gate.value
+            let made = Attribute(child) { () -> Int in sibling.value + 100 }
+            let bound = Attribute<Int>(child)
+            bound.setRule { made.value + 1000 }
+            late = bound
+            return first + bound.value
+        }
+        #expect(inner.value == 1111)
+        #expect(sibling.peekValue == 11)
+        #expect(late?.peekValue == 1111)
+        #expect(source.outputs.isEmpty)
+        #expect(token == nil)
+        #expect(graph.retired.isEmpty)
+        #expect(graph.liveAttributeCount == 2)
+        source.setValue(2)
+        #expect(!sibling.isDirty && !inner.isDirty && !unread.isDirty)
+        #expect(unread.valueIfPresent == nil)
+    }
+
+    /// What the destroyed subgraph owned lives until that rule ends, and what the rule still makes there is cleaned up.
+    @Test func ruleDestroyingItsSubgraphKeepsItsOwnersUntilItEnds() {
+        final class Owner { var number = 5 }
+        weak var weakOwner: Owner?
+        let sg = Subgraph(graph: graph)
+        let child = sg.makeChild()
+        let gate = Attribute(sg) { () -> Int in child.destroy(); return 0 }
+        var log: [String] = []
+        let inner = Attribute<Int>(child)
+        do {
+            let owner = Owner()
+            weakOwner = owner
+            child.onDestroy { withExtendedLifetime(owner) { log.append("owner") } }
+            inner.setRule { [unowned owner] in
+                let first = gate.value
+                let grandchild = child.makeChild()
+                grandchild.onDestroy { log.append("late") }
+                let made = Attribute(grandchild) { () -> Int in owner.number }
+                let sum = first + made.value
+                log.append("end")
+                return sum
+            }
+        }
+        #expect(inner.value == 5)
+        #expect(log == ["owner", "end", "late"])
+        #expect(weakOwner == nil)
+        #expect(!graph.hasRetired)
+        #expect(graph.liveAttributeCount == 1)
+    }
+
     @Test func dynamicDependenciesAreDropped() {
         let sg = Subgraph(graph: graph)
         let flag = Attribute(sg, value: true)

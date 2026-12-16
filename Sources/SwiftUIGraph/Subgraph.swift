@@ -39,6 +39,12 @@ public final class Subgraph {
 
     public func makeChild() -> Subgraph {
         let child = Subgraph(parent: self)
+        // The rest of a rule whose read destroyed this subgraph: what it still makes here is destroyed from the start.
+        guard isValid else {
+            child.parentReference = nil
+            child.isValid = false
+            return child
+        }
         child.slot = children.count
         children.append(child)
         return child
@@ -61,8 +67,15 @@ public final class Subgraph {
     }
 
     /// Registers a closure run (in reverse registration order) when the subgraph is destroyed.
+    /// Registered with a subgraph already destroyed, it runs when the running rules end (at once when none is).
     public func onDestroy(_ cleanup: @escaping () -> Void) {
-        cleanups.append(cleanup)
+        if isValid {
+            cleanups.append(cleanup)
+        } else if graph.evaluationDepth > 0 {
+            graph.lateCleanups.append(cleanup)
+        } else {
+            cleanup()
+        }
     }
 
     public var attributeCount: Int { attributes.count }
@@ -84,6 +97,7 @@ public final class Subgraph {
         let pending = cleanups
         cleanups.removeAll()
         for cleanup in pending.reversed() { cleanup() }
+        if graph.evaluationDepth > 0 { graph.retiredOwners.append(contentsOf: pending) }
         parent?.removeChild(self)
     }
 

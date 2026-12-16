@@ -99,17 +99,21 @@ public class AnyAttribute {
     /// Runs the rule; returns true when the stored value changed.
     func runRule() -> Bool { false }
     func didDestroy() {}
+    /// Whether the attribute has a rule and no value yet.
+    var awaitsFirstValue: Bool { false }
 
     // MARK: Pull
 
     /// Brings the value up to date without registering a dependency.
     public final func updateIfNeeded() {
         guard flags.contains(.dirty) else { return }
+        precondition(!flags.contains(.computing), "SwiftUI: attribute cycle detected at \(label ?? "<unnamed>")")
         if flags.contains(.destroyed) {
+            // Destroyed before it had a value, and read by a rule that was running then: it computes the one it needs.
+            if awaitsFirstValue { evaluate() }
             flags.remove([.dirty, .forced])
             return
         }
-        precondition(!flags.contains(.computing), "SwiftUI: attribute cycle detected at \(label ?? "<unnamed>")")
         if !flags.contains(.forced) {
             var stale = false
             var index = 0
@@ -148,13 +152,25 @@ public class AnyAttribute {
         AnyAttribute.currentReader = self
         AnyAttribute.currentStamp = graph.nextStamp()
 
+        graph.evaluationDepth += 1
         let changed = runRule()
+        graph.evaluationDepth -= 1
+        // After this rule's own bookkeeping, whichever way it ends.
+        defer { if graph.evaluationDepth == 0, graph.hasRetired { graph.dropRetired() } }
 
         AnyAttribute.currentReader = savedReader
         AnyAttribute.currentStamp = savedStamp
 
         flags.remove([.computing, .dirty, .forced])
         graph.evaluationCount += 1
+        // The rule destroyed the subgraph this attribute is in (a read updated the container that held it): it
+        // adopts no inputs, for nothing would take it off their outputs before it is freed.
+        if flags.contains(.destroyed) {
+            graph.readStack.removeLast(graph.readStack.count - base)
+            flags.remove([.reinvalidated, .dirtiedWhileComputing])
+            if changed { changedRevision = graph.nextRevision() }
+            return
+        }
         adoptReads(from: base)
         // An input dirtied during this evaluation (possibly before the edge existed) must keep this
         // attribute dirty too.
@@ -312,7 +328,18 @@ public class AnyAttribute {
         for edge in inputs where !edge.attribute.flags.contains(.destroyed) { edge.attribute.removeOutput(self) }
         inputs.removeAll()
         outputs.removeAll()
-        didDestroy()
+        retireRule()
+    }
+
+    /// Drops a destroyed attribute's rule: at once, or, while a rule is running that may still read the attribute's
+    /// first value (a rule whose read destroyed the subgraph it is in goes on to its end), when that one has ended.
+    final func retireRule() {
+        if graph.evaluationDepth > 0, awaitsFirstValue {
+            flags.insert([.dirty, .forced])
+            graph.retired.append(self)
+        } else {
+            didDestroy()
+        }
     }
 }
 
@@ -360,7 +387,7 @@ public final class Attribute<Value>: AnyAttribute {
 
     public func setRule(_ rule: @escaping () -> Value) {
         self.rule = rule
-        if !isDestroyed { invalidate() }
+        if isDestroyed { retireRule() } else { invalidate() }
     }
 
     /// Current value; registers a dependency when read from inside another attribute's rule.
@@ -431,6 +458,8 @@ public final class Attribute<Value>: AnyAttribute {
         }
         return isEqual!(lhs, rhs)
     }
+
+    override var awaitsFirstValue: Bool { storage == nil && rule != nil }
 
     override func didDestroy() {
         rule = nil

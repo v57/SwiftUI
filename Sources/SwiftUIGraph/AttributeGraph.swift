@@ -33,6 +33,17 @@ public final class AttributeGraph {
     @exclusivity(unchecked) private var queueSequence: UInt64 = 0
     /// Reads recorded by the rules running now, innermost last (see `AnyAttribute.evaluate`).
     @exclusivity(unchecked) var readStack = ContiguousArray<AnyAttribute.Edge>()
+    /// How many rules are running now, one inside the other.
+    @exclusivity(unchecked) var evaluationDepth = 0
+    /// Attributes destroyed before they had a value while a rule was running: that rule may still read them, so
+    /// they keep their own rule until the outermost one ends (`AnyAttribute.destroy`).
+    @exclusivity(unchecked) var retired: [AnyAttribute] = []
+    /// What subgraphs destroyed while a rule was running owned (`Subgraph.onDestroy` closures, already run): that
+    /// rule may still use the objects they hold, so they go when the outermost one ends.
+    @exclusivity(unchecked) var retiredOwners: [() -> Void] = []
+    /// Cleanups registered with a subgraph already destroyed, by the rest of such a rule; run when it ends.
+    @exclusivity(unchecked) var lateCleanups: [() -> Void] = []
+    var hasRetired: Bool { !retired.isEmpty || !retiredOwners.isEmpty || !lateCleanups.isEmpty }
     public private(set) var isUpdating = false
     private var updateRequested = false
     @exclusivity(unchecked) private var queue = EagerQueue()
@@ -51,6 +62,22 @@ public final class AttributeGraph {
     func nextStamp() -> UInt64 {
         stamp &+= 1
         return stamp
+    }
+
+    func dropRetired() {
+        // Releasing a rule can release subgraphs and views, whose cleanups may retire more.
+        while hasRetired {
+            let cleanups = lateCleanups
+            lateCleanups = []
+            for cleanup in cleanups.reversed() { cleanup() }
+            retiredOwners = []
+            let attributes = retired
+            retired = []
+            for attribute in attributes {
+                attribute.flags.remove([.dirty, .forced])
+                attribute.didDestroy()
+            }
+        }
     }
 
     func enqueue(_ attribute: AnyAttribute) {
