@@ -192,6 +192,23 @@ class ScrollNode(host: HostView, id: Int) : NodeView(host, id, KIND_SCROLL) {
         return true
     }
 
+    /** Scrolls a text field that took the keyboard, or its caret, into view (`View.requestRectangleOnScreen`). */
+    override fun requestChildRectangleOnScreen(child: android.view.View, rectangle: android.graphics.Rect, immediate: Boolean): Boolean {
+        val margin = (REVEAL_MARGIN * host.density).roundToInt()
+        fun shift(start: Int, end: Int, scroll: Int, extent: Int) = when {
+            start - margin < scroll || end - start + 2 * margin > extent -> start - margin - scroll
+            end + margin > scroll + extent -> end + margin - scroll - extent
+            else -> 0
+        }
+        val left = rectangle.left + child.left - child.scrollX
+        val top = rectangle.top + child.top - child.scrollY
+        val x = scrollX; val y = scrollY
+        scrollToClamped(
+            if (horizontal) x + shift(left, left + rectangle.width(), x, width) else x,
+            if (vertical) y + shift(top, top + rectangle.height(), y, height) else y)
+        return x != scrollX || y != scrollY
+    }
+
     private fun dragBy(dx: Int, dy: Int, event: MotionEvent) {
         var x = scrollX + dx
         var y = scrollY + dy
@@ -273,5 +290,7 @@ class ScrollNode(host: HostView, id: Int) : NodeView(host, id, KIND_SCROLL) {
         const val PHASE_IDLE = 0
         const val PHASE_INTERACTING = 2
         const val PHASE_DECELERATING = 3
+        /** Space kept around a field scrolled into view, in points. */
+        const val REVEAL_MARGIN = 16f
     }
 }

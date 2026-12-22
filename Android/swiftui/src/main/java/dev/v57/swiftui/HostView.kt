@@ -72,8 +72,10 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
             val i = windowInsets.getInsets(types)
             val updated = intArrayOf(i.left, i.top, i.right, i.bottom)
             if (!updated.contentEquals(insets)) {
+                val shrinks = updated[3] > insets[3]
                 insets = updated
                 updateRootFrame()
+                if (shrinks) revealField()
             }
             WindowInsets.CONSUMED
         }
@@ -107,6 +109,11 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
         if (changed) updateRootFrame()
         root.layoutToFrame()
     }
+
+    /** The field that opened the keyboard may be under it, or under what moved up with it: once that's laid out. */
+    private fun revealField() = postDelayed({
+        (findFocus() as? EditText)?.let { it.requestRectangleOnScreen(Rect(0, 0, it.width, it.height)) }
+    }, 100)
 
     private fun updateRootFrame() {
         if (width == 0 || height == 0 || host == 0L) return
