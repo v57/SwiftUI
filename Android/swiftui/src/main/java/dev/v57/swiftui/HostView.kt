@@ -35,6 +35,16 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
         private set
     private var insets = IntArray(4) // left, top, right, bottom (px)
     private var frameRequested = false
+
+    // Above `init`, whose `createHost` and `setEnvironment` already send updates.
+    /**
+     * Events the views sent while an update was being applied, for after it: removing a view that is being touched (or
+     * focused) cancels its touch, and Swift, called back in the middle of its own update, sent the same update again,
+     * without end.
+     */
+    private val eventsWhileApplying = ArrayDeque<() -> Unit>()
+    private var applying = false
+
     val fileDialogs = (context as? Activity)?.let { activity ->
         FileDialogs(activity) { id, paths ->
             if (host != 0L) Native.event(host, -1, Events.FILE_DIALOG, 0.0, 0.0, 0.0, (listOf(id) + paths.orEmpty()).joinToString("\n"))
@@ -107,14 +117,6 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
     }
 
     // MARK: Commands
-
-    /**
-     * Events the views sent while an update was being applied, for after it: removing a view that is being touched (or
-     * focused) cancels its touch, and Swift, called back in the middle of its own update, sent the same update again,
-     * without end.
-     */
-    private val eventsWhileApplying = ArrayDeque<() -> Unit>()
-    private var applying = false
 
     private fun sendDelayedEvents() {
         while (!applying) (eventsWhileApplying.removeFirstOrNull() ?: return)()
