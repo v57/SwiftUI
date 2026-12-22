@@ -19,6 +19,8 @@ object Native {
     /** What a [WebSession]'s page reports, and whether a navigation it starts goes ahead. */
     @JvmStatic external fun webEvent(session: Int, kind: Int, value: Int, text: String)
     @JvmStatic external fun webDecide(session: Int, url: String, isMainFrame: Boolean, isLink: Boolean): Boolean
+    /** The services a [ServiceDiscovery] browser sees now; any thread. */
+    @JvmStatic external fun servicesChanged(browser: Int, services: String)
 }
 
 /** Event types (AndroidHost.Event). */

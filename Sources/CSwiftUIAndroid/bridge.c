@@ -325,6 +325,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *javaVM, void *reserved) {
     sui_tls_load(e);
     sui_media_load(e);
     sui_web_load(e);
+    sui_discovery_load(e, native);
     check(e);
     return JNI_VERSION_1_6;
 }
