@@ -27,6 +27,9 @@ M = {
     "chevron.right": "chevron_right", "chevron.up": "expand_less", "chevron.down": "expand_more",
     "chevron.up.chevron.down": "unfold_more", "chevron.down.circle": "expand_circle_down",
     "chevron.left.forwardslash.chevron.right": "code",
+    "gobackward": "replay", "gobackward.10": "replay_10", "gobackward.30": "replay_30", "gobackward.5": "replay_5",
+    "goforward": "forward_media", "goforward.10": "forward_10", "goforward.30": "forward_30", "goforward.5": "forward_5",
+    "rotate.left": "rotate_left", "rotate.right": "rotate_right",
     # Apps & devices
     "app": "crop_square", "app.badge": "app_badging", "app.dashed": "select", "apple.logo": "phone_iphone",
     "apple.intelligence": "auto_awesome", "apple.terminal": "terminal", "terminal": "terminal",
