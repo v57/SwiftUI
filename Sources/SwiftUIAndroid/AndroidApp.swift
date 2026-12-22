@@ -117,6 +117,9 @@ public enum AndroidAppRunner {
         }
     }
 
+    /// The front window's host.
+    static var frontHost: AndroidHost? { windows.last { $0.host != nil }?.host }
+
     static func hostWillClose(_ host: AndroidHost) {
         guard let index = windows.firstIndex(where: { $0.host === host }) else { return }
         let window = windows.remove(at: index)

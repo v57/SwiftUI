@@ -201,10 +201,11 @@ final class AndroidHost {
 
     /// The system Back button: dismisses the top presentation (sheet, alert, ...), else does what Escape does on a
     /// desktop (`onExitCommand`, `onKeyPress(.escape)`, a Cancel button: what an app draws itself, like a menu or a
-    /// dialog, closes that way), else pops the navigation stack.
+    /// dialog, closes that way), else pops the navigation stack. Its Escape has no characters, for views to tell it from
+    /// the key: a terminal takes the key and leaves Back alone.
     func back() -> Bool {
         var handled = graph.dismissTopPresentation()
-            || graph.handleKeyPress(KeyPress(key: .escape, characters: "\u{1B}", modifiers: [], phase: .down))
+            || graph.handleKeyPress(KeyPress(key: .escape, characters: "", modifiers: [], phase: .down))
             || graph.performKeyboardShortcut(.cancelAction)
         if !handled, let pop = toolbarActions["navigation.back"] {
             pop()

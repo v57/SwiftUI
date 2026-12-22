@@ -181,6 +181,9 @@ class EffectNode(host: HostView, id: Int) : NodeView(host, id, KIND_EFFECT) {
     /** The node has hover handlers (HostView feeds them from touches and pointer hover). */
     val tracksHover get() = touchFlags and FLAG_HOVER != 0
 
+    /** Taps on a scroll view inside come here (ScrollNode). */
+    val takesTaps get() = touchFlags and (FLAG_PRIMARY or FLAG_POINTER) != 0
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val touchFlags = touchFlags and FLAG_HOVER.inv()
         if (touchFlags == 0 && !isFocusable) return false
@@ -247,7 +250,14 @@ class EffectNode(host: HostView, id: Int) : NodeView(host, id, KIND_EFFECT) {
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
         if (isFocusable) host.event(nodeId, Events.FOCUS_CHANGED, if (gainFocus) 1.0 else 0.0)
+        if (gainFocus && host.isTyping) host.showTypingKeyboard()
     }
+
+    // The on-screen keyboard types into the focused view (AndroidKeyboard).
+    override fun onCheckIsTextEditor() = isFocusable && host.isTyping
+
+    override fun onCreateInputConnection(info: android.view.inputmethod.EditorInfo) =
+        if (isFocusable) host.typingConnection(this, info) else null
 
     companion object {
         const val FLAG_PRIMARY = 1

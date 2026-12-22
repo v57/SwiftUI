@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Rect
 import android.net.Uri
+import android.text.InputType
 import android.util.SparseArray
 import android.view.Choreographer
 import android.view.HapticFeedbackConstants
@@ -16,6 +17,9 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import java.nio.ByteBuffer
@@ -44,6 +48,8 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
      */
     private val eventsWhileApplying = ArrayDeque<() -> Unit>()
     private var applying = false
+    /** The on-screen keyboard types into this view, as key presses (AndroidKeyboard). */
+    private var typing = false
 
     val fileDialogs = (context as? Activity)?.let { activity ->
         FileDialogs(activity) { id, paths ->
@@ -208,7 +214,94 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
     /** A field with the keyboard went away. */
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
-        if (gainFocus) context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(windowToken, 0)
+        if (!gainFocus) return
+        if (typing) showTypingKeyboard() else inputMethods.hideSoftInputFromWindow(windowToken, 0)
+    }
+
+    private val inputMethods get() = context.getSystemService(InputMethodManager::class.java)
+
+    private fun setTyping(on: Boolean) {
+        val changed = typing != on
+        typing = on
+        val focus = findFocus()
+        if (on) {
+            if (focus == null || focus is EditText) requestFocus()
+            showTypingKeyboard()
+        } else if (changed && focus != null && focus !is EditText) {
+            inputMethods.hideSoftInputFromWindow(windowToken, 0)
+            inputMethods.restartInput(focus)
+        }
+    }
+
+    /**
+     * For the focused view: this one, or the `focusable` view that reads the keys. Posted: a view that just took the
+     * focus isn't served by the input method yet.
+     */
+    fun showTypingKeyboard() = post {
+        val focus = findFocus()
+        if (!typing || focus == null || focus is EditText) return@post
+        // It got the focus before it took text.
+        if (!inputMethods.isAcceptingText) inputMethods.restartInput(focus)
+        inputMethods.showSoftInput(focus, 0)
+    }
+
+    val isTyping get() = typing
+
+    override fun onCheckIsTextEditor() = typing
+
+    override fun onCreateInputConnection(info: EditorInfo): InputConnection? = typingConnection(this, info)
+
+    fun typingConnection(view: View, info: EditorInfo): InputConnection? {
+        if (!typing) return null
+        // No type: keyboards send plain keys, with no suggestions or corrections.
+        info.inputType = InputType.TYPE_NULL
+        info.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_ACTION_NONE
+        return TypingConnection(view)
+    }
+
+    /** Text from the on-screen keyboard as key presses; keys it sends as such come through [dispatchKeyEvent]. */
+    private inner class TypingConnection(view: View) : BaseInputConnection(view, false) {
+        /** Letters a keyboard is still composing (some do even without a text type), typed once it's done. */
+        private var composing = ""
+
+        override fun commitText(text: CharSequence, newCursorPosition: Int): Boolean {
+            composing = ""
+            type(text.toString())
+            return true
+        }
+
+        override fun setComposingText(text: CharSequence, newCursorPosition: Int): Boolean {
+            composing = text.toString()
+            return true
+        }
+
+        override fun finishComposingText(): Boolean {
+            val text = composing
+            composing = ""
+            type(text)
+            return true
+        }
+
+        override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+            repeat(beforeLength) { press(-3, "\b") }
+            repeat(afterLength) { press(-4, "\u007F") }
+            return true
+        }
+
+        private fun type(text: String) {
+            text.codePoints().forEach { point ->
+                when (point) {
+                    '\n'.code, '\r'.code -> press(-1, "\r")
+                    '\t'.code -> press(-5, "\t")
+                    ' '.code -> press(-6, " ")
+                    else -> press(Character.toLowerCase(point), String(Character.toChars(point)))
+                }
+            }
+        }
+
+        private fun press(code: Int, characters: String) {
+            for (phase in intArrayOf(0, 2)) if (host != 0L) Native.key(host, code, characters, 0, phase)
+        }
     }
 
     /** Keys go to SwiftUI (`onKeyPress`, shortcuts) before the focused view; plain typing goes to the field alone. */
@@ -372,6 +465,10 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
             configureWindow((argument ?: "").split("\n"))
             null
         }
+        PLATFORM_TYPING -> {
+            setTyping(argument == "1")
+            null
+        }
         PLATFORM_FILE_DIALOG -> if (fileDialogs?.present(argument ?: "") == true) "" else null
         PLATFORM_OPEN_WINDOW -> {
             // Another window of the app: an activity over this one, which Back closes.
@@ -502,6 +599,7 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
         const val PLATFORM_CONFIGURE_WINDOW = 14
         const val PLATFORM_FILE_DIALOG = 15
         const val PLATFORM_REVEAL = 16
+        const val PLATFORM_TYPING = 17
 
         const val PHASE_ACTIVE = 0
         const val PHASE_INACTIVE = 1

@@ -352,6 +352,8 @@ enum AndroidPlatform {
         /// Non-nil when the picker opened (AndroidFileDialogs).
         case fileDialog
         case reveal
+        /// The keyboard without a text field (AndroidKeyboard): "1" or "0".
+        case typing
     }
 
     @MainActor

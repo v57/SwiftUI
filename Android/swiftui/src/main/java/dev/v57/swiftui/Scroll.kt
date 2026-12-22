@@ -186,10 +186,33 @@ class ScrollNode(host: HostView, id: Int) : NodeView(host, id, KIND_SCROLL) {
                     dragBy(dx, dy, event)
                 }
             }
-            MotionEvent.ACTION_UP -> if (dragging) endDrag(true)
+            MotionEvent.ACTION_UP -> if (dragging) endDrag(true) else tapAround(event)
             MotionEvent.ACTION_CANCEL -> if (dragging) endDrag(false)
         }
         return true
+    }
+
+    /**
+     * A tap no content took goes to the gesture around the scroll view, as in SwiftUI (a tap on a terminal's text raises
+     * its keyboard): the touch was this view's from the start, in case it became a scroll.
+     */
+    private fun tapAround(event: MotionEvent) {
+        val point = floatArrayOf(event.x, event.y)
+        var child: android.view.View = this
+        while (true) {
+            val parent = child.parent as? android.view.ViewGroup ?: return
+            if (!child.matrix.isIdentity) child.matrix.mapPoints(point)
+            point[0] += child.left - parent.scrollX; point[1] += child.top - parent.scrollY
+            if (parent is EffectNode && parent.takesTaps) {
+                for (action in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                    val copy = MotionEvent.obtain(event.downTime, event.eventTime, action, point[0], point[1], event.metaState)
+                    parent.onTouchEvent(copy)
+                    copy.recycle()
+                }
+                return
+            }
+            child = parent
+        }
     }
 
     /** Scrolls a text field that took the keyboard, or its caret, into view (`View.requestRectangleOnScreen`). */
