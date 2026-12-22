@@ -157,8 +157,8 @@ swift run Hello
 ```
 
 **Android** (cross-compiled on macOS; installs on a device connected over adb). Needs the swift.org
-toolchain and the Swift SDK for Android of the same version (6.3.3), a JDK (21) and Gradle; the expected
-locations are in `Android/scripts/env.sh`, each overridable with its environment variable. `build-app`
+toolchain and the Swift SDK for Android of the same version (6.4.4), the NDK (r30), a JDK (21) and Gradle; the expected
+locations are in `Android/scripts/env.sh`, each overridable in `Android/local.env` (not in git). `build-app`
 compiles `libHello.so`, packages it with the Swift runtime and SwiftUI's Kotlin host into an APK, installs
 and launches it (`--no-install` only builds; `-c release` for a smaller, faster build):
 
