@@ -46,6 +46,8 @@ class ScrollNode(host: HostView, id: Int) : NodeView(host, id, KIND_SCROLL) {
     private var phase = PHASE_IDLE
 
     init {
+        // Android tints a whole focused view gray; SwiftUI shows focus itself.
+        defaultFocusHighlightEnabled = false
         isScrollContainer = true
         scrollBarStyle = SCROLLBARS_INSIDE_OVERLAY
         isVerticalScrollBarEnabled = true

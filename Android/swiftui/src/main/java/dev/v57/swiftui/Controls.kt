@@ -217,18 +217,26 @@ class TextFieldNode(host: HostView, id: Int) : NodeView(host, id, KIND_TEXT_FIEL
     }
     private var tracksSelection = false
     private var updating = false
+    /**
+     * The text is changing and Swift hasn't heard yet. EditText moves the caret first (reported then, it would be an
+     * offset in the old text), and the update the new text brings still carries the old caret.
+     */
+    private var typing = false
     private var wantsFocus = false
     private var configured = -1
+    private var styled = -2
     private val defaultBackground = field.background
     private val defaultPadding = intArrayOf(field.paddingLeft, field.paddingTop, field.paddingRight, field.paddingBottom)
 
     init {
         addView(field)
         field.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) { typing = true }
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable?) {
                 if (!updating) host.event(nodeId, Events.SET_TEXT, text = s.toString())
+                typing = false
+                reportSelection(min(field.selectionStart, field.selectionEnd), max(field.selectionStart, field.selectionEnd))
             }
         })
         field.setOnEditorActionListener { _, action, _ ->
@@ -244,7 +252,7 @@ class TextFieldNode(host: HostView, id: Int) : NodeView(host, id, KIND_TEXT_FIEL
 
     // Called by EditText's constructor too, before this node's properties exist.
     private fun reportSelection(start: Int, end: Int) {
-        if (tracksSelection && !updating && start >= 0) host.event(nodeId, Events.SET_SELECTION, start.toDouble(), (end - start).toDouble())
+        if (tracksSelection && !updating && !typing && start >= 0) host.event(nodeId, Events.SET_SELECTION, start.toDouble(), (end - start).toDouble())
     }
 
     /** Autofill hints from `textContentType`. */
@@ -316,17 +324,24 @@ class TextFieldNode(host: HostView, id: Int) : NodeView(host, id, KIND_TEXT_FIEL
             field.setText(text)
             field.setSelection(min(selection.coerceAtLeast(0), text.length))
         }
-        if (selectionStart >= 0 && (field.selectionStart != selectionStart || field.selectionEnd != selectionStart + selectionLength)) {
+        if (!typing && selectionStart >= 0 && (field.selectionStart != selectionStart || field.selectionEnd != selectionStart + selectionLength)) {
             val end = field.text.length
             field.setSelection(min(selectionStart, end), min(selectionStart + selectionLength, end))
         }
-        field.hint = placeholder
-        field.isEnabled = enabled
-        field.setTextSize(TypedValue.COMPLEX_UNIT_PX, size * d)
-        field.typeface = Fonts.typeface(design, weight, italic, name)
-        field.setTextColor(color)
-        field.setHintTextColor(withAlpha(color, 0.5f))
-        field.textAlignment = when (alignment) { 1 -> TEXT_ALIGNMENT_CENTER; 2 -> TEXT_ALIGNMENT_VIEW_END; else -> TEXT_ALIGNMENT_VIEW_START }
+        // Only what changed: setting the hint drops the text's layout, and an update comes while EditText takes focus from
+        // a tap (its caret moves); without a layout it then puts the caret at the end.
+        if (field.hint?.toString() != placeholder) field.hint = placeholder
+        if (field.isEnabled != enabled) field.isEnabled = enabled
+        if (field.textSize != size * d) field.setTextSize(TypedValue.COMPLEX_UNIT_PX, size * d)
+        val typeface = Fonts.typeface(design, weight, italic, name)
+        if (field.typeface != typeface) field.typeface = typeface
+        if (field.currentTextColor != color || configured != styled) {
+            styled = configured
+            field.setTextColor(color)
+            field.setHintTextColor(withAlpha(color, 0.5f))
+        }
+        val textAlignment = when (alignment) { 1 -> TEXT_ALIGNMENT_CENTER; 2 -> TEXT_ALIGNMENT_VIEW_END; else -> TEXT_ALIGNMENT_VIEW_START }
+        if (field.textAlignment != textAlignment) field.textAlignment = textAlignment
         updating = false
         if (focus != wantsFocus) {
             wantsFocus = focus

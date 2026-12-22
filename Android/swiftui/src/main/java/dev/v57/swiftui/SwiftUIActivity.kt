@@ -27,7 +27,11 @@ open class SwiftUIActivity : Activity() {
         if (android.system.Os.getenv("HOME").isNullOrEmpty() || android.system.Os.getenv("HOME") == "/") {
             android.system.Os.setenv("HOME", filesDir.absolutePath, true)
         }
+        // Foundation there ignores HOME: its home was "/", and so URL.documentsDirectory "/Documents".
+        android.system.Os.setenv("CFFIXED_USER_HOME", filesDir.absolutePath, true)
         android.system.Os.setenv("TMPDIR", cacheDir.absolutePath, true)
+        // The folders every other system gives a home (URL.documentsDirectory and the rest name them).
+        for (name in listOf("Documents", "Downloads", ".cache", ".config", ".local/share")) java.io.File(filesDir, name).mkdirs()
         // The system's language, or the app's own (Android's per-app languages): Swift's AppLanguage reads it.
         val locale = resources.configuration.locales[0]
         android.system.Os.setenv("LANG", locale.toLanguageTag(), true)
