@@ -19,6 +19,13 @@ object Native {
     /** What a [WebSession]'s page reports, and whether a navigation it starts goes ahead. */
     @JvmStatic external fun webEvent(session: Int, kind: Int, value: Int, text: String)
     @JvmStatic external fun webDecide(session: Int, url: String, isMainFrame: Boolean, isLink: Boolean): Boolean
+    /** What a [SurfaceSession] draws into (null: gone, drawing has stopped when this returns), and its raw input. */
+    @JvmStatic external fun surfaceChanged(session: Int, surface: android.view.Surface?)
+    /** The fingers down now, each as id, x and y. */
+    @JvmStatic external fun surfaceTouches(session: Int, touches: FloatArray, time: Double, cancelled: Boolean)
+    @JvmStatic external fun surfacePointer(session: Int, kind: Int, button: Int, x: Float, y: Float, dx: Float, dy: Float, time: Double)
+    @JvmStatic external fun surfaceKey(session: Int, code: Int, down: Boolean, modifiers: Int, text: String)
+    @JvmStatic external fun surfaceText(session: Int, kind: Int, text: String)
     /** The services a [ServiceDiscovery] browser sees now; any thread. */
     @JvmStatic external fun servicesChanged(browser: Int, services: String)
 }

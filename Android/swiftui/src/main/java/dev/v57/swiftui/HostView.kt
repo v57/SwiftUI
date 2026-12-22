@@ -83,6 +83,7 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
                 updateRootFrame()
                 if (shrinks) revealField()
             }
+            SurfaceSession.keyboardChanged(windowInsets.isVisible(WindowInsets.Type.ime()))
             WindowInsets.CONSUMED
         }
     }
@@ -306,6 +307,8 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
 
     /** Keys go to SwiftUI (`onKeyPress`, shortcuts) before the focused view; plain typing goes to the field alone. */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // A surface with raw input takes every key, shortcuts too.
+        if (findFocus() is InputSurfaceView) return super.dispatchKeyEvent(event)
         val code = keyCode(event)
         if (code == 0 || host == 0L) return super.dispatchKeyEvent(event)
         val modifiers = (if (event.isShiftPressed) 1 else 0) or (if (event.isCtrlPressed) 2 else 0) or

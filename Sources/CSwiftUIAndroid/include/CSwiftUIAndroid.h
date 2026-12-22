@@ -47,6 +47,13 @@ void sui_web_open(int32_t id, const char *address, const char *html);
 void sui_web_command(int32_t id, int32_t command);
 void sui_web_evaluate(int32_t id, int32_t request, const char *script);
 
+/// SurfaceSession's calls: a view something else draws into, with raw input (AndroidSurface.swift). `create` returns its
+/// id, or -1; `place` puts the picture in a part of the view (dp).
+int32_t sui_surface_create(void);
+void sui_surface_place(int32_t id, float x, float y, float width, float height);
+void sui_surface_keyboard(int32_t id, bool shown);
+void sui_surface_release(int32_t id);
+
 // MARK: Main loop
 /// Drains libdispatch's main queue and fires Foundation run loop timers on the main ALooper.
 /// Call on the main thread.
@@ -69,4 +76,11 @@ void swiftui_timer_fired(void);
 void swiftui_media_event(int32_t session, int32_t kind, double a, double b, const char *text);
 void swiftui_web_event(int32_t session, int32_t kind, int32_t value, const char *text);
 bool swiftui_web_decide(int32_t session, const char *url, bool isMainFrame, bool isLink);
+/// `window` is an ANativeWindow, valid until the call with NULL returns.
+void swiftui_surface_changed(int32_t session, void *window);
+/// `touches`: the fingers down now, `count` times id, x and y.
+void swiftui_surface_touches(int32_t session, const float *touches, int32_t count, double time, bool cancelled);
+void swiftui_surface_pointer(int32_t session, int32_t kind, int32_t button, float x, float y, float dx, float dy, double time);
+void swiftui_surface_key(int32_t session, int32_t code, bool down, int32_t modifiers, const char *text);
+void swiftui_surface_text(int32_t session, int32_t kind, const char *text);
 #endif

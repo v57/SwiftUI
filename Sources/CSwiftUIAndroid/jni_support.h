@@ -23,6 +23,7 @@ void sui_tls_load(JNIEnv *e);
 void sui_media_load(JNIEnv *e);
 /// The same for web pages (web.c).
 void sui_web_load(JNIEnv *e);
-/// The same for DNS-SD (discovery.c), which also registers its own callback.
+/// The same for drawing surfaces (surface.c) and DNS-SD (discovery.c), which also register their own callbacks.
+void sui_surface_load(JNIEnv *e, jclass native);
 void sui_discovery_load(JNIEnv *e, jclass native);
 #endif
