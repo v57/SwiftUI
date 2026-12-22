@@ -80,7 +80,11 @@ class ScrollNode(host: HostView, id: Int) : NodeView(host, id, KIND_SCROLL) {
         if (request != requestID && hasRequest) {
             requestID = request
             scroller.forceFinished(true)
-            scrollToClamped((requestX * d).roundToInt(), (requestY * d).roundToInt())
+            val x = (requestX * d).roundToInt(); val y = (requestY * d).roundToInt()
+            scrollToClamped(x, y)
+            // Swift takes a request as done: the content that got shorter since cut it short, and a lazy stack left its
+            // first rows out as scrolled past.
+            if (scrollX != x || scrollY != y) host.event(nodeId, Events.SCROLLED, scrollX / d.toDouble(), scrollY / d.toDouble())
         } else if (!appliedAnchor && hasAnchor && width > 0 && height > 0 && documentWidth > 0 && documentHeight > 0) {
             appliedAnchor = true
             scrollToClamped((maxX * anchorX).roundToInt(), (maxY * anchorY).roundToInt())
