@@ -155,6 +155,13 @@ extension View {
         environment(\.tint, tint)
     }
 
+    /// Any style as the tint, by the color it has here (a gradient's average).
+    public func tint<S: ShapeStyle>(_ tint: S?) -> some View {
+        transformEnvironment(\.self) { environment in
+            environment.tint = tint.map { $0 as? Color ?? Color($0._resolvePaint(in: environment).color) }
+        }
+    }
+
     public func lineLimit(_ number: Int?) -> some View {
         environment(\.lineLimit, number)
     }
