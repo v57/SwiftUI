@@ -305,7 +305,11 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
 
     fun platform(op: Int, argument: String?): String? = when (op) {
         PLATFORM_OPEN_URL -> {
-            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(argument))) }
+            SharedFiles.open(context, Uri.parse(argument))
+            null
+        }
+        PLATFORM_REVEAL -> {
+            Uri.parse(argument).path?.let { SharedFiles.reveal(context, java.io.File(it)) }
             null
         }
         PLATFORM_HAPTIC -> {
@@ -313,8 +317,13 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
             null
         }
         PLATFORM_SHARE -> {
-            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, argument)
-            runCatching { context.startActivity(Intent.createChooser(send, null)) }
+            val lines = (argument ?: "").split("\n")
+            if (lines.all { it.startsWith("file://") }) {
+                SharedFiles.share(context, lines.mapNotNull { Uri.parse(it).path }.map { java.io.File(it) })
+            } else {
+                val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, argument)
+                runCatching { context.startActivity(Intent.createChooser(send, null)) }
+            }
             null
         }
         PLATFORM_COPY -> {
@@ -483,6 +492,7 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
         const val PLATFORM_CLOSE_WINDOW = 13
         const val PLATFORM_CONFIGURE_WINDOW = 14
         const val PLATFORM_FILE_DIALOG = 15
+        const val PLATFORM_REVEAL = 16
 
         const val PHASE_ACTIVE = 0
         const val PHASE_INACTIVE = 1

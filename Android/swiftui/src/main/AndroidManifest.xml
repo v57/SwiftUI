@@ -1,2 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" />
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- The app's files, each only for the app it was handed to (SharedFiles.kt). -->
+        <provider
+            android:name="dev.v57.swiftui.SharedFiles"
+            android:authorities="${applicationId}.swiftui.files"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+    </application>
+</manifest>

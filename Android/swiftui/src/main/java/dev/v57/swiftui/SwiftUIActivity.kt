@@ -29,6 +29,7 @@ open class SwiftUIActivity : Activity() {
         }
         android.system.Os.setenv("TMPDIR", cacheDir.absolutePath, true)
         // The folders every other system gives a home (URL.documentsDirectory and the rest name them).
+        SharedFiles.linkDownloads(applicationContext)
         for (name in listOf("Documents", "Downloads", ".cache", ".config", ".local/share")) java.io.File(filesDir, name).mkdirs()
         // The system's language, or the app's own (Android's per-app languages): Swift's AppLanguage reads it.
         val locale = resources.configuration.locales[0]

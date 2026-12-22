@@ -139,9 +139,16 @@ class FileDialogs(private val activity: Activity, private val report: (id: Strin
             Log.w(SwiftUIActivity.TAG, "Couldn't $what a document of ${uri.authority}: $error")
         }
 
-        /** What a process that ended early left behind. */
+        /** What a process that ended early left behind, and what the app's own trash (`trashItem`) held for 30 days. */
         fun cleanUp(context: android.content.Context) {
             File(context.cacheDir, "Saving").deleteRecursively()
+            val trash = File(context.filesDir, ".local/share/Trash")
+            val expired = System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000
+            for (info in File(trash, "info").listFiles().orEmpty()) {
+                if (info.lastModified() > expired) continue
+                File(trash, "files/" + info.name.removeSuffix(".trashinfo")).deleteRecursively()
+                info.delete()
+            }
         }
     }
 }

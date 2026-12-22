@@ -361,6 +361,8 @@ public protocol RenderBackend: PlatformServices {
     func setPresentation(of view: AnyObject, node: RenderNode)
     /// Opens a URL with the platform's default handler (`Link`, `openURL`).
     func openURL(_ url: URL)
+    /// Shows a file in its folder in the system's file manager (`SystemFiles.reveal`).
+    func revealFile(_ url: URL)
     /// Shows a native open/save panel; `completion` gets the chosen URLs, or nil when cancelled.
     func presentFileDialog(_ request: FileDialogRequest, completion: @escaping @MainActor ([URL]?) -> Void)
     /// Shows the platform share sheet (`ShareLink`) for URLs, strings or other platform items.
@@ -390,6 +392,7 @@ extension RenderBackend {
     }
     public func setPresentation(of view: AnyObject, node: RenderNode) {}
     public func openURL(_ url: URL) {}
+    public func revealFile(_ url: URL) { openURL(url.deletingLastPathComponent()) }
     public func share(_ items: [Any]) {}
     public func writeToPasteboard(_ items: [Any]) {}
     public func performHapticFeedback(_ feedback: SensoryFeedback) {}

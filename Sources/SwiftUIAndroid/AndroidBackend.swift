@@ -293,6 +293,10 @@ public final class AndroidBackend: RenderBackend {
         _ = AndroidPlatform.call(hostView, .openURL, url.absoluteString)
     }
 
+    public func revealFile(_ url: URL) {
+        _ = AndroidPlatform.call(hostView, .reveal, url.absoluteString)
+    }
+
     public func presentFileDialog(_ request: FileDialogRequest, completion: @escaping @MainActor ([URL]?) -> Void) {
         fileDialogs.present(request, host: hostView, completion: completion)
     }
@@ -347,6 +351,7 @@ enum AndroidPlatform {
         case configureWindow
         /// Non-nil when the picker opened (AndroidFileDialogs).
         case fileDialog
+        case reveal
     }
 
     @MainActor

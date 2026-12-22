@@ -187,6 +187,16 @@ extension View {
 }
 #endif
 
+/// Opens files and links for code outside a view (`openURL` inside one), through the most recently created window's
+/// backend: `NSWorkspace` on the Mac (SwiftUI extension).
+@MainActor
+public enum SystemFiles {
+    /// Opens a link in the browser, a file in the app the user has for it.
+    public static func open(_ url: URL) { FileDialogs.backend?.openURL(url) }
+    /// Shows a file in its folder in the system's file manager.
+    public static func reveal(_ url: URL) { FileDialogs.backend?.revealFile(url) }
+}
+
 /// File panels for code outside a view (a menu command's helper, a library), shown by the most recently
 /// created window's backend: what `NSOpenPanel` and `NSSavePanel` are on the Mac (SwiftUI extension).
 ///

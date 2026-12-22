@@ -45,6 +45,20 @@ extension FileManager {
         outResultingURL?.pointee = nil
         #else
         let home = homeDirectoryForCurrentUser
+        #if os(Android)
+        // The user's files (Downloads) go to the system's trash: the media store knows a trashed file by this name,
+        // lists it in Files and deletes it once it expires. The app's own go to a trash of its own, below, which the
+        // Kotlin host empties of what is as old.
+        let path = url.resolvingSymlinksInPath().path
+        if !path.hasPrefix(home.resolvingSymlinksInPath().path + "/") {
+            let expiry = Int(Date().timeIntervalSince1970) + 30 * 24 * 60 * 60
+            let trashed = URL(fileURLWithPath: path).deletingLastPathComponent()
+                .appendingPathComponent(".trashed-\(expiry)-\(url.lastPathComponent)")
+            try moveItem(at: URL(fileURLWithPath: path), to: trashed)
+            outResultingURL?.pointee = trashed as NSURL
+            return
+        }
+        #endif
         let trash = ProcessInfo.processInfo.environment["XDG_DATA_HOME"].map { URL(fileURLWithPath: $0) }
             ?? home.appendingPathComponent(".local/share")
         let files = trash.appendingPathComponent("Trash/files", isDirectory: true)
