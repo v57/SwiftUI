@@ -382,6 +382,13 @@ extension View {
             .toolbar(isPresented.wrappedValue ? .hidden : .automatic, for: .automatic)
     }
 
+    public func fullScreenCover<Item: Identifiable, Content: View>(item: Binding<Item?>, onDismiss: (() -> Void)? = nil, @ViewBuilder content: @escaping (Item) -> Content) -> some View {
+        let presented = Binding<Bool>(get: { item.wrappedValue != nil }, set: { if !$0 { item.wrappedValue = nil } })
+        return fullScreenCover(isPresented: presented, onDismiss: onDismiss) {
+            Group { if let value = item.wrappedValue { content(value) } }
+        }
+    }
+
     public func popover<Content: View>(isPresented: Binding<Bool>, attachmentAnchor: PopoverAttachmentAnchor = .rect(.bounds), arrowEdge: Edge = .top, @ViewBuilder content: @escaping () -> Content) -> some View {
         modifier(_SheetModifier(isPresented: isPresented, onDismiss: nil, content: content, kind: .popover))
     }
