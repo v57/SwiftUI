@@ -364,4 +364,24 @@ extension AttributeDynamicLookup {
         self[T.self]
     }
 }
+
+extension NotificationCenter {
+    /// Posted notifications as they come, for as long as the sequence is iterated (Apple's
+    /// `NotificationCenter.notifications(named:object:)`, which Foundation has only on Apple platforms).
+    public func notifications(named name: Notification.Name, object: AnyObject? = nil) -> AsyncStream<Notification> {
+        AsyncStream { continuation in
+            let observer = ObserverToken(addObserver(forName: name, object: object, queue: nil) {
+                nonisolated(unsafe) let notification = $0
+                continuation.yield(notification)
+            })
+            continuation.onTermination = { [weak self] _ in self?.removeObserver(observer.token) }
+        }
+    }
+
+    /// The observer, which only `removeObserver` touches again.
+    private struct ObserverToken: @unchecked Sendable {
+        let token: any NSObjectProtocol
+        init(_ token: any NSObjectProtocol) { self.token = token }
+    }
+}
 #endif
