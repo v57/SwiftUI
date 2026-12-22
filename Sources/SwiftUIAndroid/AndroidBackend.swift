@@ -98,6 +98,7 @@ public final class AndroidBackend: RenderBackend {
     let hostView: sui_ref
     let density: CGFloat
     private var commands = ByteWriter(capacity: 16 * 1024)
+    let fileDialogs = AndroidFileDialogs()
     private let releaseQueue = ReleaseQueue()
     private var nextID: Int32 = 1
     private let root: AndroidView
@@ -292,6 +293,10 @@ public final class AndroidBackend: RenderBackend {
         _ = AndroidPlatform.call(hostView, .openURL, url.absoluteString)
     }
 
+    public func presentFileDialog(_ request: FileDialogRequest, completion: @escaping @MainActor ([URL]?) -> Void) {
+        fileDialogs.present(request, host: hostView, completion: completion)
+    }
+
     public func performHapticFeedback(_ feedback: SensoryFeedback) {
         _ = AndroidPlatform.call(hostView, .haptic, "\(feedback.kind)")
     }
@@ -340,6 +345,8 @@ enum AndroidPlatform {
         /// The app bar hidden or not, the window's background (light, dark: "r,g,b") and its colour scheme ("dark",
         /// "light", or empty for the system's), a line each.
         case configureWindow
+        /// Non-nil when the picker opened (AndroidFileDialogs).
+        case fileDialog
     }
 
     @MainActor

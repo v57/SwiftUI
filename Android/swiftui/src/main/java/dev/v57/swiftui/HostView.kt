@@ -35,6 +35,11 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
         private set
     private var insets = IntArray(4) // left, top, right, bottom (px)
     private var frameRequested = false
+    val fileDialogs = (context as? Activity)?.let { activity ->
+        FileDialogs(activity) { id, paths ->
+            if (host != 0L) Native.event(host, -1, Events.FILE_DIALOG, 0.0, 0.0, 0.0, (listOf(id) + paths.orEmpty()).joinToString("\n"))
+        }
+    }
 
     init {
         KeepAwake.add(this)
@@ -349,6 +354,7 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
             configureWindow((argument ?: "").split("\n"))
             null
         }
+        PLATFORM_FILE_DIALOG -> if (fileDialogs?.present(argument ?: "") == true) "" else null
         PLATFORM_OPEN_WINDOW -> {
             // Another window of the app: an activity over this one, which Back closes.
             val window = Intent(context, context.javaClass).putExtra(SwiftUIActivity.EXTRA_SCENE, argument?.toIntOrNull() ?: -1)
@@ -476,6 +482,7 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
         const val PLATFORM_OPEN_WINDOW = 12
         const val PLATFORM_CLOSE_WINDOW = 13
         const val PLATFORM_CONFIGURE_WINDOW = 14
+        const val PLATFORM_FILE_DIALOG = 15
 
         const val PHASE_ACTIVE = 0
         const val PHASE_INACTIVE = 1

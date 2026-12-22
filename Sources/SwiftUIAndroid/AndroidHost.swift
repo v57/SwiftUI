@@ -148,10 +148,15 @@ final class AndroidHost {
         case scrolled, scrollPhase, openURL, setDate, setColor
         case pointerBegan = 20, pointerMoved, pointerEnded, pointerCancelled
         case hover = 24, hoverLocation
-        case setSelection = 30
+        case setSelection = 30, fileDialog
     }
 
     func handle(node id: Int32, type: Int32, a: Double, b: Double, c: Double, text: String?) {
+        if type == Event.fileDialog.rawValue {
+            backend.fileDialogs.complete(text ?? "")
+            flushNow()
+            return
+        }
         if id == -1, let text {
             toolbarAction(text)
             return
@@ -180,6 +185,7 @@ final class AndroidHost {
             let argb = UInt32(truncatingIfNeeded: Int64(a))
             func channel(_ shift: UInt32) -> Float { Float((argb >> shift) & 0xFF) / 255 }
             actions.setColor?(Color.Resolved(red: channel(16), green: channel(8), blue: channel(0), opacity: channel(24)))
+        case .fileDialog: break // Handled above: it has no node.
         case .setSelection: actions.setSelection?(Int(a)..<(Int(a) + Int(b)))
         case .hover:
             actions.hover?(a != 0)

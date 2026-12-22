@@ -40,7 +40,10 @@ open class SwiftUIActivity : Activity() {
         val deviceName = android.provider.Settings.Global.getString(contentResolver, android.provider.Settings.Global.DEVICE_NAME)
         if (!deviceName.isNullOrBlank()) android.system.Os.setenv("SWIFTUI_DEVICE_NAME", deviceName, true)
         SecretStore.context = applicationContext
-        if (!started) AppBundle.install(applicationContext)
+        if (!started) {
+            AppBundle.install(applicationContext)
+            FileDialogs.cleanUp(applicationContext)
+        }
         // Debugging: `am start -e env.NAME value` sets environment variables for the Swift app (debuggable builds:
         // any app can start this activity).
         if (debuggable) intent.extras?.keySet()?.filter { it.startsWith("env.") }?.forEach { key ->
@@ -91,6 +94,11 @@ open class SwiftUIActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         if (!Native.back(hostView.host)) super.onBackPressed()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        if (!hostView.fileDialogs!!.finished(requestCode, resultCode, data)) super.onActivityResult(requestCode, resultCode, data)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {

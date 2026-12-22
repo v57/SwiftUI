@@ -39,6 +39,7 @@ object Events {
     const val HOVER = 24
     const val HOVER_LOCATION = 25
     const val SET_SELECTION = 30
+    const val FILE_DIALOG = 31
 }
 
 /** Environment keys (AndroidHost.setEnvironment). */
