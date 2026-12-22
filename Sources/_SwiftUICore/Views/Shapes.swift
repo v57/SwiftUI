@@ -64,8 +64,10 @@ public struct Path: Equatable, Sendable {
     }
 
     public mutating func addRoundedRect(in rect: CGRect, cornerSize: CGSize) {
-        let rx = min(cornerSize.width, rect.width / 2)
-        let ry = min(cornerSize.height, rect.height / 2)
+        var rx = min(cornerSize.width, rect.width / 2)
+        var ry = min(cornerSize.height, rect.height / 2)
+        // Round corners stay round: a radius larger than the rectangle gives a capsule, not an ellipse.
+        if cornerSize.width == cornerSize.height { rx = min(rx, ry); ry = rx }
         guard rx > 0, ry > 0 else { return addRect(rect) }
         let k: CGFloat = 0.5523 // circle approximation constant
         move(to: CGPoint(x: rect.minX + rx, y: rect.minY))
