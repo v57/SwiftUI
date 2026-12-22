@@ -223,6 +223,12 @@ static void event(JNIEnv *e, jclass cls, jlong host, jint node, jint type, jdoub
 
 static void frame(JNIEnv *e, jclass cls, jlong host, jlong nanos) { swiftui_frame(host, (double)nanos / 1e9); }
 static jboolean back(JNIEnv *e, jclass cls, jlong host) { return swiftui_back(host); }
+static jboolean key(JNIEnv *e, jclass cls, jlong host, jint code, jstring characters, jint modifiers, jint phase) {
+    char *chars = sui_jni_utf8(e, characters);
+    bool handled = swiftui_key(host, code, chars, modifiers, phase);
+    free(chars);
+    return handled;
+}
 
 // MARK: stdout/stderr → logcat (print() output, e.g. geometry probes)
 
@@ -275,6 +281,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *javaVM, void *reserved) {
         {"event", "(JIIDDDLjava/lang/String;)V", (void *)event},
         {"frame", "(JJ)V", (void *)frame},
         {"back", "(J)Z", (void *)back},
+        {"key", "(JILjava/lang/String;II)Z", (void *)key},
     };
     (*e)->RegisterNatives(e, native, methods, sizeof methods / sizeof methods[0]);
     check(e);

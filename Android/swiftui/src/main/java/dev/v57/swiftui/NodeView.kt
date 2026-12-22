@@ -45,6 +45,8 @@ abstract class NodeView(val host: HostView, val nodeId: Int, val kind: Int) : Vi
         clipToPadding = false
         setWillNotDraw(true)
         isMotionEventSplittingEnabled = false
+        // Android tints a whole focused view gray; SwiftUI shows focus itself.
+        defaultFocusHighlightEnabled = false
     }
 
     fun setFrame(x: Float, y: Float, w: Float, h: Float) {

@@ -50,5 +50,7 @@ void swiftui_set_environment(int64_t host, int32_t key, int32_t value);
 void swiftui_event(int64_t host, int32_t node, int32_t type, double a, double b, double c, const char *text);
 void swiftui_frame(int64_t host, double seconds);
 bool swiftui_back(int64_t host);
+/// A key no text field took (AndroidKeys.swift). `phase`: 0 down, 1 repeat, 2 up. Returns whether it was handled.
+bool swiftui_key(int64_t host, int32_t code, const char *characters, int32_t modifiers, int32_t phase);
 void swiftui_timer_fired(void);
 #endif

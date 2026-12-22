@@ -12,6 +12,8 @@ object Native {
     @JvmStatic external fun event(host: Long, node: Int, type: Int, a: Double, b: Double, c: Double, text: String?)
     @JvmStatic external fun frame(host: Long, frameTimeNanos: Long)
     @JvmStatic external fun back(host: Long): Boolean
+    /** A key no text field takes: a code of [HostView.keyCode], Shift 1 | Ctrl 2 | Alt 4 | Meta 8; phase 0 down, 1 repeat, 2 up. */
+    @JvmStatic external fun key(host: Long, code: Int, characters: String, modifiers: Int, phase: Int): Boolean
 }
 
 /** Event types (AndroidHost.Event). */

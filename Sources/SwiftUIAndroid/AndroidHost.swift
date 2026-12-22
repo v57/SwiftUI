@@ -121,7 +121,7 @@ final class AndroidHost {
         flushNow()
     }
 
-    private func flushNow() {
+    func flushNow() {
         updateScheduled = true
         flush()
     }

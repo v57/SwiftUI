@@ -6,15 +6,18 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Rect
 import android.net.Uri
 import android.util.SparseArray
 import android.view.Choreographer
 import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.roundToInt
@@ -41,6 +44,12 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
         addView(root)
         clipChildren = false
         isMotionEventSplittingEnabled = false
+        // The window's focus while no field has it: a field that goes away would pass it to the next one, and a
+        // hardware keyboard's keys need a view to arrive at.
+        isFocusable = true
+        isFocusableInTouchMode = true
+        descendantFocusability = FOCUS_BEFORE_DESCENDANTS
+        defaultFocusHighlightEnabled = false
         host = Native.createHost(this, density, scene)
         Native.setEnvironment(host, EnvironmentKeys.COLOR_SCHEME, if (isNight(resources.configuration)) 1 else 0)
         setOnApplyWindowInsetsListener { _, windowInsets ->
@@ -178,6 +187,37 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
     override fun doFrame(frameTimeNanos: Long) {
         frameRequested = false
         if (host != 0L) Native.frame(host, frameTimeNanos)
+    }
+
+    // MARK: Keys
+
+    /** A field with the keyboard went away. */
+    override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
+        super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
+        if (gainFocus) context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(windowToken, 0)
+    }
+
+    /** Keys go to SwiftUI (`onKeyPress`, shortcuts) before the focused view; plain typing goes to the field alone. */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val code = keyCode(event)
+        if (code == 0 || host == 0L) return super.dispatchKeyEvent(event)
+        val modifiers = (if (event.isShiftPressed) 1 else 0) or (if (event.isCtrlPressed) 2 else 0) or
+            (if (event.isAltPressed) 4 else 0) or (if (event.isMetaPressed) 8 else 0)
+        val phase = if (event.action == KeyEvent.ACTION_UP) 2 else if (event.repeatCount > 0) 1 else 0
+        if (findFocus() is EditText && modifiers and 14 == 0 && code != ESCAPE) return super.dispatchKeyEvent(event)
+        val typed = event.getUnicodeChar(event.metaState and (KeyEvent.META_SHIFT_MASK or KeyEvent.META_CAPS_LOCK_ON))
+        val characters = when (code) {
+            -1 -> "\r"
+            ESCAPE -> "\u001B"
+            -3 -> "\b"
+            -4 -> "\u007F"
+            else -> if (typed > 0) String(Character.toChars(typed)) else ""
+        }
+        if (Native.key(host, code, characters, modifiers, phase)) return true
+        if (code != ESCAPE) return super.dispatchKeyEvent(event)
+        // Escape is Android's Back on keyboards without one, but it never leaves the app.
+        if (phase == 0) Native.back(host)
+        return true
     }
 
     // MARK: Hover
@@ -391,6 +431,29 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
     }
 
     companion object {
+        const val ESCAPE = -2
+
+        /** The key's character without Shift, a negative code for the keys without one, 0 for keys SwiftUI has no name for. */
+        fun keyCode(event: KeyEvent): Int = when (event.keyCode) {
+            KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> -1
+            KeyEvent.KEYCODE_ESCAPE -> ESCAPE
+            KeyEvent.KEYCODE_DEL -> -3
+            KeyEvent.KEYCODE_FORWARD_DEL -> -4
+            KeyEvent.KEYCODE_TAB -> -5
+            KeyEvent.KEYCODE_SPACE -> -6
+            KeyEvent.KEYCODE_DPAD_UP -> -7
+            KeyEvent.KEYCODE_DPAD_DOWN -> -8
+            KeyEvent.KEYCODE_DPAD_LEFT -> -9
+            KeyEvent.KEYCODE_DPAD_RIGHT -> -10
+            KeyEvent.KEYCODE_MOVE_HOME -> -11
+            KeyEvent.KEYCODE_MOVE_END -> -12
+            KeyEvent.KEYCODE_PAGE_UP -> -13
+            KeyEvent.KEYCODE_PAGE_DOWN -> -14
+            // F1-F12 as AppKit's function-key characters (NSF1FunctionKey, U+F704…), which key equivalents use.
+            in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F12 -> 0xF704 + event.keyCode - KeyEvent.KEYCODE_F1
+            else -> event.getUnicodeChar(0).coerceAtLeast(0)
+        }
+
         const val OP_CREATE = 1
         const val OP_DESTROY = 2
         const val OP_FRAME = 3

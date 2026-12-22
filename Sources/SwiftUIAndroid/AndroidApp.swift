@@ -235,6 +235,17 @@ public func swiftui_back(_ handle: Int64) -> Bool {
     MainActor.assumeIsolated { host(handle)?.back() ?? false }
 }
 
+@_cdecl("swiftui_key")
+public func swiftui_key(_ handle: Int64, _ code: Int32, _ characters: UnsafePointer<CChar>?, _ modifiers: Int32, _ phase: Int32) -> Bool {
+    let string = characters.map { String(cString: $0) } ?? ""
+    return MainActor.assumeIsolated {
+        let phases: KeyPress.Phases = phase == 2 ? .up : phase == 1 ? .repeat : .down
+        let handled = host(handle)?.key(code: code, characters: string, modifiers: modifiers, phase: phases) ?? false
+        AndroidMainLoop.serviceTimers()
+        return handled
+    }
+}
+
 @_cdecl("swiftui_timer_fired")
 public func swiftui_timer_fired() {
     MainActor.assumeIsolated { AndroidMainLoop.serviceTimers() }
