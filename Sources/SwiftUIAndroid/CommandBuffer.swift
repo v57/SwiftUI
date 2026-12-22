@@ -251,6 +251,7 @@ extension ByteWriter {
             if field.wantsFocus { flags |= 8 }
             if field.isAutocorrectionDisabled { flags |= 16 }
             if field.wraps { flags |= 32 }
+            if field.tracksSelection { flags |= 64 }
             u8(flags)
             u8(field.style == .plain ? 1 : field.style == .roundedBorder ? 2 : field.style == .squareBorder ? 3 : 0)
             font(field.font)
@@ -259,6 +260,8 @@ extension ByteWriter {
             string(field.contentType)
             u8(UInt8(clamping: field.keyboardType))
             u8(field.autocapitalization.map { UInt8($0) } ?? 255)
+            i32(field.selection?.lowerBound ?? -1)
+            i32(field.selection?.count ?? 0)
         case .slider(let slider):
             f64(slider.value)
             f64(slider.range.lowerBound)
@@ -342,7 +345,7 @@ extension ByteWriter {
             string(name)
         case .platform(let platform):
             u8(2)
-            i32((platform.object as? AndroidBitmap)?.id ?? -1)
+            i32(AndroidBitmap.bitmap(for: platform.object)?.id ?? -1)
         }
         bool(image.isResizable)
         let tinted = image.renderingMode == nil || image.renderingMode == .monochrome

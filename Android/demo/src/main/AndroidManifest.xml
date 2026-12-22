@@ -3,6 +3,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:label="${appLabel}"
+        android:icon="@mipmap/ic_launcher"
         android:theme="@android:style/Theme.DeviceDefault.DayNight"
         android:hardwareAccelerated="true">
         <!-- simpleperf / Perfetto can profile release builds. -->

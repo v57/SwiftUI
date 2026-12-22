@@ -1,7 +1,11 @@
-// Linux's file-system events (inotify), as the kits' watchers need them where macOS has FSEvents.
-#if os(Linux)
+// Linux's and Android's file-system events (inotify), as the kits' watchers need them where macOS has FSEvents.
+#if os(Linux) || os(Android)
 import Foundation
+#if canImport(Glibc)
 import Glibc
+#else
+import Android
+#endif
 
 /// Watches folder trees with inotify and hands what changed under them to `handler` on `queue`, gathered over
 /// `latency` seconds, as an FSEvents stream does. inotify watches one folder at a time: the watcher adds every
@@ -69,7 +73,11 @@ public final class DirectoryWatcher: @unchecked Sendable {
         }
         guard !wasStopped else { return }
         var byte: UInt8 = 1
+        #if canImport(Glibc)
         _ = Glibc.write(wake[1], &byte, 1)
+        #else
+        _ = Android.write(wake[1], &byte, 1)
+        #endif
     }
 
     private static let mask: UInt32 = {

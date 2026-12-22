@@ -6,3 +6,5 @@ demo/src/main/jniLibs/
 .kotlin/
 swiftui/src/main/assets/MaterialSymbolsOutlined.ttf
 local.env
+demo/src/main/assets/bundle/
+demo/src/main/res/drawable-nodpi/app_icon.png

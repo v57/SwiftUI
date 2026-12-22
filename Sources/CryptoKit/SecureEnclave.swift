@@ -2,21 +2,22 @@ import Foundation
 
 #if os(Windows)
 import WinSDK
-#elseif os(Linux)
+#elseif os(Linux) || os(Android)
 internal import SecretService
 #endif
 
 /// Device-bound keys, standing in for the Secure Enclave. A key's `dataRepresentation` is its private key sealed
-/// to this device's user (DPAPI on Windows; on Linux AES-GCM under a key kept in the user's Secret Service): it
+/// to this device's user (DPAPI on Windows; on Linux and Android AES-GCM under a key kept in `SecretService`: the user's keyring,
+/// or storage the Android Keystore encrypts): it
 /// opens only on this machine, for this account, which is what code that stores a Secure Enclave key blob relies
 /// on. Unlike the Secure Enclave the private key is in memory while the key is used.
 public enum SecureEnclave {
-    /// Whether keys can be sealed to the device (Windows: DPAPI; Linux: a Secret Service answers).
+    /// Whether keys can be sealed to the device (Windows: DPAPI; Linux, Android: a Secret Service answers).
     public static var isAvailable: Bool {
         #if os(Windows)
         true
-        #elseif os(Linux)
-        DeviceSeal.linuxKey != nil
+        #elseif os(Linux) || os(Android)
+        DeviceSeal.storedKey != nil
         #else
         false
         #endif
@@ -91,10 +92,10 @@ enum DeviceSeal {
     static func seal(_ data: Data) throws -> Data {
         #if os(Windows)
         return try crypt(data, protect: true)
-        #elseif os(Linux)
-        guard let key = linuxKey else { throw SecureEnclave.Error.unavailable }
+        #elseif os(Linux) || os(Android)
+        guard let key = storedKey else { throw SecureEnclave.Error.unavailable }
         guard let sealed = try? AES.GCM.seal(data, using: key).combined else { throw SecureEnclave.Error.sealFailed }
-        return Data([linuxVersion]) + sealed
+        return Data([storedKeyVersion]) + sealed
         #else
         throw SecureEnclave.Error.unavailable
         #endif
@@ -103,9 +104,9 @@ enum DeviceSeal {
     static func open(_ data: Data) throws -> Data {
         #if os(Windows)
         return try crypt(data, protect: false)
-        #elseif os(Linux)
-        guard let key = linuxKey else { throw SecureEnclave.Error.unavailable }
-        guard data.first == linuxVersion, let box = try? AES.GCM.SealedBox(combined: data.dropFirst()),
+        #elseif os(Linux) || os(Android)
+        guard let key = storedKey else { throw SecureEnclave.Error.unavailable }
+        guard data.first == storedKeyVersion, let box = try? AES.GCM.SealedBox(combined: data.dropFirst()),
               let opened = try? AES.GCM.open(box, using: key)
         else { throw SecureEnclave.Error.unsealFailed }
         return opened
@@ -130,15 +131,15 @@ enum DeviceSeal {
     }
     #endif
 
-    #if os(Linux)
-    /// The first byte of a Linux seal: AES-GCM (nonce, ciphertext, tag) under `linuxKey`.
-    private static let linuxVersion: UInt8 = 1
+    #if os(Linux) || os(Android)
+    /// The first byte of a seal on Linux and Android: AES-GCM (nonce, ciphertext, tag) under `storedKey`.
+    private static let storedKeyVersion: UInt8 = 1
     private static let lock = NSLock()
     nonisolated(unsafe) private static var cachedKey: SymmetricKey?
 
     /// This user's sealing key: 256 random bits kept in the Secret Service's login collection, made on first use;
     /// nil when no Secret Service answers.
-    static var linuxKey: SymmetricKey? {
+    static var storedKey: SymmetricKey? {
         lock.lock()
         defer { lock.unlock() }
         if let cachedKey { return cachedKey }

@@ -35,11 +35,12 @@
 extension App {
     @MainActor
     public static func main() {
-        #if os(Windows) || os(Linux)
+        #if os(Windows) || os(Linux) || os(Android)
         // Before the app can format anything: the app's language, and ICU reads its data folder once (a language pack).
         AppLanguage.launch()
         #endif
         #if os(Android)
+        AndroidAppRunner.prepareProcess()
         // The activity owns the main loop: register the scenes and return to the host.
         AndroidAppRunner.register(AppRuntime.prepare(Self.self))
         #elseif os(Windows)

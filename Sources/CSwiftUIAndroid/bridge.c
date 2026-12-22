@@ -4,7 +4,7 @@
 #include <android/looper.h>
 #include <dlfcn.h>
 #include <sys/system_properties.h>
-#include <jni.h>
+#include "jni_support.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,19 +13,13 @@
 #include <time.h>
 #include <unistd.h>
 
-static JavaVM *vm;
+JavaVM *sui_java_vm;
 static jclass hostViewClass, textMeasureClass, pathsClass, imagesClass;
-static jmethodID applyMethod, requestFrameMethod, platformMethod, measureMethod, pathOpMethod, decodeMethod, releaseImageMethod;
+static jmethodID applyMethod, requestFrameMethod, platformMethod, measureMethod, pathOpMethod, decodeMethod, pixelsMethod, releaseImageMethod;
 static jintArray imageSizeOut;
 static jfloatArray measureOut;
 
-static JNIEnv *env(void) {
-    JNIEnv *e = NULL;
-    if ((*vm)->GetEnv(vm, (void **)&e, JNI_VERSION_1_6) != JNI_OK) {
-        (*vm)->AttachCurrentThread(vm, &e, NULL);
-    }
-    return e;
-}
+static JNIEnv *env(void) { return sui_jni_env(); }
 
 static void check(JNIEnv *e) {
     if ((*e)->ExceptionCheck(e)) {
@@ -52,14 +46,12 @@ void sui_host_request_frame(sui_ref host) {
 
 char *sui_host_platform(sui_ref host, int32_t op, const char *argument) {
     JNIEnv *e = env();
-    jstring arg = argument ? (*e)->NewStringUTF(e, argument) : NULL;
+    jstring arg = sui_jni_string(e, argument);
     jstring result = (jstring)(*e)->CallObjectMethod(e, (jobject)host, platformMethod, op, arg);
     check(e);
     if (arg) (*e)->DeleteLocalRef(e, arg);
     if (!result) return NULL;
-    const char *chars = (*e)->GetStringUTFChars(e, result, NULL);
-    char *copy = strdup(chars);
-    (*e)->ReleaseStringUTFChars(e, result, chars);
+    char *copy = sui_jni_utf8(e, result);
     (*e)->DeleteLocalRef(e, result);
     return copy;
 }
@@ -96,6 +88,16 @@ int32_t sui_decode_image(const void *bytes, int32_t length, int32_t *size) {
     check(e);
     (*e)->DeleteLocalRef(e, buffer);
     (*e)->GetIntArrayRegion(e, imageSizeOut, 0, 2, size);
+    return id;
+}
+
+int32_t sui_pixel_image(const void *bytes, int32_t width, int32_t height, int32_t bytesPerRow, bool opaque) {
+    if (!bytes || width <= 0 || height <= 0) return -1;
+    JNIEnv *e = env();
+    jobject buffer = (*e)->NewDirectByteBuffer(e, (void *)bytes, (jlong)bytesPerRow * height);
+    jint id = (*e)->CallStaticIntMethod(e, imagesClass, pixelsMethod, buffer, width, height, bytesPerRow, (jboolean)opaque);
+    if ((*e)->ExceptionCheck(e)) { check(e); id = -1; }
+    (*e)->DeleteLocalRef(e, buffer);
     return id;
 }
 
@@ -158,6 +160,23 @@ void sui_main_loop_arm_timer(double seconds) {
 
 // MARK: Kotlin → Swift
 
+/// The runtime's `CommandLine.arguments` (it would read the process's command line).
+void _swift_stdlib_overrideUnsafeArgvArgc(char **argv, int argc);
+
+/// Foundation finds the main bundle beside the process's executable, which on Android is the system's app_process64,
+/// and only macOS's build reads CFProcessPath. CoreFoundation's accessors for the path and the name return where it
+/// keeps them: the path AppBundle.kt chose goes there, before anything asks for Bundle.main.
+static void use_process_path(void) {
+    const char *path = getenv("CFProcessPath");
+    char **(*path_accessor)(void) = dlsym(RTLD_DEFAULT, "_CFGetProcessPath");
+    char **(*name_accessor)(void) = dlsym(RTLD_DEFAULT, "_CFGetProgname");
+    if (!path || !path_accessor || !name_accessor) return;
+    char **stored_path = path_accessor(), **stored_name = name_accessor();
+    const char *slash = strrchr(path, '/');
+    *stored_path = strdup(path);
+    *stored_name = strdup(slash ? slash + 1 : path);
+}
+
 /// Runs the app library's `main` (the `@main App`'s entry point). On Android `App.main()` only
 /// registers the app's scenes with the backend and returns; Kotlin then creates hosts.
 static jboolean runMain(JNIEnv *e, jclass cls, jstring library) {
@@ -173,8 +192,17 @@ static jboolean runMain(JNIEnv *e, jclass cls, jstring library) {
         __android_log_print(ANDROID_LOG_ERROR, "SwiftUI", "No main entry point in %s: %s", path, dlerror());
         return JNI_FALSE;
     }
-    static char *argv[] = {"swiftui", NULL};
-    entry(1, argv);
+    use_process_path();
+    // Android gives an app no arguments. Debugging: `am start -e env.SWIFTUI_ARGUMENTS "'--page buttons'"`.
+    static char *argv[32] = {"swiftui", NULL};
+    int argc = 1;
+    const char *arguments = getenv("SWIFTUI_ARGUMENTS");
+    if (arguments) {
+        char *rest = strdup(arguments), *next;
+        while (argc < 31 && (next = strsep(&rest, " "))) if (*next) argv[argc++] = next;
+    }
+    _swift_stdlib_overrideUnsafeArgvArgc(argv, argc);
+    entry(argc, argv);
     return JNI_TRUE;
 }
 
@@ -188,9 +216,9 @@ static void setInsets(JNIEnv *e, jclass cls, jlong host, jfloat t, jfloat l, jfl
 static void setEnvironment(JNIEnv *e, jclass cls, jlong host, jint key, jint value) { swiftui_set_environment(host, key, value); }
 
 static void event(JNIEnv *e, jclass cls, jlong host, jint node, jint type, jdouble a, jdouble b, jdouble c, jstring text) {
-    const char *chars = text ? (*e)->GetStringUTFChars(e, text, NULL) : NULL;
+    char *chars = sui_jni_utf8(e, text);
     swiftui_event(host, node, type, a, b, c, chars);
-    if (chars) (*e)->ReleaseStringUTFChars(e, text, chars);
+    free(chars);
 }
 
 static void frame(JNIEnv *e, jclass cls, jlong host, jlong nanos) { swiftui_frame(host, (double)nanos / 1e9); }
@@ -232,7 +260,7 @@ static void redirectOutput(void) {
 }
 
 JNIEXPORT jint JNI_OnLoad(JavaVM *javaVM, void *reserved) {
-    vm = javaVM;
+    sui_java_vm = javaVM;
     redirectOutput();
     JNIEnv *e = env();
     jclass native = (*e)->FindClass(e, "dev/v57/swiftui/Native");
@@ -261,8 +289,11 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *javaVM, void *reserved) {
     pathOpMethod = (*e)->GetStaticMethodID(e, pathsClass, "op", "(Ljava/nio/ByteBuffer;IZ)[B");
     imagesClass = (*e)->NewGlobalRef(e, (*e)->FindClass(e, "dev/v57/swiftui/Images"));
     decodeMethod = (*e)->GetStaticMethodID(e, imagesClass, "decode", "(Ljava/nio/ByteBuffer;[I)I");
+    pixelsMethod = (*e)->GetStaticMethodID(e, imagesClass, "pixels", "(Ljava/nio/ByteBuffer;IIIZ)I");
     releaseImageMethod = (*e)->GetStaticMethodID(e, imagesClass, "release", "(I)V");
     imageSizeOut = (*e)->NewGlobalRef(e, (*e)->NewIntArray(e, 2));
+    sui_secrets_load(e);
+    sui_device_load(e);
     check(e);
     return JNI_VERSION_1_6;
 }

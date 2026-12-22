@@ -28,6 +28,7 @@ import android.widget.Switch
 import java.text.DateFormat
 import java.util.Calendar
 import java.util.Date
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -40,7 +41,9 @@ object Theme {
         } else fallback
     }
 
-    fun accent(context: Context) = color(context, android.R.attr.colorAccent, 0xFF6750A4.toInt())
+    /** SwiftUI's accent (`Color.accentColor`, blue), not the device's: a filled button's white label needs it, and
+     * the app draws its own views with it. */
+    fun accent(context: Context) = if (isDark(context)) 0xFF0091FF.toInt() else 0xFF0088FF.toInt()
 
     fun isDark(context: Context) =
         (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
@@ -178,6 +181,7 @@ class ToggleNode(host: HostView, id: Int) : NodeView(host, id, KIND_TOGGLE) {
                 if (!updating) host.event(nodeId, Events.SET_BOOL, if (checked || mixed) 1.0 else 0.0)
             }
             addView(created)
+            tint(created)
             widget = created
             widgetStyle = style
         }
@@ -187,11 +191,31 @@ class ToggleNode(host: HostView, id: Int) : NodeView(host, id, KIND_TOGGLE) {
         widget.isEnabled = enabled
         updating = false
     }
+
+    /** The app's accent, not the device's Material You colour. */
+    private fun tint(button: CompoundButton) {
+        val accent = Theme.accent(context)
+        val gray = if (Theme.isDark(context)) 0xFF8E8E93.toInt() else 0xFF7C7C80.toInt()
+        val states = arrayOf(
+            intArrayOf(-android.R.attr.state_enabled), intArrayOf(android.R.attr.state_checked), intArrayOf())
+        if (button is Switch) {
+            button.trackTintList = ColorStateList(states, intArrayOf(withAlpha(gray, 0.3f), accent, withAlpha(gray, 0.5f)))
+            button.thumbTintList = ColorStateList(states, intArrayOf(withAlpha(-1, 0.6f), -1, -1))
+        } else {
+            button.buttonTintList = ColorStateList(states, intArrayOf(withAlpha(gray, 0.4f), accent, gray))
+        }
+    }
 }
 
 /** Text fields and editors: a native EditText. */
 class TextFieldNode(host: HostView, id: Int) : NodeView(host, id, KIND_TEXT_FIELD) {
-    private val field = EditText(context)
+    private val field = object : EditText(context) {
+        override fun onSelectionChanged(start: Int, end: Int) {
+            super.onSelectionChanged(start, end)
+            reportSelection(min(start, end), max(start, end))
+        }
+    }
+    private var tracksSelection = false
     private var updating = false
     private var wantsFocus = false
     private var configured = -1
@@ -216,6 +240,11 @@ class TextFieldNode(host: HostView, id: Int) : NodeView(host, id, KIND_TEXT_FIEL
         field.onFocusChangeListener = View.OnFocusChangeListener { _, focused ->
             host.event(nodeId, Events.FOCUS_CHANGED, if (focused) 1.0 else 0.0)
         }
+    }
+
+    // Called by EditText's constructor too, before this node's properties exist.
+    private fun reportSelection(start: Int, end: Int) {
+        if (tracksSelection && !updating && start >= 0) host.event(nodeId, Events.SET_SELECTION, start.toDouble(), (end - start).toDouble())
     }
 
     /** Autofill hints from `textContentType`. */
@@ -249,6 +278,8 @@ class TextFieldNode(host: HostView, id: Int) : NodeView(host, id, KIND_TEXT_FIEL
         val contentType = r.string()
         val keyboard = r.u8()
         val capitalization = r.u8()
+        val selectionStart = r.i32(); val selectionLength = r.i32()
+        tracksSelection = flags and 64 != 0
         val enabled = flags and 1 != 0
         val secure = flags and 2 != 0
         val multiline = flags and 4 != 0 || flags and 32 != 0
@@ -284,6 +315,10 @@ class TextFieldNode(host: HostView, id: Int) : NodeView(host, id, KIND_TEXT_FIEL
             val selection = field.selectionEnd
             field.setText(text)
             field.setSelection(min(selection.coerceAtLeast(0), text.length))
+        }
+        if (selectionStart >= 0 && (field.selectionStart != selectionStart || field.selectionEnd != selectionStart + selectionLength)) {
+            val end = field.text.length
+            field.setSelection(min(selectionStart, end), min(selectionStart + selectionLength, end))
         }
         field.hint = placeholder
         field.isEnabled = enabled

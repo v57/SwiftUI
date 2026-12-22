@@ -229,7 +229,7 @@ extension EnvironmentValues {
         set { self[ButtonStyleKey.self] = newValue }
     }
 
-    var toggleStyle: ToggleStyleKind {
+    package var toggleStyle: ToggleStyleKind {
         get { self[ToggleStyleKey.self] }
         set { self[ToggleStyleKey.self] = newValue }
     }

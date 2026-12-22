@@ -198,6 +198,30 @@ object Images {
         return id
     }
 
+    /** A bitmap of premultiplied BGRA pixels (a `CGImage`'s, a video frame's). */
+    @JvmStatic
+    fun pixels(data: java.nio.ByteBuffer, width: Int, height: Int, bytesPerRow: Int, opaque: Boolean): Int {
+        val row = width * 4
+        // Android's ARGB_8888 is RGBA in memory.
+        val pixels = ByteArray(row * height)
+        for (y in 0 until height) {
+            data.position(y * bytesPerRow)
+            data.get(pixels, y * row, row)
+        }
+        for (i in pixels.indices step 4) {
+            val blue = pixels[i]
+            pixels[i] = pixels[i + 2]
+            pixels[i + 2] = blue
+            if (opaque) pixels[i + 3] = -1
+        }
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        bitmap.copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(pixels))
+        bitmap.setHasAlpha(!opaque)
+        val id = nextId++
+        decoded[id] = bitmap
+        return id
+    }
+
     @JvmStatic
     fun release(id: Int) { decoded.remove(id) }
     private val cache = HashMap<String, Any?>()

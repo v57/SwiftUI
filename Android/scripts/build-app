@@ -1,14 +1,15 @@
 #!/bin/bash
 # Builds a SwiftUI app for Android and installs it on the connected device.
 # Usage: Android/scripts/build-app [-c release] [--module demo] [--product DemoAndroid] [--no-install]
-#        [--package-path P] [--scratch-path S] [--app-id dev.v57.x] [--label X]
+#        [--package-path P] [--scratch-path S] [--app-id dev.v57.x] [--label X] [--version X.Y.Z]
 # 1. cross-compiles the Swift app library (lib<Product>.so),
 # 2. stages it with the Swift runtime it needs into <module>/src/main/jniLibs/arm64-v8a,
+#    with its resource bundles, Info.plist (name, identifier and version, from the app's Xcode project) and icon,
 # 3. builds the APK with Gradle and installs/launches it (adb, physical device only).
 set -e
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 . "$ROOT/Android/scripts/env.sh"
-CONFIG=debug; MODULE=demo; PRODUCT=DemoAndroid; INSTALL=1; PACKAGE_PATH="$ROOT"; APP_ID=""; LABEL=""; SCRATCH=""
+CONFIG=debug; MODULE=demo; PRODUCT=DemoAndroid; INSTALL=1; PACKAGE_PATH="$ROOT"; APP_ID=""; LABEL=""; SCRATCH=""; VERSION=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -c) CONFIG="$2"; shift ;;
@@ -19,6 +20,7 @@ while [ $# -gt 0 ]; do
     --scratch-path) SCRATCH="$2"; shift ;;
     --app-id) APP_ID="$2"; shift ;;
     --label) LABEL="$2"; shift ;;
+    --version) VERSION="$2"; shift ;;
   esac
   shift
 done
@@ -53,12 +55,43 @@ while [ ${#queue[@]} -gt 0 ]; do
 done
 echo "Staged: $(ls "$JNI" | tr '\n' ' ')"
 
+# Name, identifier and version from the app's Xcode project (its first target's), as Linux/scripts/build-app: in the
+# package, or beside it when the package is a repository's App/ folder.
+PROJECT="$(find "$PACKAGE_PATH" "$PACKAGE_PATH/.." -maxdepth 2 -name project.pbxproj -not -path '*/.build*' 2>/dev/null | head -1)"
+case "$PACKAGE_PATH" in "$ROOT") PROJECT="" ;; esac
+if [ -n "$PROJECT" ]; then
+  [ -n "$APP_ID" ] || APP_ID="$(grep -oE 'PRODUCT_BUNDLE_IDENTIFIER = "?[A-Za-z0-9.-]+' "$PROJECT" | sed -E 's/.*= "?//' | grep -vE 'Tests|Extension' | head -1 | tr 'A-Z-' 'a-z_')"
+  [ -n "$VERSION" ] || VERSION="$(grep -m1 -oE 'MARKETING_VERSION = "?[0-9.]+' "$PROJECT" | sed -E 's/.*= "?//')"
+fi
+[ -n "$APP_ID" ] || APP_ID="dev.v57.swiftui.$(echo "$PRODUCT" | tr 'A-Z' 'a-z' | tr -cd 'a-z0-9')"
+[ -n "$LABEL" ] || LABEL="${PRODUCT%Android}"
+[ -n "$VERSION" ] || VERSION=1.0
+
+# The bundle Foundation sees as the app's (AppBundle.kt unpacks it): Info.plist and the packages' resources.
+BUNDLE="$ROOT/Android/$MODULE/src/main/assets/bundle"
+rm -rf "$BUNDLE"; mkdir -p "$BUNDLE"
+for resources in "$SCRATCH/$CONFIG"/*.resources "$SCRATCH/$CONFIG"/*.bundle; do
+  case "$(basename "$resources")" in *Tests*) continue ;; esac
+  [ -e "$resources" ] && cp -R "$resources" "$BUNDLE/"
+done
+/usr/bin/plutil -create xml1 "$BUNDLE/Info.plist"
+for entry in "CFBundleIdentifier=$APP_ID" "CFBundleName=$LABEL" "CFBundleShortVersionString=$VERSION"; do
+  /usr/bin/plutil -insert "${entry%%=*}" -string "${entry#*=}" "$BUNDLE/Info.plist"
+done
+
+# The launcher icon, from the app's Icon Composer document: the whole square, which the launcher masks.
+RES="$ROOT/Android/$MODULE/src/main/res"
+rm -rf "$RES/drawable-nodpi/app_icon.png"; mkdir -p "$RES/drawable-nodpi"
+ICTOOL="$(xcode-select -p)/../Applications/Icon Composer.app/Contents/Executables/ictool"
+ICON="$PACKAGE_PATH/Resources/AppIcon.icon"
+[ -d "$ICON" ] || ICON="$ROOT/Resources/AppIcon.icon"
+"$ICTOOL" "$ICON" --export-image --output-file "$RES/drawable-nodpi/app_icon.png" --platform iOS --rendition Default \
+  --width 288 --height 288 --scale 1 >/dev/null
+
 cd "$ROOT/Android"
 TASK=assembleDebug; VARIANT=debug
 [ "$CONFIG" = release ] && TASK=assembleRelease && VARIANT=release
-[ -n "$APP_ID" ] || APP_ID="dev.v57.swiftui.$(echo "$PRODUCT" | tr 'A-Z' 'a-z' | tr -cd 'a-z0-9')"
-[ -n "$LABEL" ] || LABEL="$PRODUCT"
-"$GRADLE" -q ":$MODULE:$TASK" -PswiftLibrary="$PRODUCT" -PappId="$APP_ID" -PappLabel="$LABEL"
+"$GRADLE" -q ":$MODULE:$TASK" -PswiftLibrary="$PRODUCT" -PappId="$APP_ID" -PappLabel="$LABEL" -PappVersion="$VERSION"
 APK="$ROOT/Android/$MODULE/build/outputs/apk/$VARIANT/$MODULE-$VARIANT.apk"
 ls -la "$APK"
 [ "$INSTALL" = 1 ] || exit 0

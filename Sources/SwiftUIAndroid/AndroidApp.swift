@@ -6,25 +6,150 @@ import _SwiftUICore
 /// Runs an `App` on Android. The activity owns the main loop: `App.main()` (called by the host
 /// through the library's `main`) only registers the scenes; `dev.v57.swiftui.SwiftUIActivity` then
 /// creates a host for the scene that opens at launch.
+///
+/// Every other window (`openWindow`, a `HostingWindow`) is an activity over the current one, which Back closes.
 @MainActor
 public enum AndroidAppRunner {
     static var scenes: [WindowDescription] = []
 
-    public static func register(_ windows: [WindowDescription]) {
-        scenes = windows
-        AppRuntime.openWindow = { id, _ in
-            AndroidLog.warning("openWindow(id: \(id ?? "nil")) is not supported on Android yet")
+    private struct OpenWindow {
+        weak var host: AndroidHost?
+        var scene: Int
+        var value: AnyHashable?
+    }
+
+    /// The app's windows, the front one last.
+    private static var windows: [OpenWindow] = []
+    /// What the activities being started show, by the number passed as their scene.
+    private static var pending: [Int32: (scene: Int, value: AnyHashable?)] = [:]
+    private static let firstPending: Int32 = 1000
+    private static var nextPending = firstPending
+
+    /// Before the app is made: the process gets the app's name instead of the system's `app_process64`.
+    public static func prepareProcess() {
+        if let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String {
+            ProcessInfo.processInfo.processName = name
         }
-        AppRuntime.dismissWindow = { _, _ in }
+        DefaultsSaver.start()
+    }
+
+    public static func register(_ descriptions: [WindowDescription]) {
+        scenes = descriptions
+        AppRuntime.openWindow = { id, value in open(id: id, value: value) }
+        AppRuntime.dismissWindow = { id, value in dismiss(id: id, value: value) }
+        AppRuntime.presentWindow = { description, onClose in present(description, onClose: onClose) }
+        AppRuntime.closePresentedWindow = { token in
+            guard let token = token as? PresentedWindow else { return }
+            close { $0.scene == token.scene }
+        }
         if ProcessInfo.processInfo.environment["SWIFTUI_PERF"] != nil || AndroidSystemProperties.get("debug.swiftui.perf") == "1" {
             AndroidPerf.enabled = true
         }
     }
 
-    /// The scene a new activity shows: an index, or the first scene that opens at launch.
-    static func scene(_ index: Int32) -> WindowDescription? {
-        if index >= 0, Int(index) < scenes.count { return scenes[Int(index)] }
-        return scenes.first(where: \.opensAtLaunch) ?? scenes.first
+    /// A window opened from code (`HostingWindow`): its description is a scene appended after the app's.
+    final class PresentedWindow {
+        let scene: Int
+        let onClose: @MainActor () -> Void
+        init(scene: Int, onClose: @escaping @MainActor () -> Void) {
+            self.scene = scene
+            self.onClose = onClose
+        }
+    }
+
+    private static var presented: [Int: PresentedWindow] = [:]
+
+    private static func present(_ description: WindowDescription, onClose: @escaping @MainActor () -> Void) -> AnyObject? {
+        scenes.append(description)
+        let token = PresentedWindow(scene: scenes.count - 1, onClose: onClose)
+        guard start(token.scene, value: nil) else {
+            scenes.removeLast()
+            return nil
+        }
+        presented[token.scene] = token
+        return token
+    }
+
+    private static func start(_ scene: Int, value: AnyHashable?) -> Bool {
+        windows.removeAll { $0.host == nil }
+        guard let front = windows.last?.host else {
+            AndroidLog.warning("No window is open to start another one from")
+            return false
+        }
+        let number = nextPending
+        nextPending += 1
+        pending[number] = (scene, value)
+        _ = AndroidPlatform.call(front.view, .openWindow, "\(number)")
+        return true
+    }
+
+    private static func sceneIndex(id: String?, value: AnyHashable?) -> Int? {
+        if let id { return scenes.firstIndex { $0.id == id } }
+        if let value {
+            return scenes.firstIndex { scene in scene.valueType.map { type(of: value.base) == $0 } ?? false }
+        }
+        return scenes.firstIndex(where: \.opensAtLaunch)
+    }
+
+    private static func open(id: String?, value: AnyHashable?) {
+        guard let index = sceneIndex(id: id, value: value) else {
+            AndroidLog.warning("openWindow: no scene for id \(id ?? "nil") / value \(value.map { "\($0)" } ?? "nil")")
+            return
+        }
+        windows.removeAll { $0.host == nil }
+        // The window in front already shows it.
+        if let front = windows.last, front.scene == index, scenes[index].isSingle || front.value == value { return }
+        _ = start(index, value: value)
+    }
+
+    private static func dismiss(id: String?, value: AnyHashable?) {
+        guard let index = sceneIndex(id: id, value: value) else { return }
+        close { $0.scene == index && (value == nil || $0.value == value) }
+    }
+
+    private static func close(where matches: (OpenWindow) -> Bool) {
+        for window in windows where matches(window) {
+            if let host = window.host { _ = AndroidPlatform.call(host.view, .closeWindow, nil) }
+        }
+    }
+
+    static func hostWillClose(_ host: AndroidHost) {
+        guard let index = windows.firstIndex(where: { $0.host === host }) else { return }
+        let window = windows.remove(at: index)
+        presented.removeValue(forKey: window.scene)?.onClose()
+    }
+
+    /// The host of a new activity: a window being opened, a scene by its index, or the first scene that opens at launch.
+    static func makeHost(view: sui_ref, density: CGFloat, scene number: Int32) -> AndroidHost? {
+        let window: (scene: Int, value: AnyHashable?)?
+        if number >= firstPending {
+            window = pending.removeValue(forKey: number)
+        } else if number >= 0, Int(number) < scenes.count {
+            window = (Int(number), nil)
+        } else {
+            window = nil
+        }
+        guard let shown = window ?? (scenes.firstIndex(where: \.opensAtLaunch) ?? scenes.indices.first).map({ ($0, nil) }) else { return nil }
+        let description = scenes[shown.scene]
+        let host = AndroidHost(view: view, density: density) { backend in description.makeGraphForValue(backend, shown.value) }
+        windows.append(OpenWindow(host: host, scene: shown.scene, value: shown.value))
+        return host
+    }
+}
+
+/// Saves the defaults every couple of seconds (swift-corelibs-foundation writes them only on `synchronize()`, which
+/// writes only what changed, and posts no change notification). Leaving the app saves them too.
+@MainActor
+enum DefaultsSaver {
+    private static var timer: DispatchSourceTimer?
+
+    static func start() {
+        guard timer == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + 2, repeating: 2, leeway: .milliseconds(500))
+        timer.setEventHandler { UserDefaults.standard.synchronize() }
+        timer.resume()
+        self.timer = timer
     }
 }
 
@@ -48,11 +173,10 @@ private func host(_ handle: Int64) -> AndroidHost? {
 public func swiftui_create_host(_ view: sui_ref?, _ density: Float, _ scene: Int32) -> Int64 {
     nonisolated(unsafe) let view = view
     return MainActor.assumeIsolated {
-        guard let view, let description = AndroidAppRunner.scene(scene) else {
+        guard let view, let host = AndroidAppRunner.makeHost(view: view, density: CGFloat(density), scene: scene) else {
             AndroidLog.error("No scene to show (did the library's App.main() run?)")
             return 0
         }
-        let host = AndroidHost(view: view, density: CGFloat(density)) { backend in description.makeGraphForValue(backend, nil) }
         return Int64(Int(bitPattern: Unmanaged.passRetained(host).toOpaque()))
     }
 }

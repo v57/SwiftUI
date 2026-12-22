@@ -1,4 +1,5 @@
-// The freedesktop Secret Service (GNOME Keyring, KWallet, KeePassXC) through libsecret, for Linux code that keeps
+// The freedesktop Secret Service (GNOME Keyring, KWallet, KeePassXC) through libsecret, and on Android the app's own
+// store under an Android Keystore key (CSwiftUIAndroid's secrets.c, SecretStore.kt), for code that keeps
 // secrets where Apple platforms use the keychain: VaultKit's keychain and CryptoKit's SecureEnclave stand-in.
 // Items are generic passwords named by a service and an account, kept in the user's default (login) collection,
 // which the desktop unlocks at login; a locked one asks the user to unlock it.

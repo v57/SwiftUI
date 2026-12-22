@@ -15,15 +15,20 @@ final class AndroidHost {
     private var frameRequested = false
     private var insets = EdgeInsets()
     private var size = CGSize.zero
+    private var sizeClasses: (UserInterfaceSizeClass, UserInterfaceSizeClass)?
 
     init(view: sui_ref, density: CGFloat, makeGraph: (any RenderBackend) -> ViewGraph) {
         self.view = view
         backend = AndroidBackend(hostView: view, density: density)
         graph = makeGraph(backend)
+        // Android's own default, as on iOS: a switch, not the Mac's checkbox.
+        graph.setEnvironment { $0.toggleStyle = .switch }
         graph.clock = { AndroidPerf.now() }
         graph.onNeedsUpdate = { [weak self] in self?.scheduleUpdate() }
         graph.onNeedsAnimationFrame = { [weak self] in self?.requestFrame() }
         graph.onToolbarChange = { [weak self] toolbar in self?.updateToolbar(toolbar) }
+        graph.onWindowConfigurationChange = { [weak self] configuration in self?.configureWindow(configuration) }
+        configureWindow(graph.windowConfiguration)
         graph.onNavigationTitleChange = { [weak self] title in
             guard let self else { return }
             // nil: the activity's own label.
@@ -32,9 +37,36 @@ final class AndroidHost {
     }
 
     func tearDown() {
+        AndroidAppRunner.hostWillClose(self)
         graph.tearDown()
         backend.flush()
         sui_delete_global_ref(view)
+    }
+
+    // MARK: Window
+
+    private var windowAppearance = ""
+
+    /// The app bar's visibility, the window's background (behind the system bars too) and its colour scheme.
+    private func configureWindow(_ configuration: WindowConfiguration) {
+        var environment = EnvironmentValues()
+        func background(_ scheme: ColorScheme) -> String {
+            environment.colorScheme = scheme
+            var color = Color.black.resolve(in: environment)
+            if let custom = configuration.background {
+                color = custom.resolve(in: environment)
+            } else if case .color(let ground) = BackgroundStyle()._resolvePaint(in: environment) {
+                color = ground
+            }
+            func channel(_ value: Float) -> Int { Int((min(max(value, 0), 1) * 255).rounded()) }
+            return "\(channel(color.red)),\(channel(color.green)),\(channel(color.blue))"
+        }
+        let scheme = configuration.preferredColorScheme.map { $0 == .dark ? "dark" : "light" } ?? ""
+        let hidden = configuration.isToolbarHidden == true || configuration.isToolbarBackgroundHidden == true
+        let appearance = [hidden ? "1" : "0", background(.light), background(.dark), scheme].joined(separator: "\n")
+        guard appearance != windowAppearance else { return }
+        windowAppearance = appearance
+        _ = AndroidPlatform.call(view, .configureWindow, appearance)
     }
 
     // MARK: Updates
@@ -56,6 +88,17 @@ final class AndroidHost {
     func setSize(_ size: CGSize) {
         guard size != self.size else { return }
         self.size = size
+        // As on iPad and iPhone: a tablet's window (or a large phone's on its side) is regular, a phone's or a narrow
+        // split window compact. 600 dp is Android's own line between them.
+        let horizontal: UserInterfaceSizeClass = size.width < 600 ? .compact : .regular
+        let vertical: UserInterfaceSizeClass = size.height < 480 ? .compact : .regular
+        if sizeClasses.map({ $0 != (horizontal, vertical) }) ?? true {
+            sizeClasses = (horizontal, vertical)
+            graph.setEnvironment {
+                $0.horizontalSizeClass = horizontal
+                $0.verticalSizeClass = vertical
+            }
+        }
         graph.setProposedSize(ProposedViewSize(size))
         AndroidPerf.measure(.update) { graph.update() }
         backend.flush()
@@ -66,6 +109,12 @@ final class AndroidHost {
         case 1:
             let scheme: ColorScheme = value == 1 ? .dark : .light
             graph.setEnvironment { $0.colorScheme = scheme }
+            AppRuntime.environment.colorScheme = scheme
+        case 2:
+            let phase: ScenePhase = value == 0 ? .active : value == 1 ? .inactive : .background
+            graph.setEnvironment { $0.scenePhase = phase }
+            // The system may end a stopped app without telling it.
+            if phase != .active { UserDefaults.standard.synchronize() }
         default:
             break
         }
@@ -99,6 +148,7 @@ final class AndroidHost {
         case scrolled, scrollPhase, openURL, setDate, setColor
         case pointerBegan = 20, pointerMoved, pointerEnded, pointerCancelled
         case hover = 24, hoverLocation
+        case setSelection = 30
     }
 
     func handle(node id: Int32, type: Int32, a: Double, b: Double, c: Double, text: String?) {
@@ -130,6 +180,7 @@ final class AndroidHost {
             let argb = UInt32(truncatingIfNeeded: Int64(a))
             func channel(_ shift: UInt32) -> Float { Float((argb >> shift) & 0xFF) / 255 }
             actions.setColor?(Color.Resolved(red: channel(16), green: channel(8), blue: channel(0), opacity: channel(24)))
+        case .setSelection: actions.setSelection?(Int(a)..<(Int(a) + Int(b)))
         case .hover:
             actions.hover?(a != 0)
         case .hoverLocation:

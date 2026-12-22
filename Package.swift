@@ -247,6 +247,15 @@ if !crossCompiling {
         .testTarget(name: "SwiftUIAppKitTests", dependencies: ["SwiftUI"]),
     ]
 } else {
+    // SecretService on Android: the same API over the bridge's store (CSwiftUIAndroid's secrets.c), which the Android
+    // Keystore encrypts.
+    package.targets += [
+        .target(name: "SecretService", dependencies: ["CSwiftUIAndroid"], swiftSettings: [.enableExperimentalFeature("Extern")]),
+    ]
+    package.products += [.library(name: "SecretService", targets: ["SecretService"])]
+    for target in package.targets where ["CryptoKit", "CompatTests"].contains(target.name) {
+        target.dependencies += ["SecretService"]
+    }
     // Android apps are shared libraries the Kotlin host loads (`lib<Name>.so`); the library's
     // `main` (from `@main`) registers the app's scenes. Same sources as the macOS Demo.
     package.targets += [.target(name: "DemoAndroid", dependencies: ["SwiftUI"])]

@@ -36,9 +36,11 @@ object Events {
     const val POINTER_CANCELLED = 23
     const val HOVER = 24
     const val HOVER_LOCATION = 25
+    const val SET_SELECTION = 30
 }
 
 /** Environment keys (AndroidHost.setEnvironment). */
 object EnvironmentKeys {
     const val COLOR_SCHEME = 1
+    const val SCENE_PHASE = 2
 }

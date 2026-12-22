@@ -1,0 +1,20 @@
+// JNI helpers shared by the bridge's files.
+#pragma once
+#ifdef __ANDROID__
+#include <jni.h>
+#include <stdbool.h>
+#include <stdint.h>
+
+/// The calling thread's JNI environment. A native thread is attached on first use and detaches when it exits
+/// (ART aborts the process when an attached thread exits).
+JNIEnv *sui_jni_env(void);
+/// Java strings from and to real UTF-8. JNI's own UTF functions use "modified UTF-8", which has no 4-byte
+/// sequences: emoji would arrive broken.
+jstring sui_jni_string(JNIEnv *e, const char *utf8);
+/// malloc'd; the caller frees it. NULL for null.
+char *sui_jni_utf8(JNIEnv *e, jstring string);
+/// Finds the secret store's class and methods (JNI_OnLoad: other threads can't find the app's classes).
+void sui_secrets_load(JNIEnv *e);
+/// The same for the device calls (device.c).
+void sui_device_load(JNIEnv *e);
+#endif

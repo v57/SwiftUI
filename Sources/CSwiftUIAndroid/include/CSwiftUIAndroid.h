@@ -25,6 +25,9 @@ void sui_delete_global_ref(sui_ref ref);
 /// Images.decode(ByteBuffer, out): decodes PNG/JPEG/WebP/... into a bitmap the host keeps
 /// (Images.decoded[id]); out = width, height (px). Returns the id, or -1.
 int32_t sui_decode_image(const void *bytes, int32_t length, int32_t *size);
+/// Images.pixels(ByteBuffer, width, height, bytesPerRow, opaque): a bitmap of premultiplied BGRA pixels the host
+/// keeps. Returns the id, or -1.
+int32_t sui_pixel_image(const void *bytes, int32_t width, int32_t height, int32_t bytesPerRow, bool opaque);
 /// Images.release(id): drops a decoded bitmap.
 void sui_release_image(int32_t id);
 /// Paths.op(ByteBuffer, op, evenOdd): boolean operation of two encoded paths (path a, path b).

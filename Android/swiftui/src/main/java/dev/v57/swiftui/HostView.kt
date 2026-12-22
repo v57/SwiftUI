@@ -34,6 +34,7 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
     private var frameRequested = false
 
     init {
+        KeepAwake.add(this)
         Fonts.context = context.applicationContext
         TextMeasure.density = density
         views.put(0, root)
@@ -58,7 +59,13 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
         (configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
     fun configurationChanged(configuration: Configuration) {
+        updateWindowBackground(configuration)
         if (host != 0L) Native.setEnvironment(host, EnvironmentKeys.COLOR_SCHEME, if (isNight(configuration)) 1 else 0)
+    }
+
+    /** The activity became active, inactive or went to the background (SwiftUI's scene phase). */
+    fun phaseChanged(phase: Int) {
+        if (host != 0L) Native.setEnvironment(host, EnvironmentKeys.SCENE_PHASE, phase)
     }
 
     fun destroy() {
@@ -271,7 +278,53 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
             onToolbarChange?.invoke(toolbar)
             null
         }
+        PLATFORM_CONFIGURE_WINDOW -> {
+            configureWindow((argument ?: "").split("\n"))
+            null
+        }
+        PLATFORM_OPEN_WINDOW -> {
+            // Another window of the app: an activity over this one, which Back closes.
+            val window = Intent(context, context.javaClass).putExtra(SwiftUIActivity.EXTRA_SCENE, argument?.toIntOrNull() ?: -1)
+            runCatching { context.startActivity(window) }
+            null
+        }
+        PLATFORM_CLOSE_WINDOW -> {
+            (context as? Activity)?.finish()
+            null
+        }
         else -> null
+    }
+
+    private var windowBackground = intArrayOf(-1, 0xFF000000.toInt()) // light, dark
+
+    private fun configureWindow(lines: List<String>) {
+        val activity = context as? Activity ?: return
+        if (lines[0] == "1") activity.actionBar?.hide() else activity.actionBar?.show()
+        fun color(text: String) = text.split(",").map { it.toInt() }.let { android.graphics.Color.rgb(it[0], it[1], it[2]) }
+        windowBackground = intArrayOf(color(lines[1]), color(lines[2]))
+        updateWindowBackground(resources.configuration)
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            // The change arrives as a new configuration (the activity handles uiMode itself).
+            context.getSystemService(android.app.UiModeManager::class.java).setApplicationNightMode(when (lines[3]) {
+                "dark" -> android.app.UiModeManager.MODE_NIGHT_YES
+                "light" -> android.app.UiModeManager.MODE_NIGHT_NO
+                else -> android.app.UiModeManager.MODE_NIGHT_AUTO
+            })
+        }
+    }
+
+    /** The app's ground behind the system bars and the app bar, not the device's tinted one. */
+    private fun updateWindowBackground(configuration: Configuration) {
+        val activity = context as? Activity ?: return
+        val night = isNight(configuration)
+        val color = windowBackground[if (night) 1 else 0]
+        activity.window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(color))
+        activity.actionBar?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(color))
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            val light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            activity.window.insetsController?.setSystemBarsAppearance(if (night) 0 else light, light)
+        }
     }
 
     fun px(dp: Float): Int = (dp * density).roundToInt()
@@ -330,6 +383,13 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
         const val PLATFORM_HIDE_KEYBOARD = 9
         const val PLATFORM_SET_TITLE = 10
         const val PLATFORM_SET_TOOLBAR = 11
+        const val PLATFORM_OPEN_WINDOW = 12
+        const val PLATFORM_CLOSE_WINDOW = 13
+        const val PLATFORM_CONFIGURE_WINDOW = 14
+
+        const val PHASE_ACTIVE = 0
+        const val PHASE_INACTIVE = 1
+        const val PHASE_BACKGROUND = 2
     }
 }
 

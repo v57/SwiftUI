@@ -28,8 +28,20 @@ open class SwiftUIActivity : Activity() {
             android.system.Os.setenv("HOME", filesDir.absolutePath, true)
         }
         android.system.Os.setenv("TMPDIR", cacheDir.absolutePath, true)
-        // Debugging: `am start -e env.NAME value` sets environment variables for the Swift app.
-        intent.extras?.keySet()?.filter { it.startsWith("env.") }?.forEach { key ->
+        // The system's language, or the app's own (Android's per-app languages): Swift's AppLanguage reads it.
+        val locale = resources.configuration.locales[0]
+        android.system.Os.setenv("LANG", locale.toLanguageTag(), true)
+        // Foundation doesn't know Android's time zone and falls back to UTC.
+        android.system.Os.setenv("TZ", java.util.TimeZone.getDefault().id, true)
+        // The device's kind and name for Swift (SwiftUIPortability's AndroidDevice).
+        android.system.Os.setenv("SWIFTUI_DEVICE_KIND", if (resources.configuration.smallestScreenWidthDp >= 600) "tablet" else "phone", true)
+        val deviceName = android.provider.Settings.Global.getString(contentResolver, android.provider.Settings.Global.DEVICE_NAME)
+        if (!deviceName.isNullOrBlank()) android.system.Os.setenv("SWIFTUI_DEVICE_NAME", deviceName, true)
+        SecretStore.context = applicationContext
+        if (!started) AppBundle.install(applicationContext)
+        // Debugging: `am start -e env.NAME value` sets environment variables for the Swift app (debuggable builds:
+        // any app can start this activity).
+        if (debuggable) intent.extras?.keySet()?.filter { it.startsWith("env.") }?.forEach { key ->
             android.system.Os.setenv(key.removePrefix("env."), intent.getStringExtra(key) ?: "", true)
         }
         if (!started) {
@@ -44,7 +56,7 @@ open class SwiftUIActivity : Activity() {
         }
         setContentView(hostView)
         // Debugging: `am start --ei dev.v57.swiftui.dump <ms>` logs the view tree (tag SwiftUIDump).
-        val dumpDelay = intent.getIntExtra(EXTRA_DUMP, -1)
+        val dumpDelay = if (debuggable) intent.getIntExtra(EXTRA_DUMP, -1) else -1
         if (dumpDelay >= 0) hostView.postDelayed({ hostView.dump() }, dumpDelay.toLong())
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback)
@@ -56,7 +68,9 @@ open class SwiftUIActivity : Activity() {
             if (item.id == BACK) continue
             val menuItem = menu.add(0, index + 1, index, item.title.ifEmpty { item.glyph })
             menuItem.isEnabled = item.enabled
-            if (item.glyph.isNotEmpty()) menuItem.icon = SymbolDrawable(item.glyph, item.filled, resources.displayMetrics.density)
+            if (item.glyph.isNotEmpty()) menuItem.icon = SymbolDrawable(item.glyph, item.filled, resources.displayMetrics.density).apply {
+                setTint(Theme.color(this@SwiftUIActivity, android.R.attr.textColorPrimary, if (Theme.isDark(this@SwiftUIActivity)) -1 else 0xFF000000.toInt()))
+            }
             menuItem.setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_IF_ROOM)
         }
         return true
@@ -87,16 +101,29 @@ open class SwiftUIActivity : Activity() {
         override fun onReceive(context: android.content.Context, intent: android.content.Intent) = hostView.dump()
     }
 
+    private val debuggable get() = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+    private var dumping = false
+
     override fun onResume() {
         super.onResume()
+        hostView.phaseChanged(HostView.PHASE_ACTIVE)
+        if (!debuggable) return
+        dumping = true
         val filter = android.content.IntentFilter("dev.v57.swiftui.DUMP")
         if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(dumpReceiver, filter, RECEIVER_EXPORTED)
         else registerReceiver(dumpReceiver, filter)
     }
 
     override fun onPause() {
-        unregisterReceiver(dumpReceiver)
+        if (dumping) unregisterReceiver(dumpReceiver)
+        dumping = false
+        hostView.phaseChanged(HostView.PHASE_INACTIVE)
         super.onPause()
+    }
+
+    override fun onStop() {
+        hostView.phaseChanged(HostView.PHASE_BACKGROUND)
+        super.onStop()
     }
 
     override fun onDestroy() {
