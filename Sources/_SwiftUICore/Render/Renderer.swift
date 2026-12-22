@@ -162,6 +162,20 @@ public final class RenderNode {
         return CGRect(origin: origin, size: frame.size)
     }
 
+    /// A point of this node in the coordinates of `ancestor` (or of the host without one). Transforms are left out.
+    func convert(_ point: CGPoint, to ancestor: RenderNode?) -> CGPoint {
+        var point = point
+        var current: RenderNode? = self
+        while let node = current, node.kind == .platform, node !== ancestor {
+            point.x += node.frame.minX
+            point.y += node.frame.minY
+            current = node.platformAncestor
+            point.x -= current?.contentOffset.x ?? 0
+            point.y -= current?.contentOffset.y ?? 0
+        }
+        return point
+    }
+
     /// Transition of the nearest `.transition` group between this node and its platform ancestor
     /// (or, for a forwarding container, the first one inside it).
     var effectiveTransition: AnyTransition? {

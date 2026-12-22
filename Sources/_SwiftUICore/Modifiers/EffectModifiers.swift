@@ -13,10 +13,13 @@ protocol PlatformEffectModifier: ViewModifier where Body == Never {
     /// Whether `actions` makes any (they read the modifier's latest value when they fire). No
     /// default: an effect that has actions but says it hasn't would silently lose them.
     static var hasActions: Bool { get }
+    /// Whether its pointer action also hears the touches that views inside it take (`simultaneousGesture`).
+    var isSimultaneousGesture: Bool { get }
 }
 
 extension PlatformEffectModifier {
     func actions(modifier: Attribute<Self>) -> RenderActions { RenderActions() }
+    var isSimultaneousGesture: Bool { false }
 
     public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
         let inputs = inputs.with(path: pathComponent)
@@ -30,6 +33,11 @@ extension PlatformEffectModifier {
         let render = inputs.makePlatformNode(content: content, actions: actions)
         var childInputs = inputs
         childInputs.render = render
+        if Self.hasActions, AnyAttribute.withoutDependencies({ modifier.attribute.value.isSimultaneousGesture }) {
+            let gesture = _RenderNodeRef()
+            gesture.node = render.parent
+            childInputs.simultaneousGesture = gesture
+        }
         return body(childInputs)
     }
 }

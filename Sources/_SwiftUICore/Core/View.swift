@@ -199,6 +199,8 @@ public struct _ViewInputs {
     var listItem: ListItemReference?
     /// Accessibility properties waiting for the next platform node (consumed once).
     var accessibility: AccessibilityAttachment?
+    /// The nearest `simultaneousGesture` around this view: it hears the touches the views inside it take.
+    var simultaneousGesture: _RenderNodeRef?
 
     var listInputs: _ViewListInputs {
         _ViewListInputs(host: host, subgraph: subgraph, environment: environment, depth: depth, path: path, modifierContent: modifierContent, animationScope: animationScope)

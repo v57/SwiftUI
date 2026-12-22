@@ -204,6 +204,8 @@ class EffectNode(host: HostView, id: Int) : NodeView(host, id, KIND_EFFECT) {
                     val runnable = Runnable {
                         longPressFired = true
                         performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                        // The touch was for the menu: letting go isn't a tap.
+                        if (touchFlags and FLAG_POINTER != 0) host.event(nodeId, Events.POINTER_CANCELLED, x.toDouble(), y.toDouble(), time)
                         host.event(nodeId, Events.SECONDARY_CLICK)
                     }
                     longPress = runnable
@@ -213,7 +215,7 @@ class EffectNode(host: HostView, id: Int) : NodeView(host, id, KIND_EFFECT) {
             MotionEvent.ACTION_MOVE -> {
                 val slop = ViewConfiguration.get(context).scaledTouchSlop
                 if (abs(event.x - downX) > slop || abs(event.y - downY) > slop) cancelLongPress()
-                if (touchFlags and FLAG_POINTER != 0) host.event(nodeId, Events.POINTER_MOVED, x.toDouble(), y.toDouble(), time)
+                if (touchFlags and FLAG_POINTER != 0 && !longPressFired) host.event(nodeId, Events.POINTER_MOVED, x.toDouble(), y.toDouble(), time)
                 val inside = event.inside(this)
                 if (inside != pressedInside) {
                     pressedInside = inside
@@ -222,7 +224,7 @@ class EffectNode(host: HostView, id: Int) : NodeView(host, id, KIND_EFFECT) {
             }
             MotionEvent.ACTION_UP -> {
                 cancelLongPress()
-                if (touchFlags and FLAG_POINTER != 0) host.event(nodeId, Events.POINTER_ENDED, x.toDouble(), y.toDouble(), time)
+                if (touchFlags and FLAG_POINTER != 0 && !longPressFired) host.event(nodeId, Events.POINTER_ENDED, x.toDouble(), y.toDouble(), time)
                 if (touchFlags and FLAG_PRESSED != 0) host.event(nodeId, Events.PRESSED, 0.0)
                 if (touchFlags and FLAG_PRIMARY != 0 && event.inside(this) && !longPressFired) host.event(nodeId, Events.PRIMARY)
             }

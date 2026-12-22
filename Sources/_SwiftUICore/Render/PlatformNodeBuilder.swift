@@ -68,7 +68,7 @@ extension _ViewInputs {
         let renderer = host.renderer
         let node = renderer.makePlatformNode(path: path)
         node.animationScope = animationScope
-        renderer.setActions(node, actions)
+        renderer.setActions(node, forwarding(actions, from: node))
         renderer.append(node, to: render.parent)
         subgraph.onDestroy { renderer.remove(node) }
         if let attachment = accessibility, !attachment.isConsumed {
@@ -79,6 +79,24 @@ extension _ViewInputs {
             sink.isEager = true
         }
         return node
+    }
+
+    /// The actions of a view that takes touches inside a `simultaneousGesture`: backends give a touch to one view, so
+    /// its pointer action passes the event on, to the gesture around it first (a grid row's tap selects the row before
+    /// the double tap inside it edits a cell).
+    private func forwarding(_ actions: RenderActions, from node: RenderNode) -> RenderActions {
+        guard let gesture = simultaneousGesture, actions.pointer != nil || actions.primary != nil || actions.pressed != nil
+        else { return actions }
+        var actions = actions
+        let own = actions.pointer
+        actions.pointer = { [weak node] event in
+            if let node, let outer = gesture.node, let pointer = outer.actions.pointer {
+                pointer(PointerEvent(
+                    phase: event.phase, location: node.convert(event.location, to: outer), timestamp: event.timestamp))
+            }
+            own?(event)
+        }
+        return actions
     }
 
     /// A constant attribute in this view's subgraph.

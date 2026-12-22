@@ -15,6 +15,10 @@ public class _GestureRecognizer {
 
     func handle(_ event: PointerEvent) {}
 
+    /// Goes on from `previous`, the recognizer of the touch before: every touch gets a recognizer of its own (with
+    /// the closures of the latest update), and a double tap takes two.
+    func resume(from previous: _GestureRecognizer) {}
+
     func finish(_ final: State) {
         state = final
         for reset in resetHandlers { reset() }
@@ -48,31 +52,45 @@ public struct TapGesture: Gesture {
 
     public func _makeRecognizer() -> _TypedRecognizer<Void> { TapRecognizer(count: count) }
 
-    final class TapRecognizer: _TypedRecognizer<Void> {
-        let count: Int
-        var taps = 0
-        var start: PointerEvent?
-        var lastTapTime: Double = -1
-        init(count: Int) { self.count = count }
+    final class TapRecognizer: _TapRecognizer<Void> {
+        override func value(_ event: PointerEvent) {}
+    }
+}
 
-        override func handle(_ event: PointerEvent) {
-            switch event.phase {
-            case .began:
-                if event.timestamp - lastTapTime > 0.4 { taps = 0 }
-                start = event
-            case .moved:
-                if let start, distance(start.location, event.location) > 10 { finish(.failed) }
-            case .ended:
-                guard let start, distance(start.location, event.location) <= 10 else { return finish(.failed) }
-                taps += 1
-                lastTapTime = event.timestamp
-                if taps >= count {
-                    taps = 0
-                    emitEnded(())
-                }
-            case .cancelled:
-                finish(.failed)
+/// Counts taps in one place; `value(_:)` makes the gesture's value from the last one.
+@MainActor
+class _TapRecognizer<Value>: _TypedRecognizer<Value> {
+    let count: Int
+    private var taps = 0
+    private var start: PointerEvent?
+    private var lastTapTime: Double = -1
+    init(count: Int) { self.count = count }
+
+    func value(_ event: PointerEvent) -> Value { fatalError("Overridden") }
+
+    override func resume(from previous: _GestureRecognizer) {
+        guard let previous = previous as? _TapRecognizer<Value>, previous.state == .possible else { return }
+        taps = previous.taps
+        lastTapTime = previous.lastTapTime
+    }
+
+    override func handle(_ event: PointerEvent) {
+        switch event.phase {
+        case .began:
+            if event.timestamp - lastTapTime > 0.4 { taps = 0 }
+            start = event
+        case .moved:
+            if let start, distance(start.location, event.location) > 10 { finish(.failed) }
+        case .ended:
+            guard let start, distance(start.location, event.location) <= 10 else { return finish(.failed) }
+            taps += 1
+            lastTapTime = event.timestamp
+            if taps >= count {
+                taps = 0
+                emitEnded(value(event))
             }
+        case .cancelled:
+            finish(.failed)
         }
     }
 }
@@ -86,22 +104,10 @@ public struct SpatialTapGesture: Gesture {
         self.coordinateSpace = coordinateSpace
     }
 
-    public func _makeRecognizer() -> _TypedRecognizer<Value> {
-        let recognizer = SpatialRecognizer()
-        return recognizer
-    }
+    public func _makeRecognizer() -> _TypedRecognizer<Value> { SpatialRecognizer(count: count) }
 
-    final class SpatialRecognizer: _TypedRecognizer<Value> {
-        var start: CGPoint?
-        override func handle(_ event: PointerEvent) {
-            switch event.phase {
-            case .began: start = event.location
-            case .ended:
-                if let start, distance(start, event.location) <= 10 { emitEnded(Value(location: event.location)) } else { finish(.failed) }
-            case .cancelled: finish(.failed)
-            case .moved: break
-            }
-        }
+    final class SpatialRecognizer: _TapRecognizer<Value> {
+        override func value(_ event: PointerEvent) -> Value { Value(location: event.location) }
     }
 }
 
@@ -310,6 +316,9 @@ final class _ForwardingRecognizer<Value>: _TypedRecognizer<Value> {
         inner.handle(event)
         if inner.state == .failed, state != .failed { finish(.failed) }
     }
+    override func resume(from previous: _GestureRecognizer) {
+        if let previous = previous as? _ForwardingRecognizer<Value> { inner.resume(from: previous.inner) }
+    }
 }
 
 public struct _UpdatingGesture<Base: Gesture, State>: Gesture {
@@ -399,6 +408,10 @@ final class _MultiRecognizer<Value>: _TypedRecognizer<Value> {
         }
         if children.allSatisfy({ $0.state == .failed }) { finish(.failed) }
     }
+    override func resume(from previous: _GestureRecognizer) {
+        guard let previous = previous as? _MultiRecognizer<Value> else { return }
+        for (child, old) in zip(children, previous.children) { child.resume(from: old) }
+    }
 }
 
 @MainActor
@@ -420,6 +433,10 @@ final class _SequenceRecognizer<Value>: _TypedRecognizer<Value> {
             second.handle(event)
             if second.state == .failed { finish(.failed) }
         }
+    }
+    override func resume(from previous: _GestureRecognizer) {
+        guard let previous = previous as? _SequenceRecognizer<Value>, previous.first.state != .ended else { return }
+        first.resume(from: previous.first)
     }
 }
 
@@ -491,6 +508,7 @@ public struct _GestureModifier<G: Gesture>: PlatformEffectModifier {
     static var hasActions: Bool { true }
     let gesture: G
     var isEnabled = true
+    var isSimultaneousGesture = false
     static var pathComponent: String { "gesture" }
     func effect(size: CGSize) -> DisplayEffect { isEnabled ? .tapTarget : .group }
 
@@ -503,7 +521,9 @@ public struct _GestureModifier<G: Gesture>: PlatformEffectModifier {
                 guard modifier.value.isEnabled else { session.recognizer = nil; return }
                 if event.phase == .began || session.recognizer == nil || session.recognizer?.state == .ended || session.recognizer?.state == .failed {
                     if event.phase != .began { return }
-                    session.recognizer = modifier.value.gesture._makeRecognizer()
+                    let recognizer = modifier.value.gesture._makeRecognizer()
+                    if let previous = session.recognizer { recognizer.resume(from: previous) }
+                    session.recognizer = recognizer
                 }
                 session.recognizer?.handle(event)
             }
@@ -526,15 +546,15 @@ extension View {
     }
 
     public func simultaneousGesture<G: Gesture>(_ gesture: G, including mask: GestureMask = .all) -> some View {
-        modifier(_GestureModifier(gesture: gesture, isEnabled: mask.contains(.gesture)))
+        modifier(_GestureModifier(gesture: gesture, isEnabled: mask.contains(.gesture), isSimultaneousGesture: true))
     }
 
     public func simultaneousGesture<G: Gesture>(_ gesture: G, isEnabled: Bool) -> some View {
-        modifier(_GestureModifier(gesture: gesture, isEnabled: isEnabled))
+        modifier(_GestureModifier(gesture: gesture, isEnabled: isEnabled, isSimultaneousGesture: true))
     }
 
     public func simultaneousGesture<G: Gesture>(_ gesture: G, name: String, isEnabled: Bool = true) -> some View {
-        modifier(_GestureModifier(gesture: gesture, isEnabled: isEnabled))
+        modifier(_GestureModifier(gesture: gesture, isEnabled: isEnabled, isSimultaneousGesture: true))
     }
 
     public func highPriorityGesture<G: Gesture>(_ gesture: G, isEnabled: Bool) -> some View {

@@ -397,6 +397,58 @@ struct InteractionTests {
         #expect(model.log.count == 1)
     }
 
+    /// An update between the taps doesn't start the count over, and the action is the latest update's.
+    @Test func doubleTapGesturesTakeTwoTaps() {
+        struct Screen: View {
+            let model: InteractionModel
+            var body: some View {
+                let width = Int(model.offset.width)
+                VStack {
+                    Text("located").onTapGesture(count: 2) { _ in model.log.append("located \(width)") }
+                    Text("plain").gesture(TapGesture(count: 2).onEnded { model.log.append("plain \(width)") })
+                }
+            }
+        }
+        for name in ["located", "plain"] {
+            let model = InteractionModel()
+            let host = TestHost(Screen(model: model))
+            host.tap(name)
+            #expect(model.log.isEmpty)
+            model.offset.width = 7
+            host.flush()
+            host.tap(name)
+            #expect(model.log == ["\(name) 7"])
+            host.tap(name)
+            #expect(model.log.count == 1)
+        }
+    }
+
+    /// A row whose tap selects it hears the taps its own double tap and the buttons in it take, in its coordinates.
+    @Test func simultaneousGesturesHearTheViewsInside() {
+        struct Screen: View {
+            let model: InteractionModel
+            var body: some View {
+                HStack(spacing: 0) {
+                    Color.red.frame(width: 100, height: 20)
+                    Button { model.log.append("button") } label: { Text("Delete").frame(width: 60, height: 20) }
+                        .buttonStyle(.plain)
+                    Text("name").frame(width: 60, height: 20)
+                }
+                .onTapGesture(count: 2) { _ in model.log.append("double") }
+                .simultaneousGesture(SpatialTapGesture().onEnded { model.log.append("row \(Int($0.location.x))") })
+                .gesture(TapGesture().onEnded { model.log.append("outer") })
+            }
+        }
+        let model = InteractionModel()
+        let host = TestHost(Screen(model: model))
+        host.tap("Delete")
+        #expect(model.log == ["row 130", "button"])
+        model.log = []
+        host.tap("name")
+        host.tap("name")
+        #expect(model.log == ["row 110", "row 110", "double"])
+    }
+
     @Test func controlsBoundToObservableModelsUpdate() {
         struct Screen: View {
             @Bindable var model: InteractionModel

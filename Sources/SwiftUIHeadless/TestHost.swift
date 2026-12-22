@@ -170,7 +170,10 @@ public final class TestHost {
         var current: HeadlessView? = label
         while let view = current {
             if let action = view.node?.actions.primary {
+                let center = CGPoint(x: view.frame.width / 2, y: view.frame.height / 2)
                 view.node?.actions.pressed?(true)
+                view.node?.actions.pointer?(PointerEvent(phase: .began, location: center, timestamp: time))
+                view.node?.actions.pointer?(PointerEvent(phase: .ended, location: center, timestamp: time + 0.05))
                 view.node?.actions.pressed?(false)
                 action()
                 flush()
