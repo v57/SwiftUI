@@ -296,7 +296,7 @@ class TextFieldNode(host: HostView, id: Int) : NodeView(host, id, KIND_TEXT_FIEL
 
         updating = true
         val configuration = (if (secure) 1 else 0) or (if (multiline) 2 else 0) or (if (noAutocorrect) 4 else 0) or (style shl 4) or
-            (keyboard shl 8) or (capitalization shl 16) or ((contentType?.hashCode() ?: 0) shl 24)
+            (keyboard shl 8) or (capitalization shl 16) or (if (flags and 4 != 0) 1 shl 23 else 0) or ((contentType?.hashCode() ?: 0) shl 24)
         if (configuration != configured) {
             configured = configuration
             field.inputType = inputType(secure, multiline, noAutocorrect, keyboard, capitalization, contentType)
@@ -304,7 +304,8 @@ class TextFieldNode(host: HostView, id: Int) : NodeView(host, id, KIND_TEXT_FIEL
             field.isSingleLine = !multiline
             field.imeOptions = if (multiline) EditorInfo.IME_ACTION_NONE else EditorInfo.IME_ACTION_DONE
             field.gravity = (if (multiline) Gravity.TOP else Gravity.CENTER_VERTICAL) or Gravity.START
-            when (style) {
+            // A text editor (flag 4) is a plain page: no underline and no inset, as on the other platforms.
+            when (if (flags and 4 != 0) 1 else style) {
                 1 -> { field.background = null; field.setPadding(0, 0, 0, 0) }
                 2 -> {
                     field.background = GradientDrawable().apply {
@@ -347,6 +348,8 @@ class TextFieldNode(host: HostView, id: Int) : NodeView(host, id, KIND_TEXT_FIEL
             wantsFocus = focus
             if (focus) post {
                 field.requestFocus()
+                // Focused by the app, not a tap: the caret goes after the text, as on iOS (a new EditText has it at 0).
+                if (!tracksSelection && field.selectionEnd == 0) field.setSelection(field.text.length)
                 context.getSystemService(InputMethodManager::class.java).showSoftInput(field, 0)
             } else if (field.hasFocus()) {
                 field.clearFocus()

@@ -94,7 +94,29 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
 
     // MARK: Commands
 
+    /**
+     * Events the views sent while an update was being applied, for after it: removing a view that is being touched (or
+     * focused) cancels its touch, and Swift, called back in the middle of its own update, sent the same update again,
+     * without end.
+     */
+    private val eventsWhileApplying = ArrayDeque<() -> Unit>()
+    private var applying = false
+
+    private fun sendDelayedEvents() {
+        while (!applying) (eventsWhileApplying.removeFirstOrNull() ?: return)()
+    }
+
     fun apply(buffer: ByteBuffer) {
+        applying = true
+        try {
+            applyCommands(buffer)
+        } finally {
+            applying = false
+            if (eventsWhileApplying.isNotEmpty()) post { sendDelayedEvents() }
+        }
+    }
+
+    private fun applyCommands(buffer: ByteBuffer) {
         buffer.order(ByteOrder.LITTLE_ENDIAN)
         val r = Reader(buffer)
         while (buffer.hasRemaining()) {
@@ -226,6 +248,11 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
     }
 
     fun event(node: Int, type: Int, a: Double = 0.0, b: Double = 0.0, c: Double = 0.0, text: String? = null) {
+        if (applying) {
+            eventsWhileApplying.addLast { event(node, type, a, b, c, text) }
+            return
+        }
+        sendDelayedEvents()
         if (host != 0L) Native.event(host, node, type, a, b, c, text)
     }
 

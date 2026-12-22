@@ -116,6 +116,9 @@ class EffectNode(host: HostView, id: Int) : NodeView(host, id, KIND_EFFECT) {
 
     private val maskPaint = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
 
+    override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean =
+        if (child is MaskSourceNode && !drawingMask) false else super.drawChild(canvas, child, drawingTime)
+
     override fun dispatchDraw(canvas: Canvas) {
         shadow?.let { drawShadow(canvas, it) }
         val clip = clipPath

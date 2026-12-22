@@ -240,12 +240,12 @@ open class ContainerNode(host: HostView, id: Int) : NodeView(host, id, KIND_CONT
     override fun applyContent(r: Reader) { r.u8() }
 }
 
-/** `.mask { }` content: drawn only into its container's mask. */
+/**
+ * `.mask { }` content: drawn only into its container's mask, which the container decides (EffectNode.drawChild). Android
+ * records a changed child again without its parent, so what this node records can't depend on who asked.
+ */
 class MaskSourceNode(host: HostView, id: Int) : NodeView(host, id, KIND_MASK_SOURCE) {
     override fun applyContent(r: Reader) { EffectNode.readEffect(r); r.u8() }
-    override fun dispatchDraw(canvas: Canvas) {
-        if ((parent as? EffectNode)?.drawingMask == true) super.dispatchDraw(canvas)
-    }
 }
 
 class ColorNode(host: HostView, id: Int) : NodeView(host, id, KIND_COLOR) {

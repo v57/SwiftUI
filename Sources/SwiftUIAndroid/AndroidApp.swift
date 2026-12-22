@@ -25,11 +25,15 @@ public enum AndroidAppRunner {
     private static let firstPending: Int32 = 1000
     private static var nextPending = firstPending
 
-    /// Before the app is made: the process gets the app's name instead of the system's `app_process64`.
+    /// Before the app is made: the process gets the app's name instead of the system's `app_process64`, and Foundation
+    /// its home folder.
     public static func prepareProcess() {
         if let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String {
             ProcessInfo.processInfo.processName = name
         }
+        // Foundation there ignores HOME: its home was "/", and so URL.documentsDirectory "/Documents". Only now: it takes
+        // the main bundle, which the line above loaded, from this variable too.
+        if let home = getenv("HOME") { setenv("CFFIXED_USER_HOME", home, 1) }
         DefaultsSaver.start()
     }
 
