@@ -22,6 +22,68 @@ public struct _AppearanceActionModifier: ViewModifier {
         }
         return body(inputs)
     }
+
+    public static func _makeViewList(modifier: _GraphValue<Self>, inputs: _ViewListInputs, body: @escaping @MainActor (_ViewListInputs) -> _ViewListOutputs) -> _ViewListOutputs {
+        let host = inputs.host
+        let attribute = modifier.attribute
+        return makeListPresence(modifier: modifier, inputs: inputs, list: body(inputs).list) { _ in
+            host.enqueueAfterUpdate { [weak attribute] in attribute?.value.appear?() }
+        } left: {
+            attribute.peekValue?.disappear
+        }
+    }
+}
+
+/// Whether a group of views (`Group`, `ForEach`, an `if`) under a lifecycle modifier has any view on screen. Like
+/// SwiftUI, `onAppear`, `onDisappear`, `task` and `onChange` belong to the group: they start with its first view and end
+/// with its last, and a view replaced by another in the same update (an `if` that switches) is neither.
+@MainActor
+private final class ListPresence {
+    var count = 0
+    var subgraph: Subgraph?
+}
+
+extension ViewModifier where Body == Never {
+    /// The list form of a lifecycle modifier. `entered` runs when the first element is made, with a subgraph that lives
+    /// until the last one is gone; `left` is read as an element goes and what it returns runs if that was the last.
+    fileprivate static func makeListPresence(
+        modifier: _GraphValue<Self>, inputs: _ViewListInputs, list: ViewList,
+        entered: @escaping @MainActor (Subgraph) -> Void,
+        left: @escaping @MainActor () -> (@MainActor () -> Void)? = { nil }
+    ) -> _ViewListOutputs {
+        // One view that is always there: its own appearance is the group's.
+        if list.staticSingleElement != nil {
+            return _ViewListOutputs(list: applyToEach(of: list, modifier: modifier, inputs: inputs))
+        }
+        let presence = ListPresence()
+        let parent = inputs.subgraph
+        let mapped = list.mapElements(in: parent) { element in
+            ViewListElement(traits: element.traits) { placement in
+                let elementInputs = inputs.instantiate(placement)
+                let host = elementInputs.host
+                presence.count += 1
+                if presence.subgraph == nil {
+                    let subgraph = parent.makeChild()
+                    presence.subgraph = subgraph
+                    entered(subgraph)
+                }
+                elementInputs.subgraph.onDestroy { [weak host] in
+                    presence.count -= 1
+                    guard presence.count == 0 else { return }
+                    let action = left()
+                    let end: @MainActor () -> Void = {
+                        guard presence.count == 0, let subgraph = presence.subgraph else { return }
+                        presence.subgraph = nil
+                        subgraph.destroy()
+                        action?()
+                    }
+                    if let host { host.enqueueAfterUpdate(end) } else { end() }
+                }
+                return element.make(elementInputs)
+            }
+        }
+        return _ViewListOutputs(list: mapped)
+    }
 }
 
 /// onChange(of:): an eager attribute that compares the value after each update and runs the action
@@ -33,11 +95,21 @@ public struct _ValueActionModifier<Value: Equatable>: ViewModifier {
     public typealias Body = Never
 
     public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
-        let host = inputs.host
-        let source = modifier.attribute
+        observe(modifier.attribute, host: inputs.host, subgraph: inputs.subgraph, depth: inputs.depth)
+        return body(inputs)
+    }
+
+    public static func _makeViewList(modifier: _GraphValue<Self>, inputs: _ViewListInputs, body: @escaping @MainActor (_ViewListInputs) -> _ViewListOutputs) -> _ViewListOutputs {
+        let host = inputs.host, depth = inputs.depth
+        return makeListPresence(modifier: modifier, inputs: inputs, list: body(inputs).list) { subgraph in
+            observe(modifier.attribute, host: host, subgraph: subgraph, depth: depth)
+        }
+    }
+
+    private static func observe(_ source: Attribute<Self>, host: ViewGraph, subgraph: Subgraph, depth: Int) {
         let previous = LastValue<Value>()
-        let observer = Attribute<Value>(inputs.subgraph, isEqual: { $0 == $1 }) { source.value.value }
-        observer.order = inputs.depth
+        let observer = Attribute<Value>(subgraph, isEqual: { $0 == $1 }) { source.value.value }
+        observer.order = depth
         observer.onChange = { [weak source] newValue in
             defer { previous.value = newValue }
             guard let old = previous.value else {
@@ -50,7 +122,6 @@ public struct _ValueActionModifier<Value: Equatable>: ViewModifier {
             host.enqueueAfterUpdate { action(old, newValue) }
         }
         observer.isEager = true
-        return body(inputs)
     }
 }
 
@@ -62,11 +133,21 @@ public struct _TaskModifier<ID: Equatable>: ViewModifier {
     public typealias Body = Never
 
     public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
-        let host = inputs.host
-        let source = modifier.attribute
+        run(modifier.attribute, host: inputs.host, subgraph: inputs.subgraph, depth: inputs.depth)
+        return body(inputs)
+    }
+
+    public static func _makeViewList(modifier: _GraphValue<Self>, inputs: _ViewListInputs, body: @escaping @MainActor (_ViewListInputs) -> _ViewListOutputs) -> _ViewListOutputs {
+        let host = inputs.host, depth = inputs.depth
+        return makeListPresence(modifier: modifier, inputs: inputs, list: body(inputs).list) { subgraph in
+            run(modifier.attribute, host: host, subgraph: subgraph, depth: depth)
+        }
+    }
+
+    private static func run(_ source: Attribute<Self>, host: ViewGraph, subgraph: Subgraph, depth: Int) {
         let running = LastValue<Task<Void, Never>>()
-        let id = Attribute<ID>(inputs.subgraph, isEqual: { $0 == $1 }) { source.value.id }
-        id.order = inputs.depth
+        let id = Attribute<ID>(subgraph, isEqual: { $0 == $1 }) { source.value.id }
+        id.order = depth
         id.onChange = { [weak source] _ in
             host.enqueueAfterUpdate {
                 running.value?.cancel()
@@ -75,8 +156,7 @@ public struct _TaskModifier<ID: Equatable>: ViewModifier {
             }
         }
         id.isEager = true
-        inputs.subgraph.onDestroy { running.value?.cancel() }
-        return body(inputs)
+        subgraph.onDestroy { running.value?.cancel() }
     }
 }
 

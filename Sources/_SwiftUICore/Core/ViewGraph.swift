@@ -321,7 +321,7 @@ public final class ViewGraph: AttributeGraphDelegate {
     @discardableResult
     public func performKeyboardShortcut(_ shortcut: KeyboardShortcut) -> Bool {
         func visit(_ node: RenderNode) -> Bool {
-            if node.actions.keyboardShortcut == shortcut, let action = node.actions.primary {
+            if node.actions.keyboardShortcut?() == shortcut, let action = node.actions.primary {
                 action()
                 return true
             }

@@ -154,6 +154,7 @@ public struct NavigationStack<Root: View>: View {
             ForEach(Array(path.wrappedValue.enumerated()), id: \.offset) { index, value in
                 level(index + 1, content: destinations.view(for: value) ?? AnyView(Text("No destination for \(String(describing: value.base))")), depth: depth)
                     .environment(\.dismiss, DismissAction { if path.wrappedValue.count > index { path.wrappedValue.removeLast(path.wrappedValue.count - index) } })
+                    .environment(\.isPresented, true)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -150,10 +150,11 @@ struct _PressableButton<S: ButtonStyle>: View {
     @State private var isPressed = false
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.buttonDismissAction) private var dismissAfterAction
+    @Environment(\.keyboardShortcut) private var keyboardShortcut
 
     var body: some View {
         style.makeBody(configuration: ButtonStyleConfiguration(role: role, label: .init(content: label), isPressed: isPressed))
-            .modifier(_PressModifier(isPressed: $isPressed, action: {
+            .modifier(_PressModifier(isPressed: $isPressed, keyboardShortcut: isEnabled ? keyboardShortcut : nil, action: {
                 guard isEnabled else { return }
                 action()
                 dismissAfterAction?()
@@ -164,6 +165,7 @@ struct _PressableButton<S: ButtonStyle>: View {
 struct _PressModifier: PlatformEffectModifier {
     static var hasActions: Bool { true }
     let isPressed: Binding<Bool>
+    var keyboardShortcut: KeyboardShortcut?
     let action: @MainActor () -> Void
     static var pathComponent: String { "pressable" }
     func effect(size: CGSize) -> DisplayEffect { .tapTarget }
@@ -177,6 +179,9 @@ struct _PressModifier: PlatformEffectModifier {
         actions.pressed = { [weak modifier] pressed in
             guard let modifier else { return }
             AnyAttribute.withoutDependencies { modifier.value.isPressed.wrappedValue = pressed }
+        }
+        actions.keyboardShortcut = { [weak modifier] in
+            AnyAttribute.withoutDependencies { modifier?.value.keyboardShortcut }
         }
         return actions
     }
@@ -277,7 +282,10 @@ public struct _PlatformButton<Label: View>: View {
             AnyAttribute.withoutDependencies { viewAttribute.value.action() }
             env.buttonDismissAction?()
         }
-        actions.keyboardShortcut = AnyAttribute.withoutDependencies { environment.value.keyboardShortcut }
+        actions.keyboardShortcut = {
+            let env = AnyAttribute.withoutDependencies { environment.value }
+            return env.isEnabled ? env.keyboardShortcut : nil
+        }
         let render = inputs.makePlatformNode(content: content, actions: actions)
         let services = inputs.services
         let tracer = inputs.tracer
@@ -697,7 +705,8 @@ final class ControlLayoutComputer: LayoutComputer {
     override func computeSize(_ proposal: ProposedViewSize) -> CGSize {
         var width = max(metrics.minSize.width, proposal.width ?? metrics.idealWidth)
         if !width.isFinite { width = metrics.idealWidth }
-        var height = flexibleHeight ? max(metrics.minSize.height, proposal.height ?? metrics.minSize.height) : metrics.minSize.height
+        // An editor takes any height it is offered, one line's too (`minSize` is its ideal height), as Apple's does.
+        var height = flexibleHeight ? max(0, proposal.height ?? metrics.minSize.height) : metrics.minSize.height
         // An editor grows without bound, as a color does: a stack that asks for its largest height (an infinite
         // proposal) gets it, so the editor takes the stack's room left over instead of its minimum, centered.
         if !height.isFinite && !flexibleHeight { height = metrics.minSize.height }

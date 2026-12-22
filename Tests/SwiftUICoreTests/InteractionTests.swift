@@ -5,6 +5,10 @@ import Testing
 import SwiftUIHeadless
 
 @Observable
+@MainActor
+private final class SwitchingModel { var isOn = false; var number = 0 }
+
+@Observable
 final class InteractionModel {
     var flavor = "Vanilla"
     var mode = 0
@@ -207,6 +211,94 @@ struct InteractionTests {
         host.finishAnimations()
         #expect(!host.texts.contains("Item 3"))
         #expect(host.texts.contains("none"))
+    }
+
+    @Test func keyboardShortcutsPressStyledButtons() {
+        struct Bare: ButtonStyle { func makeBody(configuration: Configuration) -> some View { configuration.label } }
+        struct Screen: View {
+            @State var log = ""
+            @State var isOff = false
+            var body: some View {
+                VStack {
+                    Button("Off") { log += "o" }.keyboardShortcut(.cancelAction).disabled(isOff)
+                    Button("Cancel") { log += "c"; isOff = true }.buttonStyle(Bare()).keyboardShortcut(.cancelAction)
+                    Button("OK") { log += "k"; isOff = true }.buttonStyle(Bare()).keyboardShortcut(isOff ? nil : .defaultAction)
+                    Text("log \(log)")
+                }
+            }
+        }
+        let host = TestHost(Screen())
+        #expect(host.graph.performKeyboardShortcut(.cancelAction))
+        #expect(host.graph.performKeyboardShortcut(.defaultAction))
+        host.flush()
+        #expect(host.texts.contains("log ok"))
+        // The disabled button passes its shortcut on; the one that lost its shortcut has none.
+        #expect(host.graph.performKeyboardShortcut(.cancelAction))
+        #expect(!host.graph.performKeyboardShortcut(.defaultAction))
+        host.flush()
+        #expect(host.texts.contains("log okc"))
+    }
+
+    @Test func textEditorTakesTheHeightItIsOffered() {
+        @MainActor final class Heights { var values: [CGFloat] = [] }
+        let heights = Heights()
+        _ = TestHost(VStack {
+            ForEach([19, 60], id: \.self) { height in
+                Color.red.frame(width: 80, height: CGFloat(height)).overlay {
+                    TextEditor(text: .constant("Hi")).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights.values.append($0) }
+                }
+            }
+        })
+        #expect(heights.values.sorted() == [19, 60])
+    }
+
+    /// As recorded from Apple's SwiftUI: lifecycle modifiers on a group belong to the group, not to each of its views.
+    @Test func lifecycleModifiersBelongToTheGroup() {
+        @MainActor final class Log { var events: [String: String] = [:]; func add(_ key: String, _ event: String) { events[key, default: ""] += event } }
+        struct Switching: View {
+            let model: SwitchingModel, log: Log, key: String
+            var body: some View {
+                Group { if model.isOn { Text("On") } else { Text("Off") } }
+                    .onAppear { log.add(key, "A") }
+                    .onDisappear { log.add(key, "D") }
+                    .onChange(of: model.number, initial: true) { log.add(key, "\($1)") }
+            }
+        }
+        struct Screen: View {
+            let model: SwitchingModel, log: Log
+            var body: some View {
+                VStack {
+                    Switching(model: model, log: log, key: "list")
+                    Switching(model: model, log: log, key: "one").frame(width: 50)
+                    AnyView(Switching(model: model, log: log, key: "any")).frame(width: 50)
+                    if model.number < 2 { Switching(model: model, log: log, key: "leaving") }
+                    Group { Text("a"); Text("b") }.onAppear { log.add("two", "A") }
+                    ForEach(0..<3) { Text("\($0)") }.onAppear { log.add("each", "A") }
+                    Group { if model.isOn { Text("Late") } }.onAppear { log.add("late", "A") }.onDisappear { log.add("late", "D") }
+                }
+            }
+        }
+        let model = SwitchingModel(), log = Log()
+        let host = TestHost(Screen(model: model, log: log))
+        #expect(log.events["list"].map { Set($0) } == Set("A0"))
+        #expect(log.events["two"] == "A")
+        #expect(log.events["each"] == "A")
+        #expect(log.events["late"] == nil)
+        let initial = log.events
+        model.isOn = true
+        host.flush()
+        #expect(log.events["late"] == "A")
+        model.isOn = false
+        host.flush()
+        host.finishAnimations()
+        #expect(log.events["late"] == "AD")
+        for key in ["list", "one", "any", "leaving", "two", "each"] { #expect(log.events[key] == initial[key], "\(key)") }
+        model.number = 2
+        host.flush()
+        host.finishAnimations()
+        for key in ["list", "one", "any"] { #expect(log.events[key] == initial[key]! + "2", "\(key)") }
+        #expect(log.events["leaving"]?.last == "D")
+        #expect(log.events["leaving"]?.filter { $0 == "D" }.count == 1)
     }
 
     @Test func verticalTextFieldGrowsWithinLineLimit() {

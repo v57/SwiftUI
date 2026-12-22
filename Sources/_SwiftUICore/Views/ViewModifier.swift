@@ -33,6 +33,15 @@ extension ViewModifier {
         return Body._makeView(view: _GraphValue(modifierBody), inputs: bodyInputs)
     }
 
+    /// The primitive modifier on every element of `list`.
+    static func applyToEach(of list: ViewList, modifier: _GraphValue<Self>, inputs: _ViewListInputs) -> ViewList {
+        list.mapElements(in: inputs.subgraph) { element in
+            ViewListElement(traits: element.traits) { placement in
+                Self._makeView(modifier: modifier, inputs: inputs.instantiate(placement)) { element.make($0) }
+            }
+        }
+    }
+
     /// In a list context a modifier applies to each element (like SwiftUI).
     ///
     /// The content list is built before the modifier's body runs, so it reads a proxy environment
@@ -44,12 +53,7 @@ extension ViewModifier {
         if Body.self == Never.self {
             // A primitive modifier gives its content the environment it gets (the ones that change
             // it are environment modifiers, with their own list form): no proxy to rebind.
-            let list = body(inputs).list.mapElements(in: inputs.subgraph) { element in
-                ViewListElement(traits: element.traits) { placement in
-                    Self._makeView(modifier: modifier, inputs: inputs.instantiate(placement)) { element.make($0) }
-                }
-            }
-            return _ViewListOutputs(list: list)
+            return _ViewListOutputs(list: applyToEach(of: body(inputs).list, modifier: modifier, inputs: inputs))
         }
         let outer = inputs.environment
         let proxy = Attribute<EnvironmentValues>(inputs.subgraph)
