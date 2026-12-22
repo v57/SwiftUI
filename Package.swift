@@ -256,6 +256,8 @@ if !crossCompiling {
     for target in package.targets where ["CryptoKit", "CompatTests"].contains(target.name) {
         target.dependencies += ["SecretService"]
     }
+    // The Network stand-in's TLS client is the bridge's (CSwiftUIAndroid's tls.c).
+    for target in package.targets where target.name == "CNetworkSupport" { target.dependencies += ["CSwiftUIAndroid"] }
     // Android apps are shared libraries the Kotlin host loads (`lib<Name>.so`); the library's
     // `main` (from `@main`) registers the app's scenes. Same sources as the macOS Demo.
     package.targets += [.target(name: "DemoAndroid", dependencies: ["SwiftUI"])]

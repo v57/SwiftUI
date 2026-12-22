@@ -290,9 +290,9 @@ public final class TLSSession: @unchecked Sendable {
         if extra > 0 { pending = Array(input.suffix(extra)) }
     }
 }
-#elseif os(Linux)
-/// TLS over a byte stream with OpenSSL: it checks the server's certificate and name against the system's roots
-/// (`/etc/ssl/certs`), unless a verify block decides. `read` and `write` move the encrypted bytes, so the session
+#elseif os(Linux) || os(Android)
+/// TLS over a byte stream with OpenSSL (Android: the system's SSLEngine): it checks the server's certificate and
+/// name against the system's roots (`/etc/ssl/certs`), unless a verify block decides. `read` and `write` move the encrypted bytes, so the session
 /// works over any stream (a socket, an SSH channel).
 public final class TLSSession: @unchecked Sendable {
     private let tls: OpaquePointer
@@ -431,7 +431,7 @@ public final class TLSSession: @unchecked Sendable {
     }
 }
 #else
-/// TLS needs SChannel (Windows) or OpenSSL (Linux) here; elsewhere TLS connections fail.
+/// TLS needs SChannel (Windows) or OpenSSL (Linux, or SSLEngine on Android) here; elsewhere TLS connections fail.
 public final class TLSSession: @unchecked Sendable {
     static func connect(socket: Socket, serverName: String, options: sec_protocol_options_t) throws -> TLSSession {
         throw NWError.tls(-1)

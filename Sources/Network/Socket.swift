@@ -1,5 +1,8 @@
 import CNetworkSupport
 import Foundation
+#if canImport(Android)
+import Android
+#endif
 
 #if os(Windows)
 import WinSDK
@@ -8,6 +11,24 @@ let invalidSocket = INVALID_SOCKET
 #else
 typealias SocketHandle = Int32
 let invalidSocket: Int32 = -1
+
+// Bionic imports the types as plain numbers, Glibc as an enum.
+#if canImport(Android)
+private let streamType = Int32(SOCK_STREAM), datagramType = Int32(SOCK_DGRAM)
+#else
+private let streamType = Int32(SOCK_STREAM.rawValue), datagramType = Int32(SOCK_DGRAM.rawValue)
+#endif
+
+// The system calls `Socket`'s own methods hide.
+private func systemConnect(_ handle: Int32, _ address: UnsafePointer<sockaddr>, _ length: socklen_t) -> Int32 {
+    connect(handle, address, length)
+}
+private func systemSend(_ handle: Int32, _ bytes: UnsafeRawPointer, _ count: Int, _ flags: Int32) -> Int {
+    send(handle, bytes, count, flags)
+}
+private func systemListen(_ handle: Int32, _ backlog: Int32) -> Int32 { listen(handle, backlog) }
+private func systemAccept(_ handle: Int32) -> Int32 { accept(handle, nil, nil) }
+private func systemClose(_ handle: Int32) -> Int32 { close(handle) }
 #endif
 
 /// A blocking socket. Closing it from another thread makes a blocked call return with an error.
@@ -78,7 +99,7 @@ final class Socket: @unchecked Sendable {
         #if os(Windows)
         hints.ai_socktype = udp ? Int32(SOCK_DGRAM) : Int32(SOCK_STREAM)
         #else
-        hints.ai_socktype = Int32(udp ? SOCK_DGRAM.rawValue : SOCK_STREAM.rawValue)
+        hints.ai_socktype = udp ? datagramType : streamType
         #endif
         if passive { hints.ai_flags = AI_PASSIVE }
         var result: UnsafeMutablePointer<addrinfo>?
@@ -110,7 +131,7 @@ final class Socket: @unchecked Sendable {
             let type = udp ? Int32(SOCK_DGRAM) : Int32(SOCK_STREAM)
             let proto = udp ? Int32(IPPROTO_UDP.rawValue) : Int32(IPPROTO_TCP.rawValue)
             #else
-            let type = Int32(udp ? SOCK_DGRAM.rawValue : SOCK_STREAM.rawValue)
+            let type = udp ? datagramType : streamType
             let proto = Int32(udp ? IPPROTO_UDP : IPPROTO_TCP)
             #endif
             let handle = socket(family(address), type, proto)
@@ -122,7 +143,7 @@ final class Socket: @unchecked Sendable {
                 #if os(Windows)
                 WinSDK.connect(handle, raw.baseAddress!.assumingMemoryBound(to: sockaddr.self), Int32(raw.count))
                 #else
-                Glibc.connect(handle, raw.baseAddress!.assumingMemoryBound(to: sockaddr.self), socklen_t(raw.count))
+                systemConnect(handle, raw.baseAddress!.assumingMemoryBound(to: sockaddr.self), socklen_t(raw.count))
                 #endif
             }
             if result == 0 { return socket }
@@ -152,7 +173,7 @@ final class Socket: @unchecked Sendable {
                 #if os(Windows)
                 return Int(WinSDK.send(handle, base.assumingMemoryBound(to: CChar.self), Int32(min(raw.count - offset, 1 << 20)), 0))
                 #else
-                return Glibc.send(handle, base, raw.count - offset, Int32(MSG_NOSIGNAL))
+                return systemSend(handle, base, raw.count - offset, Int32(MSG_NOSIGNAL))
                 #endif
             }
             guard sent > 0 else { throw isClosed ? NWError.posix(.ECANCELED) : Socket.lastError() }
@@ -182,7 +203,7 @@ final class Socket: @unchecked Sendable {
         #if os(Windows)
         let handle = socket(family(address), Int32(SOCK_STREAM), Int32(IPPROTO_TCP.rawValue))
         #else
-        let handle = socket(family(address), Int32(SOCK_STREAM.rawValue), Int32(IPPROTO_TCP))
+        let handle = socket(family(address), streamType, Int32(IPPROTO_TCP))
         #endif
         guard handle != invalidSocket else { throw Socket.lastError() }
         let socket = Socket(handle: handle)
@@ -198,7 +219,7 @@ final class Socket: @unchecked Sendable {
         #if os(Windows)
         guard bound == 0, WinSDK.listen(handle, SOMAXCONN) == 0 else { let error = Socket.lastError(); socket.close(); throw error }
         #else
-        guard bound == 0, Glibc.listen(handle, SOMAXCONN) == 0 else { let error = Socket.lastError(); socket.close(); throw error }
+        guard bound == 0, systemListen(handle, SOMAXCONN) == 0 else { let error = Socket.lastError(); socket.close(); throw error }
         #endif
         return (socket, socket.localPort() ?? port)
     }
@@ -226,7 +247,7 @@ final class Socket: @unchecked Sendable {
         #if os(Windows)
         let client = WinSDK.accept(handle, nil, nil)
         #else
-        let client = Glibc.accept(handle, nil, nil)
+        let client = systemAccept(handle)
         #endif
         guard client != invalidSocket else { throw isClosed ? NWError.posix(.ECANCELED) : Socket.lastError() }
         return Socket(handle: client)
@@ -265,7 +286,7 @@ final class Socket: @unchecked Sendable {
         _ = closesocket(handle)
         #else
         _ = shutdown(handle, Int32(SHUT_RDWR))
-        _ = Glibc.close(handle)
+        _ = systemClose(handle)
         #endif
     }
 

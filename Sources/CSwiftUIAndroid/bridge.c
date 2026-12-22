@@ -294,6 +294,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *javaVM, void *reserved) {
     imageSizeOut = (*e)->NewGlobalRef(e, (*e)->NewIntArray(e, 2));
     sui_secrets_load(e);
     sui_device_load(e);
+    sui_tls_load(e);
     check(e);
     return JNI_VERSION_1_6;
 }

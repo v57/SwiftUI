@@ -1,5 +1,6 @@
 // The system headers the Network stand-in needs: Winsock and SChannel (SSPI) on Windows, BSD sockets elsewhere, and
-// on Linux a small TLS client over OpenSSL (tls.c; OpenSSL's headers stay out of Swift).
+// on Linux and Android a small TLS client: OpenSSL on Linux (tls.c; its headers stay out of Swift), the system's
+// SSLEngine on Android (CSwiftUIAndroid's tls.c).
 #pragma once
 
 #if defined(_WIN32)
@@ -28,7 +29,7 @@ static inline const wchar_t *cns_unisp_name(void) { return UNISP_NAME_W; }
 #include <errno.h>
 #endif
 
-#if defined(__linux__) && !defined(__ANDROID__)
+#if defined(__linux__)
 #include <stddef.h>
 
 /// A TLS client over memory buffers: encrypted bytes go in with `cns_tls_feed` and come out with `cns_tls_output`,
