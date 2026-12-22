@@ -34,6 +34,12 @@ void sui_release_image(int32_t id);
 /// Returns the encoded result (malloc'd; caller frees) and its length.
 void *sui_path_op(const void *paths, int32_t length, int32_t op, bool evenOdd, int32_t *resultLength);
 
+/// MediaSession's calls: a media player with its view (AndroidMediaPlayer.swift). `create` returns its id, or -1.
+int32_t sui_media_create(void);
+void sui_media_open(int32_t id, const char *address);
+void sui_media_command(int32_t id, int32_t command, double value);
+double sui_media_position(int32_t id);
+
 // MARK: Main loop
 /// Drains libdispatch's main queue and fires Foundation run loop timers on the main ALooper.
 /// Call on the main thread.
@@ -53,4 +59,5 @@ bool swiftui_back(int64_t host);
 /// A key no text field took (AndroidKeys.swift). `phase`: 0 down, 1 repeat, 2 up. Returns whether it was handled.
 bool swiftui_key(int64_t host, int32_t code, const char *characters, int32_t modifiers, int32_t phase);
 void swiftui_timer_fired(void);
+void swiftui_media_event(int32_t session, int32_t kind, double a, double b, const char *text);
 #endif

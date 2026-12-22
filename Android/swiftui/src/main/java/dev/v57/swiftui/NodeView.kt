@@ -366,9 +366,19 @@ class RectOutline(private val rect: RectF, private val radius: Float) : ViewOutl
     }
 }
 
-/** Placeholder for embedded native views (representables). */
+/** An embedded native view ([NativeViews]) at the node's size. */
 class PlatformViewNode(host: HostView, id: Int) : NodeView(host, id, KIND_PLATFORM_VIEW) {
-    override fun applyContent(r: Reader) { r.i32() }
+    override fun applyContent(r: Reader) {
+        val view = NativeViews[r.i32()]
+        if (view != null && view.parent === this) return
+        removeAllViews()
+        if (view == null) return
+        (view.parent as? ViewGroup)?.removeView(view)
+        addView(view)
+        // Android's next layout pass may never come: the frame is known already.
+        view.measure(MeasureSpec.makeMeasureSpec(frameWidth, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(frameHeight, MeasureSpec.EXACTLY))
+        view.layout(0, 0, frameWidth, frameHeight)
+    }
 }
 
 /** Touch helpers. */

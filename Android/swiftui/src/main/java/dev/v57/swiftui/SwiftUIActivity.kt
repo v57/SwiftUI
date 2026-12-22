@@ -134,6 +134,8 @@ open class SwiftUIActivity : Activity() {
 
     override fun onStop() {
         hostView.phaseChanged(HostView.PHASE_BACKGROUND)
+        // Without a media service of its own the app plays nothing out of sight.
+        MediaSession.interruptAll()
         super.onStop()
     }
 

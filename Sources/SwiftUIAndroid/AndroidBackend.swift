@@ -84,7 +84,7 @@ final class AndroidBitmap {
 }
 
 /// A native Android view embedded with a representable, referenced by id.
-final class AndroidPlatformView {
+final class AndroidPlatformView: Sendable {
     let id: Int32
     init(id: Int32) { self.id = id }
 }

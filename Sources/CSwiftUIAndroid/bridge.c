@@ -229,6 +229,11 @@ static jboolean key(JNIEnv *e, jclass cls, jlong host, jint code, jstring charac
     free(chars);
     return handled;
 }
+static void mediaEvent(JNIEnv *e, jclass cls, jint session, jint kind, jdouble a, jdouble b, jstring text) {
+    char *chars = sui_jni_utf8(e, text);
+    swiftui_media_event(session, kind, a, b, chars);
+    free(chars);
+}
 
 // MARK: stdout/stderr → logcat (print() output, e.g. geometry probes)
 
@@ -282,6 +287,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *javaVM, void *reserved) {
         {"frame", "(JJ)V", (void *)frame},
         {"back", "(J)Z", (void *)back},
         {"key", "(JILjava/lang/String;II)Z", (void *)key},
+        {"mediaEvent", "(IIDDLjava/lang/String;)V", (void *)mediaEvent},
     };
     (*e)->RegisterNatives(e, native, methods, sizeof methods / sizeof methods[0]);
     check(e);
@@ -302,6 +308,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *javaVM, void *reserved) {
     sui_secrets_load(e);
     sui_device_load(e);
     sui_tls_load(e);
+    sui_media_load(e);
     check(e);
     return JNI_VERSION_1_6;
 }

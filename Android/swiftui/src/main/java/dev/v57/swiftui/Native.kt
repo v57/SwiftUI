@@ -14,6 +14,8 @@ object Native {
     @JvmStatic external fun back(host: Long): Boolean
     /** A key no text field takes: a code of [HostView.keyCode], Shift 1 | Ctrl 2 | Alt 4 | Meta 8; phase 0 down, 1 repeat, 2 up. */
     @JvmStatic external fun key(host: Long, code: Int, characters: String, modifiers: Int, phase: Int): Boolean
+    /** What a [MediaSession]'s player reports. */
+    @JvmStatic external fun mediaEvent(session: Int, kind: Int, a: Double, b: Double, text: String)
 }
 
 /** Event types (AndroidHost.Event). */
