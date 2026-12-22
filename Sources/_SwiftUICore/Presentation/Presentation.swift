@@ -9,6 +9,7 @@ import CoreGraphics
 final class PresentationEntry {
     enum Kind: Equatable {
         case sheet
+        case fullScreenCover
         case alert
         case confirmationDialog
         case popover
@@ -191,7 +192,8 @@ struct _PresentationContent: View {
     static func _makeView(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs {
         let entry = AnyAttribute.withoutDependencies { view.attribute.value.entry }
         var contentInputs = inputs.requesting(PresentationAppearanceKey.self)
-        if entry.kind == .sheet { contentInputs = contentInputs.requesting(ToolbarItemsKey.self) }
+        let isSheet = entry.kind == .sheet || entry.kind == .fullScreenCover
+        if isSheet { contentInputs = contentInputs.requesting(ToolbarItemsKey.self) }
         var outputs = entry.make(contentInputs)
         let host = inputs.host
         if let appearance = outputs.preferences.attribute(for: PresentationAppearanceKey.self, in: inputs.subgraph) {
@@ -199,7 +201,7 @@ struct _PresentationContent: View {
             observer.onChange = { value in host.enqueueAfterUpdate { entry.appearanceBox.appearance = value } }
             observer.isEager = true
         }
-        if entry.kind == .sheet {
+        if isSheet {
             // The sheet shows its own toolbar items (`_SheetActionBar`); the window's toolbar doesn't get them.
             if let items = outputs.preferences.attribute(for: ToolbarItemsKey.self, in: inputs.subgraph) {
                 let observer = Attribute<[ToolbarEntry]>(inputs.subgraph, isEqual: { $0 == $1 }) { items.value }
@@ -245,6 +247,14 @@ struct _PresentationChrome: View {
                     .padding(40)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+        case .fullScreenCover:
+            let actions = entry.toolbar.value.filter { !$0.isSidebarItem && $0.search == nil && $0.placement != .principal }
+            VStack(spacing: 0) {
+                _PresentationContent(entry: entry).frame(maxWidth: .infinity, maxHeight: .infinity)
+                if !actions.isEmpty { _SheetActionBar(items: actions) }
+            }
+            .background(Rectangle().fill(appearance.background ?? AnyShapeStyle(BackgroundStyle())))
+            .transition(.move(edge: .bottom))
         case .alert, .confirmationDialog:
             ZStack {
                 Color.black.opacity(0.2)
@@ -366,8 +376,10 @@ extension View {
         }, kind: .sheet))
     }
 
+    /// Covers all of the window, its toolbar (Android's app bar) too.
     public func fullScreenCover<Content: View>(isPresented: Binding<Bool>, onDismiss: (() -> Void)? = nil, @ViewBuilder content: @escaping () -> Content) -> some View {
-        sheet(isPresented: isPresented, onDismiss: onDismiss, content: content)
+        modifier(_SheetModifier(isPresented: isPresented, onDismiss: onDismiss, content: content, kind: .fullScreenCover))
+            .toolbar(isPresented.wrappedValue ? .hidden : .automatic, for: .automatic)
     }
 
     public func popover<Content: View>(isPresented: Binding<Bool>, attachmentAnchor: PopoverAttachmentAnchor = .rect(.bounds), arrowEdge: Edge = .top, @ViewBuilder content: @escaping () -> Content) -> some View {

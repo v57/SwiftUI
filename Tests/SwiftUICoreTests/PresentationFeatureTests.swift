@@ -64,6 +64,31 @@ struct PresentationFeatureTests {
         #expect(!host.texts.contains("Cancel"))
     }
 
+    /// A full-screen cover fills the window and hides its toolbar while it's up.
+    @Test func fullScreenCoverFillsTheWindow() {
+        struct Screen: View {
+            @State var shown = false
+            var body: some View {
+                Button("Open") { shown = true }
+                    .fullScreenCover(isPresented: $shown) {
+                        Color.black.overlay { Button("Close") { shown = false } }
+                            .onGeometryChange(for: CGSize.self) { $0.size } action: { Box.size = $0 }
+                    }
+            }
+        }
+        enum Box { @MainActor static var size = CGSize.zero }
+        let host = TestHost(Screen(), size: CGSize(width: 500, height: 400))
+        #expect(host.graph.windowConfiguration.isToolbarHidden != true)
+        host.tap("Open")
+        host.finishAnimations()
+        #expect(Box.size == CGSize(width: 500, height: 400))
+        #expect(host.graph.windowConfiguration.isToolbarHidden == true)
+        host.tap("Close")
+        host.finishAnimations()
+        #expect(!host.texts.contains("Close"))
+        #expect(host.graph.windowConfiguration.isToolbarHidden != true)
+    }
+
     /// A menu opened in a sheet with toolbar actions (a picker in a form) picks its option: the presentation layer
     /// lays out both, so the menu reads its presenter's frame from the last update (it was a cycle).
     @Test func pickerMenuInASheetWithActions() {
