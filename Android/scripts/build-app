@@ -1,13 +1,14 @@
 #!/bin/bash
 # Builds a SwiftUI app for Android and installs it on the connected device.
 # Usage: Android/scripts/build-app [-c release] [--module demo] [--product DemoAndroid] [--no-install]
+#        [--package-path P] [--scratch-path S] [--app-id dev.v57.x] [--label X]
 # 1. cross-compiles the Swift app library (lib<Product>.so),
 # 2. stages it with the Swift runtime it needs into <module>/src/main/jniLibs/arm64-v8a,
 # 3. builds the APK with Gradle and installs/launches it (adb, physical device only).
 set -e
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 . "$ROOT/Android/scripts/env.sh"
-CONFIG=debug; MODULE=demo; PRODUCT=DemoAndroid; INSTALL=1; PACKAGE_PATH="$ROOT"; APP_ID=""; LABEL=""
+CONFIG=debug; MODULE=demo; PRODUCT=DemoAndroid; INSTALL=1; PACKAGE_PATH="$ROOT"; APP_ID=""; LABEL=""; SCRATCH=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -c) CONFIG="$2"; shift ;;
@@ -15,14 +16,20 @@ while [ $# -gt 0 ]; do
     --product) PRODUCT="$2"; shift ;;
     --no-install) INSTALL=0 ;;
     --package-path) PACKAGE_PATH="$(cd "$2" && pwd)"; shift ;;
+    --scratch-path) SCRATCH="$2"; shift ;;
     --app-id) APP_ID="$2"; shift ;;
     --label) LABEL="$2"; shift ;;
   esac
   shift
 done
 "$ROOT/Android/scripts/fetch-assets" >/dev/null
-"$ROOT/Android/scripts/swift-android" build --package-path "$PACKAGE_PATH" --product "$PRODUCT" -c "$CONFIG" 2>&1 | grep -E "error:|Build of" || true
-LIB="$PACKAGE_PATH/.build-android/$CONFIG/lib$PRODUCT.so"
+[ -n "$SCRATCH" ] || SCRATCH="$PACKAGE_PATH/.build-android"
+mkdir -p "$SCRATCH"; LOG="$SCRATCH/build-app.log"
+if ! "$ROOT/Android/scripts/swift-android" build --package-path "$PACKAGE_PATH" --scratch-path "$SCRATCH" --product "$PRODUCT" -c "$CONFIG" >"$LOG" 2>&1; then
+  grep -E "error:" "$LOG" | sort -u | head -60 >&2; echo "Build failed, log: $LOG" >&2; exit 1
+fi
+grep -E "Build of" "$LOG" || true
+LIB="$SCRATCH/$CONFIG/lib$PRODUCT.so"
 [ -f "$LIB" ] || { echo "Build failed: $LIB missing" >&2; exit 1; }
 
 JNI="$ROOT/Android/$MODULE/src/main/jniLibs/arm64-v8a"
@@ -51,7 +58,7 @@ TASK=assembleDebug; VARIANT=debug
 [ "$CONFIG" = release ] && TASK=assembleRelease && VARIANT=release
 [ -n "$APP_ID" ] || APP_ID="dev.v57.swiftui.$(echo "$PRODUCT" | tr 'A-Z' 'a-z' | tr -cd 'a-z0-9')"
 [ -n "$LABEL" ] || LABEL="$PRODUCT"
-gradle -q ":$MODULE:$TASK" -PswiftLibrary="$PRODUCT" -PappId="$APP_ID" -PappLabel="$LABEL"
+"$GRADLE" -q ":$MODULE:$TASK" -PswiftLibrary="$PRODUCT" -PappId="$APP_ID" -PappLabel="$LABEL"
 APK="$ROOT/Android/$MODULE/build/outputs/apk/$VARIANT/$MODULE-$VARIANT.apk"
 ls -la "$APK"
 [ "$INSTALL" = 1 ] || exit 0

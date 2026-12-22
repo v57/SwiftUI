@@ -1,20 +1,28 @@
 #!/bin/bash
-# `swift build` / `swift test --build-tests` for Android (aarch64), in a separate scratch path so
-# macOS builds stay intact. Usage: Android/scripts/swift-android build [--target X] [-c release]
+# `swift build` / `swift test --build-tests` for Android (aarch64), in a separate scratch path so macOS builds stay
+# intact. Usage: Android/scripts/swift-android build [--target X] [-c release] [--scratch-path P]
+# The sibling v57 packages come from the checkouts next to this one (V57_LOCAL=1) unless V57_LOCAL is set to empty.
 set -e
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 . "$ROOT/Android/scripts/env.sh"
 cd "$ROOT"
 cmd="$1"; shift
 # Each package gets its own scratch directory (`--package-path Compat` → Compat/.build-android).
-SCRATCH="$ROOT/.build-android"
+SCRATCH="$ROOT/.build-android"; GIVEN=""
 prev=""
 for arg in "$@"; do
   [ "$prev" = "--package-path" ] && SCRATCH="$(cd "$arg" && pwd)/.build-android"
+  [ "$prev" = "--scratch-path" ] && GIVEN="$arg"
   prev="$arg"
 done
+[ -n "$GIVEN" ] && SCRATCH="$GIVEN" || set -- --scratch-path "$SCRATCH" "$@"
+# Manifests run on this Mac and can't see the destination platform: they read this.
 export SWIFTUI_CROSS_COMPILE=android
+if [ -z "${V57_LOCAL+set}" ]; then export V57_LOCAL=1; elif [ -z "$V57_LOCAL" ]; then unset V57_LOCAL; fi
+# The Swift SDK reads the NDK's sysroot through links its own script makes.
+[ -e "$SWIFT_ANDROID_SDK_BUNDLE/swift-android/ndk-sysroot/usr/include/jni.h" ] \
+  || "$SWIFT_ANDROID_SDK_BUNDLE/swift-android/scripts/setup-android-sdk.sh"
 # SwiftPM can keep a stale build plan for path dependencies (new source files in SwiftUI not
 # seen by an app package's build); re-plan every time.
 rm -f "$SCRATCH"/*/debug/description.json "$SCRATCH"/*/release/description.json 2>/dev/null
-exec "$SWIFT_ANDROID_TOOLCHAIN/usr/bin/swift" "$cmd" --swift-sdk "$SWIFT_ANDROID_TRIPLE" --scratch-path "$SCRATCH" "$@"
+exec "$SWIFT_ANDROID_TOOLCHAIN/usr/bin/swift" "$cmd" --swift-sdks-path "$SWIFT_ANDROID_SDKS" --swift-sdk "$SWIFT_ANDROID_TRIPLE" "$@"

@@ -5,3 +5,4 @@ local.properties
 demo/src/main/jniLibs/
 .kotlin/
 swiftui/src/main/assets/MaterialSymbolsOutlined.ttf
+local.env

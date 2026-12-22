@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(Android)
+import Android
+#endif
 
 /// The element channel for test tools (docs/BACKENDS.md, "Element channel"): with `SWIFTUI_INSPECT=1` in its
 /// environment, an app answers `elements` on a local endpoint named after its process with every window's visible
