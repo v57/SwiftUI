@@ -103,24 +103,7 @@ public struct AndroidMediaView: View {
 
     public init(player: AndroidMediaPlayer) { self.player = player }
 
-    public var body: Never { fatalError("AndroidMediaView has no body") }
-
-    public static func _makeView(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs {
-        _makePlatformViewHost(view: view, inputs: inputs, make: { _, _, _ in Provider() }, update: { provider, value, _, _ in
-            (provider as! Provider).player = value.player
-        })
-    }
-
-    public static func _makeViewList(view: _GraphValue<Self>, inputs: _ViewListInputs) -> _ViewListOutputs {
-        _ViewListOutputs.unaryElement(view: view, inputs: inputs)
-    }
-
-    private final class Provider: _PlatformViewProvider {
-        var player: AndroidMediaPlayer?
-        var platformView: AnyObject { player?.view ?? AndroidPlatformView(id: -1) }
-        func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize { proposal.replacingUnspecifiedDimensions() }
-        func dismantle() { player = nil }
-    }
+    public var body: some View { AndroidNativeView(view: player.view) }
 }
 
 @_cdecl("swiftui_media_event")

@@ -16,6 +16,9 @@ object Native {
     @JvmStatic external fun key(host: Long, code: Int, characters: String, modifiers: Int, phase: Int): Boolean
     /** What a [MediaSession]'s player reports. */
     @JvmStatic external fun mediaEvent(session: Int, kind: Int, a: Double, b: Double, text: String)
+    /** What a [WebSession]'s page reports, and whether a navigation it starts goes ahead. */
+    @JvmStatic external fun webEvent(session: Int, kind: Int, value: Int, text: String)
+    @JvmStatic external fun webDecide(session: Int, url: String, isMainFrame: Boolean, isLink: Boolean): Boolean
 }
 
 /** Event types (AndroidHost.Event). */

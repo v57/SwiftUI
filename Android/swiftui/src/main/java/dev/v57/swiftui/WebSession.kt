@@ -1,0 +1,115 @@
+package dev.v57.swiftui
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.MutableContextWrapper
+import android.graphics.Bitmap
+import android.util.SparseArray
+import android.view.ViewGroup
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+
+/** The system's web view behind Swift's `AndroidWebPage`. Everything runs on the main thread. */
+@SuppressLint("SetJavaScriptEnabled")
+internal class WebSession private constructor(context: Context) {
+    // Its menus and dialogs need the activity, which the node showing it puts in (PlatformViewNode).
+    private val view = WebView(MutableContextWrapper(context))
+    private val id = NativeViews.add(view)
+    private var isLoading = false
+    /** The web view's own process never answered: some makers' systems stop it for apps not from the store. */
+    private val silent = Runnable {
+        Native.webEvent(id, FAILED, 0, "This device didn’t start the app’s web view. Its settings for apps that start on their own may be stopping it.")
+    }
+
+    init {
+        view.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            // A page's own zoom, by pinching and without the old buttons over it.
+            builtInZoomControls = true
+            displayZoomControls = false
+            useWideViewPort = true
+            loadWithOverviewMode = true
+        }
+        view.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                val isLink = request.hasGesture() && !request.isRedirect
+                return !Native.webDecide(id, request.url.toString(), request.isForMainFrame, isLink)
+            }
+            override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                view.removeCallbacks(silent)
+                isLoading = true
+                state()
+            }
+            override fun onPageFinished(view: WebView, url: String) { isLoading = false; state() }
+            override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) = state()
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                view.removeCallbacks(silent)
+                if (request.isForMainFrame) Native.webEvent(id, FAILED, 0, error.description.toString())
+            }
+        }
+        view.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView, progress: Int) = state()
+            override fun onReceivedTitle(view: WebView, title: String?) = state()
+        }
+    }
+
+    /** Address and title on a line each; loading, back and forward as bits over the progress (0...100). */
+    private fun state() {
+        if (view.progress > 10) view.removeCallbacks(silent)
+        val url = view.url.orEmpty()
+        // Without a title the view gives the address.
+        val title = view.title.orEmpty().takeIf { it != url && !url.endsWith("//$it") }.orEmpty().replace('\n', ' ')
+        val bits = (if (isLoading) 1 else 0) or (if (view.canGoBack()) 2 else 0) or (if (view.canGoForward()) 4 else 0)
+        Native.webEvent(id, STATE, view.progress or (bits shl 8), "$url\n$title")
+    }
+
+    private fun release() {
+        (view.parent as? ViewGroup)?.removeView(view)
+        view.removeCallbacks(silent)
+        view.stopLoading()
+        view.destroy()
+        NativeViews.remove(id)
+        sessions.remove(id)
+    }
+
+    companion object {
+        private const val STATE = 1
+        private const val FAILED = 2
+        private const val RESULT = 3
+
+        private val sessions = SparseArray<WebSession>()
+
+        @JvmStatic fun create(): Int = WebSession(SecretStore.context).let { sessions.put(it.id, it); it.id }
+
+        /** An address, or HTML with the address its links are relative to. */
+        @JvmStatic fun load(id: Int, address: String, html: String?) {
+            val session = sessions[id] ?: return
+            val view = session.view
+            // Only a first page waits for the process.
+            if (view.url == null) { view.removeCallbacks(session.silent); view.postDelayed(session.silent, 20_000) }
+            if (html == null) view.loadUrl(address)
+            else view.loadDataWithBaseURL(address.ifEmpty { null }, html, "text/html", "utf-8", address.ifEmpty { null })
+        }
+
+        @JvmStatic fun command(id: Int, command: Int) {
+            val session = sessions[id] ?: return
+            when (command) {
+                1 -> session.view.reload()
+                2 -> { session.view.stopLoading(); session.isLoading = false; session.state() }
+                3 -> session.view.goBack()
+                4 -> session.view.goForward()
+                5 -> session.release()
+            }
+        }
+
+        /** The script's value comes back as JSON, under `request`. */
+        @JvmStatic fun evaluate(id: Int, request: Int, script: String) {
+            val view = sessions[id]?.view ?: return Native.webEvent(id, RESULT, request, "null")
+            view.evaluateJavascript(script) { Native.webEvent(id, RESULT, request, it ?: "null") }
+        }
+    }
+}

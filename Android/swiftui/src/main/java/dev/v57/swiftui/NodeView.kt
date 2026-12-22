@@ -374,10 +374,19 @@ class PlatformViewNode(host: HostView, id: Int) : NodeView(host, id, KIND_PLATFO
         removeAllViews()
         if (view == null) return
         (view.parent as? ViewGroup)?.removeView(view)
+        (view.context as? android.content.MutableContextWrapper)?.baseContext = context
         addView(view)
         // Android's next layout pass may never come: the frame is known already.
         view.measure(MeasureSpec.makeMeasureSpec(frameWidth, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(frameHeight, MeasureSpec.EXACTLY))
         view.layout(0, 0, frameWidth, frameHeight)
+    }
+
+    // Nodes don't clip their children, and a web view paints all it may.
+    override fun dispatchDraw(canvas: Canvas) {
+        val state = canvas.save()
+        canvas.clipRect(0, 0, width, height)
+        super.dispatchDraw(canvas)
+        canvas.restoreToCount(state)
     }
 }
 

@@ -235,6 +235,19 @@ static void mediaEvent(JNIEnv *e, jclass cls, jint session, jint kind, jdouble a
     free(chars);
 }
 
+static void webEvent(JNIEnv *e, jclass cls, jint session, jint kind, jint value, jstring text) {
+    char *chars = sui_jni_utf8(e, text);
+    swiftui_web_event(session, kind, value, chars);
+    free(chars);
+}
+
+static jboolean webDecide(JNIEnv *e, jclass cls, jint session, jstring url, jboolean isMainFrame, jboolean isLink) {
+    char *chars = sui_jni_utf8(e, url);
+    bool goes = swiftui_web_decide(session, chars, isMainFrame, isLink);
+    free(chars);
+    return goes;
+}
+
 // MARK: stdout/stderr → logcat (print() output, e.g. geometry probes)
 
 static int outputPipe[2];
@@ -288,6 +301,8 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *javaVM, void *reserved) {
         {"back", "(J)Z", (void *)back},
         {"key", "(JILjava/lang/String;II)Z", (void *)key},
         {"mediaEvent", "(IIDDLjava/lang/String;)V", (void *)mediaEvent},
+        {"webEvent", "(IIILjava/lang/String;)V", (void *)webEvent},
+        {"webDecide", "(ILjava/lang/String;ZZ)Z", (void *)webDecide},
     };
     (*e)->RegisterNatives(e, native, methods, sizeof methods / sizeof methods[0]);
     check(e);
@@ -309,6 +324,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *javaVM, void *reserved) {
     sui_device_load(e);
     sui_tls_load(e);
     sui_media_load(e);
+    sui_web_load(e);
     check(e);
     return JNI_VERSION_1_6;
 }

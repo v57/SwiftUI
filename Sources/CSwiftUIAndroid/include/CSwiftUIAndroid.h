@@ -40,6 +40,13 @@ void sui_media_open(int32_t id, const char *address);
 void sui_media_command(int32_t id, int32_t command, double value);
 double sui_media_position(int32_t id);
 
+/// WebSession's calls: a web page with its view (AndroidWebPage.swift). `create` returns its id, or -1; `open` takes an
+/// address, or HTML with the address its links are relative to.
+int32_t sui_web_create(void);
+void sui_web_open(int32_t id, const char *address, const char *html);
+void sui_web_command(int32_t id, int32_t command);
+void sui_web_evaluate(int32_t id, int32_t request, const char *script);
+
 // MARK: Main loop
 /// Drains libdispatch's main queue and fires Foundation run loop timers on the main ALooper.
 /// Call on the main thread.
@@ -60,4 +67,6 @@ bool swiftui_back(int64_t host);
 bool swiftui_key(int64_t host, int32_t code, const char *characters, int32_t modifiers, int32_t phase);
 void swiftui_timer_fired(void);
 void swiftui_media_event(int32_t session, int32_t kind, double a, double b, const char *text);
+void swiftui_web_event(int32_t session, int32_t kind, int32_t value, const char *text);
+bool swiftui_web_decide(int32_t session, const char *url, bool isMainFrame, bool isLink);
 #endif

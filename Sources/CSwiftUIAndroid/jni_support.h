@@ -21,4 +21,6 @@ void sui_device_load(JNIEnv *e);
 void sui_tls_load(JNIEnv *e);
 /// The same for the media player (media.c).
 void sui_media_load(JNIEnv *e);
+/// The same for web pages (web.c).
+void sui_web_load(JNIEnv *e);
 #endif
