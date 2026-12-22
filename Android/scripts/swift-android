@@ -26,5 +26,16 @@ if [ -z "${V57_LOCAL+set}" ]; then export V57_LOCAL=1; elif [ -z "$V57_LOCAL" ];
 # SwiftPM can keep a stale build plan for path dependencies (new source files in SwiftUI not
 # seen by an app package's build); re-plan every time.
 rm -f "$SCRATCH"/*/debug/description.json "$SCRATCH"/*/release/description.json 2>/dev/null
+# Foundation's macros (#Predicate) come with Xcode and not with swift.org's toolchain: Xcode's plugin server expands them,
+# from a folder with only that plugin (Xcode's SwiftUI macros must not stand in for ours).
+XCODE="$(xcode-select -p 2>/dev/null || true)"
+FOUNDATION_MACROS="$XCODE/Platforms/MacOSX.platform/Developer/usr/lib/swift/host/plugins/libFoundationMacros.dylib"
+PLUGIN_SERVER="$XCODE/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift-plugin-server"
+if [ ! -e "$SWIFT_ANDROID_TOOLCHAIN/usr/lib/swift/host/plugins/libFoundationMacros.dylib" ] \
+    && [ -e "$FOUNDATION_MACROS" ] && [ -x "$PLUGIN_SERVER" ]; then
+  mkdir -p "$SCRATCH/foundation-macros"
+  ln -sf "$FOUNDATION_MACROS" "$SCRATCH/foundation-macros/"
+  set -- "$@" -Xswiftc -external-plugin-path -Xswiftc "$SCRATCH/foundation-macros#$PLUGIN_SERVER"
+fi
 exec "$SWIFT_ANDROID_TOOLCHAIN/usr/bin/swift" "$cmd" --swift-sdks-path "$SWIFT_ANDROID_SDKS" --swift-sdk "$SWIFT_ANDROID_TRIPLE" \
   -Xbuild-tools-swiftc -DV57_ANDROID "$@"
