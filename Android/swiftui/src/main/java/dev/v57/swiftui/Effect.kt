@@ -186,7 +186,8 @@ class EffectNode(host: HostView, id: Int) : NodeView(host, id, KIND_EFFECT) {
         if (touchFlags == 0 && !isFocusable) return false
         if (touchFlags == 0) {
             if (event.actionMasked == MotionEvent.ACTION_DOWN) requestFocus()
-            return true
+            // The touch itself goes on to a gesture around the view (a pop-up button is `focusable` inside its tap).
+            return false
         }
         val d = host.density
         val x = event.x / d
