@@ -225,7 +225,7 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
         if (!gainFocus) return
-        if (typing) showTypingKeyboard() else inputMethods.hideSoftInputFromWindow(windowToken, 0)
+        if (typing) showTypingKeyboard() else hideKeyboard()
     }
 
     private val inputMethods get() = context.getSystemService(InputMethodManager::class.java)
@@ -255,6 +255,8 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
         if (!inputMethods.isAcceptingText) inputMethods.restartInput(focus)
         inputMethods.showSoftInput(focus, 0)
     }
+
+    fun hideKeyboard() { inputMethods.hideSoftInputFromWindow(windowToken, 0) }
 
     val isTyping get() = typing
 

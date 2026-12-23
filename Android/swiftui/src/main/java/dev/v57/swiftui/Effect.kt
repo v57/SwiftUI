@@ -446,7 +446,9 @@ class EffectNode(host: HostView, id: Int) : NodeView(host, id, KIND_EFFECT) {
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
         if (isFocusable) host.event(nodeId, Events.FOCUS_CHANGED, if (gainFocus) 1.0 else 0.0)
-        if (gainFocus && host.isTyping) host.showTypingKeyboard()
+        if (!gainFocus) return
+        // Return on a keyboard moves on from a text field to here: the on-screen one goes away with the field.
+        if (host.isTyping) host.showTypingKeyboard() else host.hideKeyboard()
     }
 
     // The on-screen keyboard types into the focused view (AndroidKeyboard).
