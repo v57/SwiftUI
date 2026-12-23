@@ -133,9 +133,13 @@ open class SwiftUIActivity : Activity() {
         releaseFreedMemory()
     }
 
-    /** Off the main thread: it goes through the whole heap. */
+    /** Off the main thread: it goes through the whole heap. The runtime's collector too, which otherwise keeps what the
+     * start left behind (three times what's in use) until something asks for more. */
     private fun releaseFreedMemory() {
-        Thread({ Native.releaseFreedMemory() }, "memory").start()
+        Thread({
+            Runtime.getRuntime().gc()
+            Native.releaseFreedMemory()
+        }, "memory").start()
     }
 
     override fun onStop() {

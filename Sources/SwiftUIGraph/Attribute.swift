@@ -47,12 +47,41 @@ public class AnyAttribute {
     @exclusivity(unchecked) final var readStamp: UInt64 = 0
     /// Scratch stamp for reconciling edges (set membership without allocating sets).
     @exclusivity(unchecked) final var mark: UInt64 = 0
-    @exclusivity(unchecked) final var queueSequence: UInt64 = 0
+    /// What few attributes have. An app has tens of thousands of attributes: a word in each is noticed.
+    @exclusivity(unchecked) final var extras: Extras?
+
+    final class Extras {
+        var order = 0
+        var queueSequence: UInt64 = 0
+        var label: String?
+        /// `Attribute.onChange`'s `ChangeHandler`.
+        var changeHandler: AnyObject?
+    }
+
+    final func makeExtras() -> Extras {
+        if let extras { return extras }
+        let made = Extras()
+        extras = made
+        return made
+    }
+
     /// Ordering key for eager attributes. Lower orders are updated first (parents before children).
-    @exclusivity(unchecked) public final var order: Int = 0
+    public final var order: Int {
+        get { extras?.order ?? 0 }
+        set { if extras != nil || newValue != 0 { makeExtras().order = newValue } }
+    }
+
+    final var queueSequence: UInt64 {
+        get { extras?.queueSequence ?? 0 }
+        set { makeExtras().queueSequence = newValue }
+    }
+
     /// Free-form debug label; also used by tracers. Views label their attributes with
     /// `setLabel`, which builds the string only while the graph records labels.
-    @exclusivity(unchecked) public final var label: String?
+    public final var label: String? {
+        get { extras?.label }
+        set { if extras != nil || newValue != nil { makeExtras().label = newValue } }
+    }
 
     init(graph: AttributeGraph, flags: Flags) {
         self.graph = graph
@@ -357,18 +386,33 @@ public final class Attribute<Value>: AnyAttribute {
 
     @exclusivity(unchecked) @usableFromInline var storage: Value?
     @exclusivity(unchecked) private var rule: (() -> Value)?
-    /// The comparator given, or nil for `GraphComparison.isIdentical` (resolved once per type:
-    /// `rawIsEqual`).
-    private let isEqual: Comparator?
-    private let rawIsEqual: GraphComparison.RawComparator?
+    private let comparison: Comparison
+
+    private enum Comparison {
+        case given(Comparator)
+        /// `GraphComparison.isIdentical`, resolved once per type.
+        case identical(GraphComparison.RawComparator)
+
+        @MainActor init(_ given: Comparator?) {
+            self = given.map(Comparison.given) ?? .identical(GraphComparison.mainActorComparator(for: Value.self))
+        }
+    }
+
+    private final class ChangeHandler {
+        let call: (Value) -> Void
+        init(_ call: @escaping (Value) -> Void) { self.call = call }
+    }
+
     /// Called after the value changed as the result of a rule evaluation (not for sources).
-    @exclusivity(unchecked) public var onChange: ((Value) -> Void)?
+    public var onChange: ((Value) -> Void)? {
+        get { (extras?.changeHandler).map { unsafeDowncast($0, to: ChangeHandler.self).call } }
+        set { if extras != nil || newValue != nil { makeExtras().changeHandler = newValue.map(ChangeHandler.init) } }
+    }
 
     /// Source attribute.
     public init(_ subgraph: Subgraph, value: Value, isEqual: Comparator? = nil) {
         self.storage = value
-        self.isEqual = isEqual
-        self.rawIsEqual = isEqual == nil ? GraphComparison.mainActorComparator(for: Value.self) : nil
+        self.comparison = Comparison(isEqual)
         super.init(graph: subgraph.graph, flags: [])
         self.changedRevision = graph.nextRevision()
         subgraph.register(self)
@@ -377,8 +421,7 @@ public final class Attribute<Value>: AnyAttribute {
     /// Computed attribute. The rule runs lazily on first read.
     public init(_ subgraph: Subgraph, isEqual: Comparator? = nil, rule: @escaping () -> Value) {
         self.rule = rule
-        self.isEqual = isEqual
-        self.rawIsEqual = isEqual == nil ? GraphComparison.mainActorComparator(for: Value.self) : nil
+        self.comparison = Comparison(isEqual)
         super.init(graph: subgraph.graph, flags: [.dirty, .forced])
         subgraph.register(self)
     }
@@ -386,8 +429,7 @@ public final class Attribute<Value>: AnyAttribute {
     /// Computed attribute whose rule is supplied later via `setRule` (for late-bound graphs, e.g. a
     /// child's geometry that depends on the child's own layout outputs).
     public init(_ subgraph: Subgraph, isEqual: Comparator? = nil) {
-        self.isEqual = isEqual
-        self.rawIsEqual = isEqual == nil ? GraphComparison.mainActorComparator(for: Value.self) : nil
+        self.comparison = Comparison(isEqual)
         super.init(graph: subgraph.graph, flags: [.dirty, .forced])
         subgraph.register(self)
     }
@@ -455,15 +497,16 @@ public final class Attribute<Value>: AnyAttribute {
         let newValue = rule()
         if let old = storage, isSame(old, newValue) { return false }
         storage = newValue
-        if let onChange { onChange(newValue) }
+        if let handler = extras?.changeHandler { unsafeDowncast(handler, to: ChangeHandler.self).call(newValue) }
         return true
     }
 
     private func isSame(_ lhs: Value, _ rhs: Value) -> Bool {
-        if let rawIsEqual {
-            return withUnsafePointer(to: lhs) { l in withUnsafePointer(to: rhs) { r in rawIsEqual(l, r) } }
+        switch comparison {
+        case .given(let isEqual): return isEqual(lhs, rhs)
+        case .identical(let isIdentical):
+            return withUnsafePointer(to: lhs) { l in withUnsafePointer(to: rhs) { r in isIdentical(l, r) } }
         }
-        return isEqual!(lhs, rhs)
     }
 
     override var awaitsFirstValue: Bool { storage == nil && rule != nil }
