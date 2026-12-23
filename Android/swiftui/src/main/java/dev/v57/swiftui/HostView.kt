@@ -266,7 +266,8 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
         if (!typing) return null
         // No type: keyboards send plain keys, with no suggestions or corrections.
         info.inputType = InputType.TYPE_NULL
-        info.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_ACTION_NONE
+        info.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_ACTION_NONE or
+            EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         return TypingConnection(view)
     }
 

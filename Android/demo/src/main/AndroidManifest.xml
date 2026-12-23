@@ -10,7 +10,7 @@
         android:dataExtractionRules="@xml/no_backup"
         android:label="${appLabel}"
         android:icon="@mipmap/ic_launcher"
-        android:theme="@android:style/Theme.DeviceDefault.DayNight"
+        android:theme="@style/Theme.SwiftUI"
         android:hardwareAccelerated="true"
         android:enableOnBackInvokedCallback="true">
         <meta-data android:name="dev.v57.swiftui.shared" android:value="dev.v57.vault.shared" />

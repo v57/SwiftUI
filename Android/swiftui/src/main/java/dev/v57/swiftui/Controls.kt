@@ -420,7 +420,9 @@ class TextFieldNode(host: HostView, id: Int) : NodeView(host, id, KIND_TEXT_FIEL
                 multiline -> null
                 else -> android.text.method.SingleLineTransformationMethod.getInstance()
             }
-            field.imeOptions = if (multiline) EditorInfo.IME_ACTION_NONE else EditorInfo.IME_ACTION_DONE
+            // What isn't words (passwords, keys, addresses) isn't for the keyboard to learn and suggest elsewhere.
+            field.imeOptions = (if (multiline) EditorInfo.IME_ACTION_NONE else EditorInfo.IME_ACTION_DONE) or
+                (if (secure || noAutocorrect) EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING else 0)
             field.gravity = (if (multiline) Gravity.TOP else Gravity.CENTER_VERTICAL) or Gravity.START
             // A text editor (flag 4) is a plain page: no underline and no inset, as on the other platforms.
             when (if (flags and 4 != 0) 1 else style) {

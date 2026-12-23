@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.SwiftUI" parent="@android:style/Theme.DeviceDefault">
+        <item name="android:colorAccent">@color/swiftui_accent</item>
+        <item name="android:colorControlActivated">@color/swiftui_accent</item>
+        <item name="android:textColorHighlight">@color/swiftui_selection</item>
+    </style>
+    <color name="swiftui_accent">#FF0091FF</color>
+    <color name="swiftui_selection">#660091FF</color>
+</resources>
