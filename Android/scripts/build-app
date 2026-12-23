@@ -2,6 +2,8 @@
 # Builds a SwiftUI app for Android and installs it on the connected device.
 # Usage: Android/scripts/build-app [-c release] [--module demo] [--product DemoAndroid] [--no-install]
 #        [--package-path P] [--scratch-path S] [--app-id dev.v57.x] [--label X] [--version X.Y.Z]
+#        [--app-dir A]   with `all-apps`' package as P: the app's own, whose name, version and icon it takes
+#        [--no-build]    stages and installs what's built already
 # 1. cross-compiles the Swift app library (lib<Product>.so),
 # 2. stages it with the Swift runtime it needs into <module>/src/main/jniLibs/arm64-v8a,
 #    with its resource bundles, Info.plist (name, identifier and version, from the app's Xcode project) and icon,
@@ -9,7 +11,7 @@
 set -e
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 . "$ROOT/Android/scripts/env.sh"
-CONFIG=debug; MODULE=demo; PRODUCT=DemoAndroid; INSTALL=1; PACKAGE_PATH="$ROOT"; APP_ID=""; LABEL=""; SCRATCH=""; VERSION=""
+CONFIG=debug; MODULE=demo; PRODUCT=DemoAndroid; INSTALL=1; PACKAGE_PATH="$ROOT"; APP_ID=""; LABEL=""; SCRATCH=""; VERSION=""; APP_DIR=""; BUILD=1
 while [ $# -gt 0 ]; do
   case "$1" in
     -c) CONFIG="$2"; shift ;;
@@ -18,6 +20,8 @@ while [ $# -gt 0 ]; do
     --no-install) INSTALL=0 ;;
     --package-path) PACKAGE_PATH="$(cd "$2" && pwd)"; shift ;;
     --scratch-path) SCRATCH="$2"; shift ;;
+    --app-dir) APP_DIR="$(cd "$2" && pwd)"; shift ;;
+    --no-build) BUILD=0 ;;
     --app-id) APP_ID="$2"; shift ;;
     --label) LABEL="$2"; shift ;;
     --version) VERSION="$2"; shift ;;
@@ -27,10 +31,10 @@ done
 "$ROOT/Android/scripts/fetch-assets" >/dev/null
 [ -n "$SCRATCH" ] || SCRATCH="$PACKAGE_PATH/.build-android"
 mkdir -p "$SCRATCH"; LOG="$SCRATCH/build-app.log"
-if ! "$ROOT/Android/scripts/swift-android" build --package-path "$PACKAGE_PATH" --scratch-path "$SCRATCH" --product "$PRODUCT" -c "$CONFIG" >"$LOG" 2>&1; then
+if [ "$BUILD" = 1 ] && ! "$ROOT/Android/scripts/swift-android" build --package-path "$PACKAGE_PATH" --scratch-path "$SCRATCH" --product "$PRODUCT" -c "$CONFIG" >"$LOG" 2>&1; then
   grep -E "error:" "$LOG" | sort -u | head -60 >&2; echo "Build failed, log: $LOG" >&2; exit 1
 fi
-grep -E "Build of" "$LOG" || true
+[ "$BUILD" = 0 ] || grep -E "Build of" "$LOG" || true
 LIB="$SCRATCH/$CONFIG/lib$PRODUCT.so"
 [ -f "$LIB" ] || { echo "Build failed: $LIB missing" >&2; exit 1; }
 
@@ -57,8 +61,9 @@ echo "Staged: $(ls "$JNI" | tr '\n' ' ')"
 
 # Name, identifier and version from the app's Xcode project (its first target's), as Linux/scripts/build-app: in the
 # package, or beside it when the package is a repository's App/ folder.
-PROJECT="$(find "$PACKAGE_PATH" "$PACKAGE_PATH/.." -maxdepth 2 -name project.pbxproj -not -path '*/.build*' 2>/dev/null | head -1)"
-case "$PACKAGE_PATH" in "$ROOT") PROJECT="" ;; esac
+[ -n "$APP_DIR" ] || APP_DIR="$PACKAGE_PATH"
+PROJECT="$(find "$APP_DIR" "$APP_DIR/.." -maxdepth 2 -name project.pbxproj -not -path '*/.build*' 2>/dev/null | head -1)"
+case "$APP_DIR" in "$ROOT") PROJECT="" ;; esac
 if [ -n "$PROJECT" ]; then
   [ -n "$APP_ID" ] || APP_ID="$(grep -oE 'PRODUCT_BUNDLE_IDENTIFIER = "?[A-Za-z0-9.-]+' "$PROJECT" | sed -E 's/.*= "?//' | grep -vE 'Tests|Extension' | head -1 | tr 'A-Z-' 'a-z_')"
   [ -n "$VERSION" ] || VERSION="$(grep -m1 -oE 'MARKETING_VERSION = "?[0-9.]+' "$PROJECT" | sed -E 's/.*= "?//')"
@@ -72,7 +77,9 @@ BUNDLE="$ROOT/Android/$MODULE/src/main/assets/bundle"
 rm -rf "$BUNDLE"; mkdir -p "$BUNDLE"
 for resources in "$SCRATCH/$CONFIG"/*.resources "$SCRATCH/$CONFIG"/*.bundle; do
   case "$(basename "$resources")" in *Tests*) continue ;; esac
-  [ -e "$resources" ] && cp -R "$resources" "$BUNDLE/"
+  # Only what this app's code names: the build folder may hold other apps' too.
+  name="$(basename "$resources")"; name="${name%.*}"
+  [ -e "$resources" ] && LC_ALL=C grep -qaF "$name" "$LIB" && cp -R "$resources" "$BUNDLE/"
 done
 /usr/bin/plutil -create xml1 "$BUNDLE/Info.plist"
 for entry in "CFBundleIdentifier=$APP_ID" "CFBundleName=$LABEL" "CFBundleShortVersionString=$VERSION"; do
@@ -83,7 +90,7 @@ done
 RES="$ROOT/Android/$MODULE/src/main/res"
 rm -rf "$RES/drawable-nodpi/app_icon.png"; mkdir -p "$RES/drawable-nodpi"
 ICTOOL="$(xcode-select -p)/../Applications/Icon Composer.app/Contents/Executables/ictool"
-ICON="$PACKAGE_PATH/Resources/AppIcon.icon"
+ICON="$APP_DIR/Resources/AppIcon.icon"
 [ -d "$ICON" ] || ICON="$ROOT/Resources/AppIcon.icon"
 "$ICTOOL" "$ICON" --export-image --output-file "$RES/drawable-nodpi/app_icon.png" --platform iOS --rendition Default \
   --width 288 --height 288 --scale 1 >/dev/null

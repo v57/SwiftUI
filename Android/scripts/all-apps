@@ -1,0 +1,32 @@
+#!/bin/bash
+# One package graph with every app's Android library in it, so SwiftUI and the kits compile once for all of them and one
+# change rebuilds once. Usage: Android/scripts/all-apps <folder>   then
+#   Android/scripts/build-app --package-path <folder> --scratch-path <S> --product ShellAndroid --app-dir v57/Shell/App
+# The folder mirrors ~/Developer with links: SwiftPM names a path dependency after its folder, and every app's package is
+# in a folder named App, so each gets a name of its own here (v57/Shell/ShellApp).
+set -e
+OUT="${1:?folder}"; DEV="$(cd "$(dirname "$0")/../../../.." && pwd)"
+mkdir -p "$OUT/v57" "$OUT/Hub/Apps/hub-app"
+link() { ln -sfn "$1" "$2"; }
+# mirror <repository> <copy> <name of the app package's folder>
+mirror() {
+  mkdir -p "$2"
+  for item in "$1"/*; do
+    case "${item##*/}" in App) link "$item" "$2/$3" ;; *) link "$item" "$2/${item##*/}" ;; esac
+  done
+}
+APPS="Code Community Component Database Dev Get Git Markdown Player Remote Shell Vault"
+for repo in $APPS; do mirror "$DEV/v57/$repo" "$OUT/v57/$repo" "${repo}App"; done
+for repo in Platform SSH SwiftUI UpdateKit; do link "$DEV/v57/$repo" "$OUT/v57/$repo"; done
+for folder in Channel HubService Core Services; do link "$DEV/Hub/$folder" "$OUT/Hub/$folder"; done
+mirror "$DEV/Hub/Apps/hub-app" "$OUT/Hub/Apps/hub-app" HubApp
+{
+  printf '// swift-tools-version: 6.4\n// Written by SwiftUI/Android/scripts/all-apps.\nimport PackageDescription\n\n'
+  printf 'let package = Package(name: "AllApps", platforms: [.macOS(.v15), .iOS(.v18)], dependencies: [\n'
+  for repo in $APPS; do printf '  .package(path: "v57/%s/%sApp"),\n' "$repo" "$repo"; done
+  printf '  .package(path: "Hub/Apps/hub-app/HubApp"),\n], targets: [.target(name: "AllApps", dependencies: [\n'
+  for repo in $APPS; do printf '  .product(name: "%sAndroid", package: "%sApp"),\n' "$repo" "$repo"; done
+  printf '  .product(name: "HubAndroid", package: "HubApp"),\n])])\n'
+} >"$OUT/Package.swift"
+mkdir -p "$OUT/Sources/AllApps"; echo "// Only a graph: see Package.swift." >"$OUT/Sources/AllApps/AllApps.swift"
+echo "$OUT"
