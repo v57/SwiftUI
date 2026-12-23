@@ -200,7 +200,7 @@ public struct GraphicsContext {
             resolved.opacity *= Float(opacity)
             return .color(resolved)
         case ._style(let style):
-            return style._resolvePaint(in: environment)
+            return opacity == 1 ? style._resolvePaint(in: environment) : style.opacity(opacity)._resolvePaint(in: environment)
         }
     }
 

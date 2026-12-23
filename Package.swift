@@ -118,7 +118,7 @@ let package = Package(
         .executableTarget(name: "Demo", dependencies: ["SwiftUI"]),
 
         .testTarget(name: "SwiftUIGraphTests", dependencies: ["SwiftUIGraph"]),
-        .testTarget(name: "SwiftUICoreTests", dependencies: ["_SwiftUICore", "SwiftUIHeadless"]),
+        .testTarget(name: "SwiftUICoreTests", dependencies: ["_SwiftUICore", "SwiftUICharts", "SwiftUIHeadless"]),
         .testTarget(
             name: "ParityTests",
             dependencies: ["ParityScenarios", "SwiftUIHeadless"],
