@@ -111,7 +111,9 @@ public enum _AppLocale {
             lock.unlock()
             for pack in packs {
                 if let plural = plural(in: pack, key: key, table: table) { return .plural(plural) }
-                let translated = pack.localizedString(forKey: key, value: missing, table: table)
+                // By the app's language: Foundation's lookup goes by its own, which off Apple platforms is English whatever
+                // the system's is, and finds nothing in a bundle that holds only another one.
+                let translated = (localizedBundle(pack) ?? pack).localizedString(forKey: key, value: missing, table: table)
                 if translated != missing { return .text(translated) }
             }
         }
