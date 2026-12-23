@@ -9,6 +9,8 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import kotlin.math.roundToInt
 
 const val KIND_CONTAINER = 0
@@ -27,6 +29,40 @@ const val KIND_COLOR_WELL = 12
 const val KIND_DRAWING = 13
 const val KIND_PLATFORM_VIEW = 14
 const val KIND_MASK_SOURCE = 15
+
+/** SwiftUI's accessibility modifiers on a view (AndroidBackend.updateAccessibility). */
+class Access(
+    val label: String?, val value: String?, val hint: String?, val traits: Int, val isHeading: Boolean, val children: Int,
+    /** 0: not a switch, 1: off, 2: on. */
+    val state: Int, val isDisabled: Boolean,
+    val actions: List<Action>,
+) {
+    class Action(val kind: Int, val name: String?)
+
+    fun has(kind: Int) = actions.any { it.kind == kind }
+
+    /** The last one given wins, as in SwiftUI. */
+    fun index(kind: Int): Int? = actions.indexOfLast { it.kind == kind }.takeIf { it >= 0 }
+
+    companion object {
+        // Kinds of action.
+        const val CLICK = 1
+        const val DISMISS = 2
+        const val NAMED = 3
+        const val MENU = 4
+        const val MORE = 5
+        const val LESS = 6
+        // accessibilityElement(children:)
+        const val IGNORE = 1
+        const val CONTAIN = 2
+        const val COMBINE = 3
+        // AccessibilityTraits
+        const val BUTTON = 1
+        const val SELECTED = 1 shl 2
+        const val IMAGE = 1 shl 5
+        const val MODAL = 1 shl 14
+    }
+}
 
 /**
  * A view for one SwiftUI platform render node. Frames come from SwiftUI's layout: a node is
@@ -206,13 +242,154 @@ abstract class NodeView(val host: HostView, val nodeId: Int, val kind: Int) : Vi
 
     // MARK: Accessibility
 
-    open fun applyAccessibility(hidden: Boolean, label: String?, value: String?, identifier: String?) {
-        importantForAccessibility = if (hidden) IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else IMPORTANT_FOR_ACCESSIBILITY_AUTO
-        if (label != null || value != null) contentDescription = listOfNotNull(label, value).joinToString(", ")
+    /** What the app says about the view for screen readers; null while it says nothing. */
+    private var access: Access? = null
+
+    /** The view answers taps by itself (a button, a tap gesture), and long presses with a menu. */
+    protected open val accessibilityClicks get() = false
+    protected open val accessibilityMenu get() = false
+
+    /** Android's own control inside, which screen readers stop at: it takes the name. */
+    protected open val accessibilityWidget: View? get() = null
+
+    /** What the view itself shows as words. */
+    protected open val accessibilityWords: CharSequence? get() = null
+
+    /** What a screen reader calls the view: the app's name for it, else its words. */
+    private fun accessibilityName(): CharSequence? {
+        val name = access?.label ?: accessibilityWords
+        val value = access?.value ?: return name
+        return if (name.isNullOrEmpty()) value else "$name, $value"
+    }
+
+    /** A button speaks for what it shows: nothing in it is found separately, unless it takes taps of its own. */
+    private fun speaksForChildren(): Boolean = when (access?.children) {
+        Access.IGNORE, Access.COMBINE -> true
+        Access.CONTAIN -> false
+        else -> takesClicks && !hasOtherControls(this)
+    }
+
+    private val takesClicks get() = accessibilityClicks || access?.has(Access.CLICK) == true
+
+    /** A tap target as large as the button around it is the button itself. */
+    private fun hasOtherControls(view: ViewGroup): Boolean {
+        for (index in 0 until view.childCount) {
+            val child = view.getChildAt(index)
+            if (child !is NodeView || isOtherControl(child) || hasOtherControls(child)) return true
+        }
+        return false
+    }
+
+    private fun isOtherControl(child: NodeView) =
+        child.accessibilityWidget != null || child.kind == KIND_TEXT_FIELD || child.kind == KIND_SCROLL ||
+            child.takesClicks && (child.frameWidth != frameWidth || child.frameHeight != frameHeight)
+
+    /** The words shown inside, but for other controls'. */
+    private fun childrenWords(): String {
+        val words = ArrayList<CharSequence>()
+        fun visit(view: ViewGroup) {
+            for (index in 0 until view.childCount) {
+                val child = view.getChildAt(index) as? NodeView ?: continue
+                if (child.importantForAccessibility == IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS || child.alpha == 0f || isOtherControl(child)) continue
+                val name = child.accessibilityName()
+                if (!name.isNullOrBlank()) words += name else visit(child)
+            }
+        }
+        visit(this)
+        return words.joinToString(", ")
+    }
+
+    /** Does what a tap does; false when nothing here takes one. */
+    protected open fun accessibilityClick() = false
+    protected open fun accessibilityOpenMenu() = false
+
+    open fun applyAccessibility(hidden: Boolean, access: Access, identifier: String?) {
+        this.access = access
+        importantForAccessibility = when {
+            hidden -> IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            access.children == Access.IGNORE || access.children == Access.COMBINE || isAccessibilityModal -> IMPORTANT_FOR_ACCESSIBILITY_YES
+            else -> IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        }
+        accessibilityWidget?.contentDescription = accessibilityName()
+        isScreenReaderFocusable = access.children == Access.COMBINE || access.children == Access.IGNORE
+        isAccessibilityHeading = access.isHeading
         if (identifier != null) tag = identifier
+        if (isAttachedToWindow) sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+    }
+
+    override fun addChildrenForAccessibility(outChildren: ArrayList<View>) {
+        if (importantForAccessibility == IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS || speaksForChildren()) return
+        super.addChildrenForAccessibility(outChildren)
+        leaveOutHidden(outChildren)
+    }
+
+    private val isAccessibilityModal get() = (access?.traits ?: 0) and Access.MODAL != 0
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        val access = access
+        val traits = access?.traits ?: 0
+        var name = accessibilityName()
+        // As one element, in the words of what's inside; a control without any answers to its hint.
+        if (name.isNullOrEmpty() && access?.children != Access.IGNORE && (takesClicks || speaksForChildren())) name = childrenWords().ifEmpty { access?.hint }
+        info.contentDescription = name
+        if (access?.isDisabled == true) info.isEnabled = false
+        else if (takesClicks) {
+            info.isClickable = true
+            info.addAction(AccessibilityAction.ACTION_CLICK)
+        }
+        if (accessibilityMenu || access?.has(Access.MENU) == true) {
+            info.isLongClickable = true
+            info.addAction(AccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, "Show Menu"))
+        }
+        if (kind == KIND_BUTTON || traits and Access.BUTTON != 0 || takesClicks && speaksForChildren()) info.className = "android.widget.Button"
+        else if (traits and Access.IMAGE != 0) info.className = "android.widget.ImageView"
+        if (access == null) return
+        if (access.state != 0) {
+            info.className = "android.widget.Switch"
+            info.isCheckable = true
+            @Suppress("DEPRECATION")
+            info.isChecked = access.state == 2
+        }
+        if (traits and Access.SELECTED != 0) info.isSelected = true
+        if (!access.hint.isNullOrEmpty() && access.hint != name) info.tooltipText = access.hint
+        if (access.has(Access.DISMISS)) { info.isDismissable = true; info.addAction(AccessibilityAction.ACTION_DISMISS) }
+        if (access.has(Access.MORE) || access.has(Access.LESS)) {
+            // What TalkBack turns up and down.
+            info.className = "android.widget.SeekBar"
+            if (access.has(Access.MORE)) info.addAction(AccessibilityAction.ACTION_SCROLL_FORWARD)
+            if (access.has(Access.LESS)) info.addAction(AccessibilityAction.ACTION_SCROLL_BACKWARD)
+        }
+        access.actions.forEachIndexed { index, action ->
+            if (action.kind == Access.NAMED && index < 32) info.addAction(AccessibilityAction(actionIDs[index], action.name.orEmpty()))
+        }
+    }
+
+    override fun performAccessibilityAction(action: Int, arguments: android.os.Bundle?): Boolean {
+        val index = when (action) {
+            AccessibilityNodeInfo.ACTION_CLICK -> access?.index(Access.CLICK) ?: if (accessibilityClick()) return true else -1
+            AccessibilityNodeInfo.ACTION_LONG_CLICK -> access?.index(Access.MENU) ?: if (accessibilityOpenMenu()) return true else -1
+            AccessibilityNodeInfo.ACTION_DISMISS -> access?.index(Access.DISMISS) ?: -1
+            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> access?.index(Access.MORE) ?: -1
+            AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> access?.index(Access.LESS) ?: -1
+            else -> actionIDs.indexOf(action).takeIf { it < (access?.actions?.size ?: 0) } ?: -1
+        }
+        if (index < 0) return super.performAccessibilityAction(action, arguments)
+        host.event(nodeId, Events.ACCESSIBILITY_ACTION, index.toDouble())
+        return true
     }
 
     companion object {
+        /** What a screen reader finds: not what is hidden from it, nor what lies under a sheet or a menu. */
+        fun leaveOutHidden(children: ArrayList<View>) {
+            children.removeAll { it is NodeView && it.importantForAccessibility == IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS }
+            val modal = children.indexOfLast { it is NodeView && it.isAccessibilityModal }
+            if (modal > 0) children.subList(0, modal).clear()
+        }
+
+        /** The app's own actions go by resource ids: these are as good as any and always there. */
+        private val actionIDs = IntArray(32) { 0x7f7f0000 + it }
+
         fun make(host: HostView, id: Int, kind: Int): NodeView = when (kind) {
             KIND_TEXT -> TextNode(host, id)
             KIND_COLOR -> ColorNode(host, id)

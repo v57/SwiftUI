@@ -222,9 +222,10 @@ extension View {
 
     public func controlSize(_ size: ControlSize) -> some View { environment(\.controlSize, size) }
     public func labelsHidden() -> some View { environment(\.labelsHidden, true) }
-    public func help(_ text: String) -> some View { modifier(_HelpModifier(text: text)) }
-    public func help(_ text: Text) -> some View { modifier(_HelpModifier(text: text.plainString)) }
-    public func help(_ key: LocalizedStringKey) -> some View { modifier(_HelpModifier(text: Text(key).plainString)) }
+    /// A tooltip, and what a screen reader says after the view's name.
+    public func help(_ text: String) -> some View { _accessibility { if $0.hint == nil { $0.hint = text } }.modifier(_HelpModifier(text: text)) }
+    public func help(_ text: Text) -> some View { help(text.plainString) }
+    public func help(_ key: LocalizedStringKey) -> some View { help(Text(key).plainString) }
     public func imageScale(_ scale: Image.Scale) -> some View { environment(\.imageScale, scale) }
 
     public func onSubmit(of triggers: SubmitTriggers = .text, _ action: @escaping @MainActor () -> Void) -> some View {
@@ -338,6 +339,8 @@ extension View {
 public struct LabelStyleConfiguration {
     public struct Title: View {
         let content: AnyView
+        /// The title's words, when it is plain text: what a screen reader says for a label that shows only its icon.
+        var name: String?
         public var body: some View { content }
     }
     public struct Icon: View {
@@ -406,7 +409,10 @@ public struct TitleOnlyLabelStyle: LabelStyle {
 
 public struct IconOnlyLabelStyle: LabelStyle {
     public init() {}
-    public func makeBody(configuration: Configuration) -> some View { configuration.icon }
+    /// The icon answers to the title, as in SwiftUI: a button of an icon alone still says what it does.
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.icon._accessibility { if $0.label == nil, let name = configuration.title.name { $0.label = name } }
+    }
 }
 
 public struct DefaultLabelStyle: LabelStyle {
@@ -450,12 +456,27 @@ public struct Label<Title: View, Icon: View>: View {
     }
 
     public var body: some View {
-        let configuration = LabelStyleConfiguration(title: .init(content: AnyView(title)), icon: .init(content: AnyView(icon)))
+        let configuration = LabelStyleConfiguration(title: .init(content: AnyView(title), name: _labelName(title)), icon: .init(content: AnyView(icon)))
         if let style {
             style.make(configuration)
         } else {
             _IconAndTitle(icon: icon, title: title)
         }
+    }
+}
+
+/// A label that says its words, for the screen reader's name of the control it belongs to.
+@MainActor protocol _NamedLabel { var _name: String? { get } }
+extension Text: _NamedLabel { var _name: String? { plainString } }
+extension LabelStyleConfiguration.Title: _NamedLabel { var _name: String? { name } }
+extension Label: _NamedLabel { var _name: String? { _labelName(title) } }
+
+@MainActor func _labelName(_ label: some View) -> String? { (label as? any _NamedLabel)?._name }
+
+extension View {
+    /// Names a control after the label beside it, unless the app names it.
+    @MainActor func _named(after label: (some View)?) -> some View {
+        _accessibility { if $0.label == nil, let name = label.flatMap({ _labelName($0) }), !name.isEmpty { $0.label = name } }
     }
 }
 

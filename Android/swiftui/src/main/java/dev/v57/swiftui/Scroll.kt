@@ -5,6 +5,7 @@ import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.ViewConfiguration
 import android.widget.EdgeEffect
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.OverScroller
 import kotlin.math.abs
 import kotlin.math.max
@@ -112,6 +113,25 @@ class ScrollNode(host: HostView, id: Int) : NodeView(host, id, KIND_SCROLL) {
         val x = scrollX; val y = scrollY
         if (scrollEnabled) scrollToClamped(x + dx, y + dy)
         return scrollX != x || scrollY != y
+    }
+
+    // A screen reader turns the page.
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        if (!scrollEnabled || maxX == 0 && maxY == 0) return
+        info.isScrollable = true
+        info.className = if (maxY > 0) "android.widget.ScrollView" else "android.widget.HorizontalScrollView"
+        if (scrollY < maxY || scrollX < maxX) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+        if (scrollY > 0 || scrollX > 0) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
+    }
+
+    override fun performAccessibilityAction(action: Int, arguments: android.os.Bundle?): Boolean {
+        val page = when (action) {
+            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> 1
+            AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> -1
+            else -> return super.performAccessibilityAction(action, arguments)
+        }
+        return if (maxY > 0) scrollForDrag(0, page * height * 9 / 10) else scrollForDrag(page * width * 9 / 10, 0)
     }
 
     override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {

@@ -401,6 +401,30 @@ class EffectNode(host: HostView, id: Int) : NodeView(host, id, KIND_EFFECT) {
         return true
     }
 
+    override val accessibilityClicks get() = touchFlags and FLAG_PRIMARY != 0
+    override val accessibilityMenu get() = touchFlags and FLAG_SECONDARY != 0
+
+    /** As a tap in the middle. */
+    override fun accessibilityClick(): Boolean {
+        val x = width / 2.0 / host.density
+        val y = height / 2.0 / host.density
+        val time = android.os.SystemClock.uptimeMillis() / 1000.0
+        if (touchFlags and FLAG_PRIMARY != 0) host.event(nodeId, Events.PRIMARY)
+        else if (touchFlags and FLAG_POINTER != 0) {
+            if (touchFlags and FLAG_PRESSED != 0) host.event(nodeId, Events.PRESSED, 1.0)
+            host.event(nodeId, Events.POINTER_BEGAN, x, y, time)
+            host.event(nodeId, Events.POINTER_ENDED, x, y, time + 0.05)
+            if (touchFlags and FLAG_PRESSED != 0) host.event(nodeId, Events.PRESSED, 0.0)
+        } else return false
+        return true
+    }
+
+    override fun accessibilityOpenMenu(): Boolean {
+        if (touchFlags and FLAG_SECONDARY == 0) return false
+        host.event(nodeId, Events.SECONDARY_CLICK, width / 2.0 / host.density, height / 2.0 / host.density)
+        return true
+    }
+
     /** Who answers a long press here: this view, or the closest one around it that does (a row, for its button). */
     private fun holder(flag: Int): EffectNode? =
         generateSequence(this as android.view.View?) { it.parent as? android.view.View }

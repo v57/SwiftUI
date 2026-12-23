@@ -66,6 +66,7 @@ object Events {
     const val DRAG_MOVED = 35
     const val DROPPED = 36
     const val DRAG_ENDED = 37
+    const val ACCESSIBILITY_ACTION = 38
 }
 
 /** Environment keys (AndroidHost.setEnvironment). */

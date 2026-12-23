@@ -115,6 +115,16 @@ class ButtonNode(host: HostView, id: Int) : NodeView(host, id, KIND_BUTTON) {
 
     private var repeat: Runnable? = null
 
+    override val accessibilityClicks get() = true
+    override fun accessibilityClick(): Boolean {
+        if (enabled) host.event(nodeId, Events.PRIMARY)
+        return enabled
+    }
+    override fun onInitializeAccessibilityNodeInfo(info: android.view.accessibility.AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        info.isEnabled = enabled
+    }
+
     override fun onInterceptTouchEvent(event: MotionEvent) = true
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -162,6 +172,7 @@ class ToggleNode(host: HostView, id: Int) : NodeView(host, id, KIND_TOGGLE) {
     private var widgetStyle = -1
     private var updating = false
     private var mixed = false
+    override val accessibilityWidget get() = widget
 
     override fun applyContent(r: Reader) {
         val isOn = r.bool()
@@ -184,6 +195,7 @@ class ToggleNode(host: HostView, id: Int) : NodeView(host, id, KIND_TOGGLE) {
             }
             addView(created)
             tint(created)
+            created.contentDescription = widget?.contentDescription
             widget = created
             widgetStyle = style
         }
@@ -244,6 +256,7 @@ class TextFieldNode(host: HostView, id: Int) : NodeView(host, id, KIND_TEXT_FIEL
             return true
         }
     }
+    override val accessibilityWidget get() = field
     private var pressed: Any? = null
 
     /** What a touch is on in a live preview: a checkbox, or a block's Copy */
@@ -542,6 +555,7 @@ private fun inputType(secure: Boolean, multiline: Boolean, noAutocorrect: Boolea
 /** Slider: a native SeekBar over the value range. */
 class SliderNode(host: HostView, id: Int) : NodeView(host, id, KIND_SLIDER) {
     private val seekBar = SeekBar(context)
+    override val accessibilityWidget get() = seekBar
     private var low = 0.0
     private var high = 1.0
     private var updating = false

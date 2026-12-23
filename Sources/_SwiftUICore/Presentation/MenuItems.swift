@@ -175,6 +175,14 @@ extension _EnvironmentTransformModifier: _EnvironmentApplying {
     func _apply(to environment: inout EnvironmentValues) { transform(&environment[keyPath: keyPath]) }
 }
 
+extension ToggleStyleConfiguration.Label: _MenuLabelConvertible {
+    var _menuLabel: (String, String?) { MenuItems.title(of: content) }
+}
+
+extension LabelStyleConfiguration.Title: _MenuLabelConvertible {
+    var _menuLabel: (String, String?) { MenuItems.title(of: content) }
+}
+
 /// Tagged elements of picker content (`Text("A").tag(1)`, ForEach with tags).
 @MainActor
 func _taggedViews(_ view: any View) -> [(AnyHashable, any View)] {

@@ -129,6 +129,7 @@ class FlippedView: NSView {
     var accessibilityTarget: NSView { self }
 
     func applyAccessibility(_ properties: AccessibilityProperties?) {
+        let wasDisabled = accessibilityProperties?.isDisabled == true
         accessibilityProperties = properties
         guard let properties else { return }
         let target = accessibilityTarget
@@ -142,7 +143,9 @@ class FlippedView: NSView {
         var label = properties.label
         if label == nil, properties.children == .combine { label = combinedAccessibilityLabel(of: self) }
         if let label { target.setAccessibilityLabel(label) }
-        if let value = properties.value { target.setAccessibilityValue(value) }
+        if properties.isDisabled != wasDisabled { target.setAccessibilityEnabled(!properties.isDisabled) }
+        if let isOn = properties.isOn { target.setAccessibilityValue(NSNumber(value: isOn ? 1 : 0)) }
+        else if let value = properties.value { target.setAccessibilityValue(value) }
         if let hint = properties.hint { target.setAccessibilityHelp(hint) }
         if let identifier = properties.identifier { target.setAccessibilityIdentifier(identifier) }
         if !properties.inputLabels.isEmpty { target.setAccessibilityUserInputLabels(properties.inputLabels) }

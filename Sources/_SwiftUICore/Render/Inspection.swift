@@ -78,6 +78,10 @@ public enum _Inspection {
         case .effect(.tapTarget):
             return .element(role: "button", label: label(descendantText()), value: givenValue, leaf: true)
         default:
+            // A switch the app draws itself (`accessibilityRepresentation`).
+            if let isOn = accessibility?.isOn {
+                return .element(role: "toggle", label: label(descendantText()), value: isOn ? "on" : "off", leaf: true)
+            }
             // A tap gesture on a group, or accessibility given to a container.
             if hasPrimaryAction || traits.contains(.isButton) {
                 return .element(role: traits.contains(.isLink) ? "link" : "button", label: label(descendantText()), value: givenValue, leaf: true)

@@ -193,6 +193,35 @@ public final class AndroidBackend: RenderBackend {
         commands.string(properties.value)
         commands.string(properties.hint)
         commands.string(properties.identifier)
+        commands.i32(Int32(truncatingIfNeeded: properties.traits.rawValue))
+        commands.bool(properties.headingLevel != nil || properties.traits.contains(.isHeader))
+        let children: UInt8 = switch properties.children {
+        case nil: 0
+        case .ignore: 1
+        case .contain: 2
+        case .combine: 3
+        }
+        commands.u8(children)
+        commands.u8(properties.isOn.map { $0 ? 2 : 1 } ?? 0)
+        commands.bool(properties.isDisabled)
+        // Performed by their place in the list (AndroidHost.Event.accessibilityAction).
+        commands.i32(Int32(properties.actions.count))
+        for action in properties.actions {
+            let (kind, name): (UInt8, String?) = switch action.kind {
+            case .standard(.default): (1, nil)
+            case .standard(.escape): (2, nil)
+            case .standard(.delete): (3, "Delete")
+            case .standard(.showMenu): (4, nil)
+            case .standard(.magicTap): (0, nil)
+            case .adjust(.increment), .scroll(.bottom), .scroll(.trailing): (5, nil)
+            case .adjust(.decrement), .scroll(.top), .scroll(.leading): (6, nil)
+            case .zoom(.zoomIn): (3, "Zoom In")
+            case .zoom(.zoomOut): (3, "Zoom Out")
+            case .named(let name): (3, name)
+            }
+            commands.u8(kind)
+            commands.string(name)
+        }
     }
 
     public func didCommit() { flush() }

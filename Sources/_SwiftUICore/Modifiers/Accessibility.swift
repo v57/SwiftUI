@@ -88,6 +88,10 @@ public struct AccessibilityProperties: Equatable, @unchecked Sendable {
     public var linkedGroup: AnyHashable?
     public var labeledPair: AnyHashable?
     public var isDefaultFocus = false
+    /// A switch's or checkbox's state, for one an app draws itself (nil: not one).
+    public var isOn: Bool?
+    /// A button an app draws itself (a custom button style) that takes no taps now.
+    public var isDisabled = false
 
     public init() {}
 
@@ -299,25 +303,15 @@ extension View {
 extension View {
     /// Uses the accessibility of `representation` (title, role) instead of this view's.
     public func accessibilityRepresentation<V: View>(@ViewBuilder representation: () -> V) -> some View {
-        let view = representation()
-        var title = MenuItems.title(of: view).0
-        for item in MenuItems.items(view) {
-            switch item {
-            case let .button(itemTitle, _, _, _, _, _), let .toggle(itemTitle, _, _, _, _):
-                if title.isEmpty { title = itemTitle }
-            default: break
-            }
-        }
-        let traits: AccessibilityTraits = view is any _AccessibilityButtonLike ? .isButton : []
-        let actions: [AccessibilityActionHandler] = MenuItems.items(view).compactMap {
-            if case let .button(_, _, _, _, _, action) = $0 { return AccessibilityActionHandler(kind: .standard(.default), perform: action) }
-            return nil
-        }
-        return _accessibility { properties in
+        var represented = AccessibilityProperties()
+        _represent(representation(), in: &represented)
+        return _accessibility { [represented] properties in
             properties.children = .ignore
-            if !title.isEmpty { properties.label = title }
-            properties.addedTraits.formUnion(traits)
-            properties.actions.append(contentsOf: actions)
+            if let label = represented.label { properties.label = label }
+            if properties.value == nil { properties.value = represented.value }
+            if let isOn = represented.isOn { properties.isOn = isOn }
+            properties.addedTraits.formUnion(represented.addedTraits)
+            properties.actions.append(contentsOf: represented.actions)
         }
     }
 
@@ -331,8 +325,70 @@ extension View {
     }
 }
 
-@MainActor protocol _AccessibilityButtonLike {}
-extension Button: _AccessibilityButtonLike {}
+/// A control that says what it is to a screen reader when a view an app draws itself stands for it.
+@MainActor protocol _AccessibilityRepresentable { func _represent(in properties: inout AccessibilityProperties) }
+
+@MainActor
+func _represent(_ view: any View, in properties: inout AccessibilityProperties) {
+    if let control = view as? any _AccessibilityRepresentable { return control._represent(in: &properties) }
+    if let any = view as? AnyView { return _represent(any.storage.anyView, in: &properties) }
+    let title = MenuItems.title(of: view).0
+    if !title.isEmpty, properties.label == nil { properties.label = title }
+    if let children = view as? _ChildrenReadable {
+        for child in children._children { _represent(child, in: &properties) }
+    } else if let stack = view as? _StackContentReadable {
+        _represent(stack._stackContent, in: &properties)
+    }
+}
+
+extension AccessibilityProperties {
+    @MainActor mutating func name(after label: any View) {
+        let title = MenuItems.title(of: label).0
+        if !title.isEmpty { self.label = title }
+    }
+}
+
+extension ModifiedContent: _AccessibilityRepresentable where Content: View, Modifier: ViewModifier {
+    func _represent(in properties: inout AccessibilityProperties) { _SwiftUICore._represent(content, in: &properties) }
+}
+
+extension Button: _AccessibilityRepresentable {
+    func _represent(in properties: inout AccessibilityProperties) {
+        properties.name(after: label)
+        properties.addedTraits.insert(.isButton)
+        properties.actions.append(AccessibilityActionHandler(kind: .standard(.default), perform: action))
+    }
+}
+
+extension Toggle: _AccessibilityRepresentable {
+    func _represent(in properties: inout AccessibilityProperties) {
+        let isOn = isOn
+        properties.name(after: label)
+        properties.addedTraits.insert(.isToggle)
+        properties.isOn = isOn.wrappedValue
+        properties.actions.append(AccessibilityActionHandler(kind: .standard(.default)) { isOn.wrappedValue.toggle() })
+    }
+}
+
+extension Slider: _AccessibilityRepresentable {
+    func _represent(in properties: inout AccessibilityProperties) {
+        let value = value, range = range, step = step ?? (range.upperBound - range.lowerBound) / 10
+        if let label { properties.name(after: label) }
+        properties.value = (Double(Int(value.wrappedValue * 100)) / 100).formatted()
+        properties.actions += [
+            AccessibilityActionHandler(kind: .adjust(.increment)) { value.wrappedValue = min(value.wrappedValue + step, range.upperBound) },
+            AccessibilityActionHandler(kind: .adjust(.decrement)) { value.wrappedValue = max(value.wrappedValue - step, range.lowerBound) },
+        ]
+    }
+}
+
+extension Stepper: _AccessibilityRepresentable {
+    func _represent(in properties: inout AccessibilityProperties) {
+        properties.name(after: label)
+        if let onIncrement { properties.actions.append(AccessibilityActionHandler(kind: .adjust(.increment), perform: onIncrement)) }
+        if let onDecrement { properties.actions.append(AccessibilityActionHandler(kind: .adjust(.decrement), perform: onDecrement)) }
+    }
+}
 
 /// Texts (and labels) of a view tree, for synthesized accessibility children.
 @MainActor

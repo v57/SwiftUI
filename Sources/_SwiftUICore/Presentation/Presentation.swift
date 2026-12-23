@@ -185,7 +185,7 @@ struct _PresentationLayer: View {
                             entry: entry,
                             anchor: entry.kind == .popover || entry.kind == .menu
                                 ? entry.deferredAnchor.map { $0.value } ?? entry.anchor?.value : nil,
-                            isCovered: entry.kind != .windowCover && registry.entries.value.last?.kind == .windowCover)
+                            isCovered: registry.entries.value.last !== entry)
                     }
                     return _PresentationChrome._makeView(view: _GraphValue(chrome), inputs: inputs)
                 }))
@@ -237,11 +237,11 @@ extension _PresentationContent: _GraphComparable {
 struct _PresentationChrome: View {
     let entry: PresentationEntry
     let anchor: CGRect?
-    /// Under a `_windowCover`: a screen reader doesn't read it either.
+    /// Under another presentation: a screen reader doesn't read it.
     var isCovered = false
 
     var body: some View {
-        chrome.accessibilityHidden(isCovered)
+        chrome.accessibilityHidden(isCovered).accessibilityAddTraits(.isModal)
     }
 
     @ViewBuilder private var chrome: some View {

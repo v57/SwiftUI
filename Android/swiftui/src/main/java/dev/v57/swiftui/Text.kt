@@ -265,13 +265,14 @@ class TextNode(host: HostView, id: Int) : NodeView(host, id, KIND_TEXT) {
     override fun applyContent(r: Reader) {
         spec = TextSpec.read(r, host.density)
         layout = null
-        contentDescription = spec?.text
         invalidate()
     }
 
     override fun frameSizeChanged() {
         layout = null
     }
+
+    override val accessibilityWords: CharSequence? get() = spec?.text
 
     override fun describe() = " \"${spec?.text}\""
 

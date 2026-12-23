@@ -198,8 +198,9 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
                 OP_ACCESSIBILITY -> {
                     val id = r.i32()
                     val hidden = r.bool()
-                    val label = r.string(); val value = r.string(); r.string(); val identifier = r.string()
-                    views[id]?.applyAccessibility(hidden, label, value, identifier)
+                    val label = r.string(); val value = r.string(); val hint = r.string(); val identifier = r.string()
+                    val access = Access(label, value, hint, r.i32(), r.bool(), r.u8(), r.u8(), r.bool(), List(r.i32()) { Access.Action(r.u8(), r.string()) })
+                    views[id]?.applyAccessibility(hidden, access, identifier)
                 }
                 else -> error("Unknown render command $op")
             }

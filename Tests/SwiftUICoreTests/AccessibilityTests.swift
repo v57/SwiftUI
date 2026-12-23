@@ -55,4 +55,44 @@ struct AccessibilityTests {
         #expect(represented.accessibility?.traits.contains(.isButton) == true)
         #expect(host.view(withText: "secret")?.accessibility?.isHidden == true)
     }
+
+    /// A button of an icon alone still says what it does, and a control answers to the label beside it.
+    @Test func labelsNameWhatShowsNoText() throws {
+        let host = TestHost(VStack {
+            Button {} label: { Label("Pull 3 commits", systemImage: "arrow.down").labelStyle(.iconOnly) }
+            Button {} label: { Image(systemName: "arrow.up") }.help("Push")
+            Toggle("Wi-Fi", isOn: .constant(true)).toggleStyle(.switch)
+        })
+        let names = host.allViews.compactMap { $0.accessibility?.label }
+        #expect(names.contains("Pull 3 commits") && names.contains("Wi-Fi"))
+        #expect(host.allViews.contains { $0.accessibility?.hint == "Push" })
+    }
+
+    /// Controls an app draws itself say what they stand for, with their state, and do it.
+    @Test func representedControls() throws {
+        struct DrawnSwitch: ToggleStyle {
+            func makeBody(configuration: Configuration) -> some View {
+                Color.red.frame(width: 10, height: 10)
+                    .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label }.toggleStyle(.switch) }
+            }
+        }
+        struct Screen: View {
+            @State var isOn = false
+            @State var volume = 0.5
+            var body: some View {
+                Toggle("Wi-Fi", isOn: $isOn).toggleStyle(DrawnSwitch())
+                Color.blue.frame(width: 10, height: 10).accessibilityRepresentation { Slider(value: $volume, in: 0...1) { Text("Volume") } }
+                    .accessibilityValue("\(Int((volume * 100).rounded()))%")
+            }
+        }
+        let host = TestHost(VStack { Screen() })
+        func element(_ label: String) throws -> AccessibilityProperties {
+            try #require(host.allViews.compactMap(\.accessibility).first { $0.label == label })
+        }
+        #expect(try element("Wi-Fi").isOn == false && element("Wi-Fi").traits.contains(.isToggle))
+        try element("Wi-Fi").actions.first { $0.kind == .standard(.default) }?.perform()
+        try element("Volume").actions.first { $0.kind == .adjust(.increment) }?.perform()
+        host.flush()
+        #expect(try element("Wi-Fi").isOn == true && element("Volume").value == "60%")
+    }
 }

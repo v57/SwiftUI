@@ -166,6 +166,7 @@ final class AndroidHost {
         case hover = 24, hoverLocation
         case setSelection = 30, fileDialog, scrollRest
         case dragStarted, dragEntered, dragMoved, dropped, dragEnded
+        case accessibilityAction
     }
 
     func handle(node id: Int32, type: Int32, a: Double, b: Double, c: Double, text: String?) {
@@ -211,6 +212,9 @@ final class AndroidHost {
             func channel(_ shift: UInt32) -> Float { Float((argb >> shift) & 0xFF) / 255 }
             actions.setColor?(Color.Resolved(red: channel(16), green: channel(8), blue: channel(0), opacity: channel(24)))
         case .fileDialog, .dragStarted, .dragEntered, .dragMoved, .dropped, .dragEnded: break // Handled above.
+        case .accessibilityAction:
+            let handlers = node.accessibility?.actions ?? []
+            if handlers.indices.contains(Int(a)) { handlers[Int(a)].perform() }
         case .setSelection: actions.setSelection?(Int(a)..<(Int(a) + Int(b)))
         case .hover:
             actions.hover?(a != 0)

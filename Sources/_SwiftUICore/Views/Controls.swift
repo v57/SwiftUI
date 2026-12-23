@@ -159,6 +159,7 @@ struct _PressableButton<S: ButtonStyle>: View {
                 action()
                 dismissAfterAction?()
             }))
+            ._accessibility { [isEnabled] in $0.isDisabled = !isEnabled }
     }
 }
 
@@ -565,21 +566,21 @@ public struct Toggle<Label: View>: View {
         } else if isInForm && (kind == .switch || kind == .automatic) {
             // Grouped form row: a mini switch trailing.
             if labelsHidden {
-                _ToggleControl(isOn: isOn).environment(\.toggleStyle, .switch).controlSize(.mini)
+                _ToggleControl(isOn: isOn)._named(after: label).environment(\.toggleStyle, .switch).controlSize(.mini)
             } else {
                 _FormLabeledRow { label } control: {
-                    _ToggleControl(isOn: isOn).environment(\.toggleStyle, .switch).controlSize(.mini)
+                    _ToggleControl(isOn: isOn)._named(after: label).environment(\.toggleStyle, .switch).controlSize(.mini)
                 }
             }
         } else if kind == .switch {
             // Outside forms a switch hugs its label (measured on macOS SwiftUI).
             HStack(spacing: 8) {
                 if !labelsHidden { label }
-                _ToggleControl(isOn: isOn)
+                _ToggleControl(isOn: isOn)._named(after: label)
             }
         } else {
             HStack(spacing: controlSize == .small || controlSize == .mini ? 4 : 5) {
-                _ToggleControl(isOn: isOn, isMixed: isMixed?() ?? false)
+                _ToggleControl(isOn: isOn, isMixed: isMixed?() ?? false)._named(after: label)
                 if !labelsHidden { label.font(font ?? Font.controlFont(controlSize)) }
             }
         }
@@ -1267,7 +1268,7 @@ public struct Slider<Label: View>: View {
             _FormLabeledRow { label } control: {
                 HStack(spacing: 6) {
                     if let minimumLabel { minimumLabel }
-                    _SliderControl(value: value, range: range, step: step, onEditingChanged: onEditingChanged)
+                    _SliderControl(value: value, range: range, step: step, onEditingChanged: onEditingChanged)._named(after: label)
                     if let maximumLabel { maximumLabel }
                 }
             }
@@ -1275,7 +1276,7 @@ public struct Slider<Label: View>: View {
             HStack(spacing: 6) {
                 if let label, !labelsHidden { label }
                 if let minimumLabel { minimumLabel }
-                _SliderControl(value: value, range: range, step: step, onEditingChanged: onEditingChanged)
+                _SliderControl(value: value, range: range, step: step, onEditingChanged: onEditingChanged)._named(after: label)
                 if let maximumLabel { maximumLabel }
             }
         }

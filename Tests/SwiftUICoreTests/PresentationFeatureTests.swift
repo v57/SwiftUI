@@ -163,7 +163,8 @@ struct PresentationFeatureTests {
         #expect(isHidden("base") && isHidden("first") && isHidden("second") && !isHidden("locked"))
         model.locked = false
         host.flush()
-        #expect(!host.texts.contains("locked") && !host.graph.isCovered && !isHidden("first") && !isHidden("base"))
+        #expect(!host.texts.contains("locked") && !host.graph.isCovered && !isHidden("second") && !isHidden("base"))
+        #expect(isHidden("first"))  // under the second sheet
     }
 
     /// A menu opened in a sheet with toolbar actions (a picker in a form) picks its option: the presentation layer
