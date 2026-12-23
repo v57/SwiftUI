@@ -20,5 +20,5 @@ for arg in "$@"; do
   esac
 done
 "$LLD" "$ICU" "${args[@]}" --gc-sections -z nostart-stop-gc --icf=all -O2 --pack-dyn-relocs=android+relr \
-  --use-android-relr-tags --wrap=CFURLCreateWithFileSystemPathRelativeToBase --undefined-version -z defs \
+  --use-android-relr-tags --wrap=CFURLCreateWithFileSystemPathRelativeToBase --wrap=CFURLSession_multi_setopt_sf --undefined-version -z defs \
   "--version-script=$HERE/../scripts/exports.map" -lssl -lcrypto -lz -lc++_static -lc++abi
