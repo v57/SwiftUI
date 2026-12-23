@@ -391,10 +391,11 @@ public final class Attribute<Value>: AnyAttribute {
     private enum Comparison {
         case given(Comparator)
         /// `GraphComparison.isIdentical`, resolved once per type.
-        case identical(GraphComparison.RawComparator)
+        case identical(GraphComparison.SharedComparator)
 
+        // Written out: a closure that goes through `map` or `??` comes back wrapped in another, allocated each time.
         @MainActor init(_ given: Comparator?) {
-            self = given.map(Comparison.given) ?? .identical(GraphComparison.mainActorComparator(for: Value.self))
+            if let given { self = .given(given) } else { self = .identical(GraphComparison.mainActorComparator(for: Value.self)) }
         }
     }
 
@@ -505,7 +506,7 @@ public final class Attribute<Value>: AnyAttribute {
         switch comparison {
         case .given(let isEqual): return isEqual(lhs, rhs)
         case .identical(let isIdentical):
-            return withUnsafePointer(to: lhs) { l in withUnsafePointer(to: rhs) { r in isIdentical(l, r) } }
+            return withUnsafePointer(to: lhs) { l in withUnsafePointer(to: rhs) { r in isIdentical.compare(l, r) } }
         }
     }
 

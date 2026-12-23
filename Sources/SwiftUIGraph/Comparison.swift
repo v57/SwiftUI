@@ -44,15 +44,22 @@ public enum GraphComparison {
     /// The comparator for `type`, from a cache only the main actor uses (no lock): attributes
     /// resolve theirs once, when they are created.
     @MainActor
-    public static func mainActorComparator(for type: Any.Type) -> RawComparator {
+    public static func mainActorComparator(for type: Any.Type) -> SharedComparator {
         let key = ObjectIdentifier(type)
         if let cached = mainActorCache[key] { return cached }
-        let made = comparator(for: type)
+        let made = SharedComparator(comparator(for: type))
         mainActorCache[key] = made
         return made
     }
 
-    @MainActor private static var mainActorCache: [ObjectIdentifier: RawComparator] = [:]
+    @MainActor private static var mainActorCache: [ObjectIdentifier: SharedComparator] = [:]
+
+    /// One type's comparator, for every attribute of that type. An object: a closure read out of a dictionary is wrapped in
+    /// a new one each time.
+    public final class SharedComparator: Sendable {
+        let compare: RawComparator
+        init(_ compare: @escaping RawComparator) { self.compare = compare }
+    }
 
     public static func never<T>(_: T, _: T) -> Bool { false }
 
