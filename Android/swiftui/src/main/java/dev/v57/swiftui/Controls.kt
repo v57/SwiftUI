@@ -324,6 +324,8 @@ class TextFieldNode(host: HostView, id: Int) : NodeView(host, id, KIND_TEXT_FIEL
      */
     private var typing = false
     private var wantsFocus = false
+    /** A text field of several lines (`axis: .vertical`) */
+    private var grows = false
     private var configured = -1
     private var styled = -2
     private val defaultBackground = field.background
@@ -341,11 +343,14 @@ class TextFieldNode(host: HostView, id: Int) : NodeView(host, id, KIND_TEXT_FIEL
                 reportSelection(min(field.selectionStart, field.selectionEnd), max(field.selectionStart, field.selectionEnd))
             }
         })
-        field.setOnEditorActionListener { _, action, _ ->
-            if (action == EditorInfo.IME_ACTION_DONE || action == EditorInfo.IME_NULL) {
-                host.event(nodeId, Events.SUBMIT)
-                false
-            } else false
+        field.setOnEditorActionListener { _, action, key ->
+            when {
+                action != EditorInfo.IME_ACTION_DONE && action != EditorInfo.IME_NULL -> false
+                // A keyboard's Return in a field that grows submits it, as on the Mac; with Shift it starts a line, as the
+                // on-screen keyboard's does.
+                grows -> key?.isShiftPressed != true && host.event(nodeId, Events.SUBMIT).let { true }
+                else -> host.event(nodeId, Events.SUBMIT).let { false }
+            }
         }
         field.onFocusChangeListener = View.OnFocusChangeListener { _, focused ->
             showSource()
@@ -397,6 +402,7 @@ class TextFieldNode(host: HostView, id: Int) : NodeView(host, id, KIND_TEXT_FIEL
         val enabled = flags and 1 != 0
         val secure = flags and 2 != 0
         val multiline = flags and 4 != 0 || flags and 32 != 0
+        grows = flags and 32 != 0 && flags and 4 == 0
         val focus = flags and 8 != 0
         val noAutocorrect = flags and 16 != 0
 
