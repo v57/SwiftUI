@@ -119,6 +119,7 @@ extension Environment {
 }
 
 extension Environment: _DynamicPropertyInstallable {
+    static var _holdsState: Bool { false }
     mutating func _install(slot: inout AnyObject?, context: DynamicPropertyContext) {
         if let storage = slot as? EnvironmentStorage<Value> {
             content = .installed(storage)

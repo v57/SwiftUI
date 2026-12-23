@@ -31,15 +31,107 @@ public struct ViewListID: Hashable, CustomStringConvertible {
 
 /// Factory for one unary view of a list. The closure receives placement (geometry, render parent,
 /// subgraph) from the container and merges it with the list-level context it captured.
+///
+/// An element can be deferred: what makes it (a `ForEach` element's attributes) runs when something first asks for it. A
+/// lazy container asks for the elements it shows, so a list costs an identity per element, not a graph for each.
 public struct ViewListElement {
-    var make: @MainActor (_ViewInputs) -> _ViewOutputs
-    /// Per-element values set by trait modifiers in a list context (`.tag`, grid cell spans, ...).
-    var traits = ViewTraits()
+    private enum Storage {
+        case made(ViewTraits, @MainActor (_ViewInputs) -> _ViewOutputs)
+        case deferred(DeferredViewListElement)
+    }
+    private var storage: Storage
 
     init(traits: ViewTraits = ViewTraits(), make: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) {
-        self.make = make
-        self.traits = traits
+        storage = .made(traits, make)
     }
+
+    init(_ deferred: DeferredViewListElement) { storage = .deferred(deferred) }
+
+    var deferred: DeferredViewListElement? {
+        if case .deferred(let deferred) = storage { return deferred }
+        return nil
+    }
+
+    private var made: (ViewTraits, @MainActor (_ViewInputs) -> _ViewOutputs) {
+        switch storage {
+        case .made(let traits, let make): return (traits, make)
+        case .deferred(let deferred): return _onMainActor { deferred.element.made }
+        }
+    }
+
+    @MainActor var make: @MainActor (_ViewInputs) -> _ViewOutputs {
+        get {
+            guard case .deferred(let deferred) = storage else { return made.1 }
+            return { inputs in
+                deferred.use(until: inputs.subgraph)
+                return deferred.element.make(inputs)
+            }
+        }
+        set { storage = .made(made.0, newValue) }
+    }
+
+    /// Per-element values set by trait modifiers in a list context (`.tag`, grid cell spans, ...).
+    var traits: ViewTraits {
+        get { made.0 }
+        set { storage = .made(newValue, made.1) }
+    }
+
+    /// The element with `wrap` around it; a deferred one stays deferred.
+    @MainActor
+    func mapped(_ wrap: @escaping @MainActor (ViewListElement) -> ViewListElement) -> ViewListElement {
+        guard let deferred else { return wrap(self) }
+        // What wraps it may keep what it made: it can't be made again from the start.
+        deferred.isKept = true
+        return ViewListElement(WrappedViewListElement(deferred, wrap))
+    }
+}
+
+/// An element of a list made when it is first asked for (see `ViewListElement`). A long list has one for every element, so
+/// it is one small object: subclasses make the element.
+@MainActor
+class DeferredViewListElement {
+    private var built: ViewListElement?
+    /// Never let go once made.
+    final var isKept = false
+    private var uses: Int32 = 0
+
+    final var isInUse: Bool { uses > 0 }
+
+    func build() -> ViewListElement { fatalError("DeferredViewListElement is abstract") }
+
+    /// The last view made from it is gone.
+    func rest() {}
+
+    final var element: ViewListElement {
+        if let built { return built }
+        // Whoever asks doesn't depend on what the element reads as it's made.
+        let element = AnyAttribute.withoutDependencies { build() }
+        built = element
+        return element
+    }
+
+    fileprivate final func use(until subgraph: Subgraph) {
+        uses += 1
+        subgraph.onDestroy { [self] in
+            uses -= 1
+            if uses == 0 { rest() }
+        }
+    }
+
+    /// Made anew when next asked for.
+    final func letGo() { built = nil }
+}
+
+private final class WrappedViewListElement: DeferredViewListElement {
+    private let base: DeferredViewListElement
+    private let wrap: @MainActor (ViewListElement) -> ViewListElement
+
+    init(_ base: DeferredViewListElement, _ wrap: @escaping @MainActor (ViewListElement) -> ViewListElement) {
+        self.base = base
+        self.wrap = wrap
+    }
+
+    override func build() -> ViewListElement { wrap(base.element) }
 }
 
 /// Type-keyed trait values (each an attribute so they can change without restructuring).
@@ -125,7 +217,7 @@ public struct ViewList {
         var mapped = ViewList(nodes: nodes.map { node in
             switch node {
             case .element(let element):
-                return .element(wrap(element))
+                return .element(element.mapped(wrap))
             case .nested(let component, let list):
                 return .nested(component, list.mapElements(in: subgraph, wrap))
             case .dynamic(let component, let attribute):

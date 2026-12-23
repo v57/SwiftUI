@@ -703,7 +703,8 @@ struct _ListRows<Content: View>: View {
         let hasOutline = Attribute<Bool>(inputs.subgraph, isEqual: { $0 == $1 }) {
             var flat: [(ViewListID, ViewListElement)] = []
             list.flatten(into: &flat)
-            return flat.contains { $0.1.traits[OutlineDisclosureTraitKey.self] != nil }
+            // A disclosure row is never deferred: it makes a list of its own (its label and rows).
+            return flat.contains { $0.1.deferred == nil && $0.1.traits[OutlineDisclosureTraitKey.self] != nil }
         }
         let chromed = list.listRows(in: inputs.subgraph, environment: inputs.environment, hasOutline: hasOutline)
         // Lists are lazy: only rows near the visible area are built.

@@ -18,6 +18,8 @@ public final class Subgraph {
     @exclusivity(unchecked) private var attributes: [AnyAttribute] = []
     @exclusivity(unchecked) private var cleanups: [() -> Void] = []
     @exclusivity(unchecked) public private(set) var isValid = true
+    /// A view made in it has dynamic properties (`@State`…), which would be lost if it were destroyed and made again.
+    @exclusivity(unchecked) public var holdsState = false
 
     public init(graph: AttributeGraph) {
         self.graph = graph

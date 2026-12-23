@@ -282,6 +282,35 @@ extension ForEach: View where Content: View {
         let state = ForEachState<Data, ID>()
         let parent = inputs.subgraph
         let inputs = inputs.with(path: "ForEach")
+        /// An element's list, its attributes in `subgraph`.
+        func build(_ id: ID, _ subgraph: Subgraph) -> ViewList {
+            let item = Attribute<Content>(subgraph)
+            item.setLabel("ForEach item \(id)")
+            item.setRule { [unowned item] in
+                let forEach = view.attribute.value
+                let data = forEach.data
+                // The index is the list's last pass: an item can update before the list does, from data that
+                // changed under it (fewer elements), so the position is checked and looked up again if stale.
+                var position = state.index[id]
+                if let stale = position, !(stale >= data.startIndex && stale < data.endIndex && forEach.identify(data[stale]) == id) {
+                    position = data.firstIndex { forEach.identify($0) == id }
+                }
+                guard let position else { return item.peekValue! }
+                return observingChanges(invalidating: item) { forEach.content(data[position]) }
+            }
+            let content = Content._makeViewList(view: _GraphValue(item), inputs: inputs.with(subgraph: subgraph).with(path: "#\(id)")).list
+            // ForEach tags its elements with their id unless they carry an explicit tag.
+            let tag = Attribute<AnyHashable?>(subgraph, value: AnyHashable(id))
+            return content.mapElements(in: subgraph) { element in
+                guard element.traits[TagTraitKey.self] == nil else { return element }
+                var copy = element
+                copy.traits[TagTraitKey.self] = tag
+                return copy
+            }
+        }
+        let source = ForEachElementSource(parent: parent, build: build)
+        // The elements know what makes them, which knows the state they're in.
+        parent.onDestroy { state.letGoOfAll() }
         let attribute = Attribute<ViewList>(inputs.subgraph, isEqual: ViewList.isStructurallyEqual) {
             let forEach = view.attribute.value
             var ids: [ID] = []
@@ -299,41 +328,27 @@ extension ForEach: View where Content: View {
             state.index = index
             AnyAttribute.withoutDependencies {
                 for id in ids where state.elements[id] == nil {
+                    // Every element's content has the same type, and with it the same static list: once one is known to
+                    // be a single view, the others are made when a container asks for them.
+                    if state.isSingle == true {
+                        state.elements[id] = ForEachElement(id: id, source: source, state: state)
+                        continue
+                    }
                     let subgraph = parent.makeChild()
-                    let item = Attribute<Content>(subgraph)
-                    item.setLabel("ForEach item \(id)")
-                    item.setRule { [unowned item] in
-                        let forEach = view.attribute.value
-                        let data = forEach.data
-                        // The index is the list's last pass: an item can update before the list does, from data that
-                        // changed under it (fewer elements), so the position is checked and looked up again if stale.
-                        var position = state.index[id]
-                        if let stale = position, !(stale >= data.startIndex && stale < data.endIndex && forEach.identify(data[stale]) == id) {
-                            position = data.firstIndex { forEach.identify($0) == id }
-                        }
-                        guard let position else { return item.peekValue! }
-                        return observingChanges(invalidating: item) { forEach.content(data[position]) }
-                    }
-                    let content = Content._makeViewList(view: _GraphValue(item), inputs: inputs.with(subgraph: subgraph).with(path: "#\(id)")).list
-                    // ForEach tags its elements with their id unless they carry an explicit tag.
-                    let tag = Attribute<AnyHashable?>(subgraph, value: AnyHashable(id))
-                    let list = content.mapElements(in: subgraph) { element in
-                        guard element.traits[TagTraitKey.self] == nil else { return element }
-                        var copy = element
-                        copy.traits[TagTraitKey.self] = tag
-                        return copy
-                    }
-                    state.elements[id] = (subgraph, list)
+                    let list = build(id, subgraph)
+                    if state.isSingle == nil { state.isSingle = list.staticSingleElement != nil }
+                    state.elements[id] = ForEachElement(id: id, source: source, state: state, subgraph: subgraph, list: list)
                 }
                 if state.elements.count != ids.count {
                     let live = Set(ids)
                     for (id, element) in state.elements where !live.contains(id) {
-                        element.subgraph.destroy()
+                        element.subgraph?.destroy()
+                        element.isRemoved = true
                         state.elements[id] = nil
                     }
                 }
             }
-            return ViewList(nodes: ids.map { .nested(.explicit(AnyHashable($0)), state.elements[$0]!.list) })
+            return ViewList(nodes: state.nodes(ids))
         }
         attribute.setLabel("ForEach \(inputs.path)")
         return _ViewListOutputs(list: ViewList(nodes: [.dynamic(nil, attribute)]))
@@ -355,5 +370,88 @@ extension ForEach where Data == Range<Int>, ID == Int, Content: View {
 @MainActor
 private final class ForEachState<Data: RandomAccessCollection, ID: Hashable> {
     var index: [ID: Data.Index] = [:]
-    var elements: [ID: (subgraph: Subgraph, list: ViewList)] = [:]
+    var elements: [ID: ForEachElement<Data, ID>] = [:]
+    /// Whether an element's content is one static view; nil until the first is made.
+    var isSingle: Bool?
+    /// Made elements a lazy container let go of, the oldest first: the last ones are kept for scrolling back.
+    private var idle: [ForEachElement<Data, ID>] = []
+    private static var idleLimit: Int { 128 }
+    private var nodeIDs: [ID] = []
+    private var nodes: [ViewList.Node] = []
+
+    /// The elements in order; what a list that only grew already had is kept.
+    func nodes(_ ids: [ID]) -> [ViewList.Node] {
+        let kept = ids.starts(with: nodeIDs) ? nodeIDs.count : 0
+        if kept == 0 { nodes.removeAll(keepingCapacity: true) }
+        nodes.reserveCapacity(ids.count)
+        for id in ids[kept...] { nodes.append(.nested(.explicit(AnyHashable(id)), elements[id]!.list)) }
+        nodeIDs = ids
+        return nodes
+    }
+
+    func letGoOfAll() {
+        elements = [:]
+        nodes = []
+        nodeIDs = []
+        idle = []
+    }
+
+    /// The element's views are gone. Beyond the last few such elements their attributes go too, unless they hold state.
+    func rest(_ element: ForEachElement<Data, ID>) {
+        guard element.mayLetGo, element.subgraph?.holdsState == false else { return }
+        idle.append(element)
+        guard idle.count > Self.idleLimit * 2 else { return }
+        for element in idle.prefix(Self.idleLimit) where element.mayLetGo {
+            element.subgraph?.destroy()
+            element.subgraph = nil
+            element.letGo()
+        }
+        idle.removeFirst(Self.idleLimit)
+    }
+}
+
+/// What makes a `ForEach`'s elements, shared by all of them.
+@MainActor
+private final class ForEachElementSource<ID> {
+    let parent: Subgraph
+    let build: @MainActor (ID, Subgraph) -> ViewList
+
+    init(parent: Subgraph, build: @escaping @MainActor (ID, Subgraph) -> ViewList) {
+        self.parent = parent
+        self.build = build
+    }
+}
+
+private final class ForEachElement<Data: RandomAccessCollection, ID: Hashable>: DeferredViewListElement {
+    private let id: ID
+    private let source: ForEachElementSource<ID>
+    private weak var state: ForEachState<Data, ID>?
+    /// nil while a deferred element isn't made
+    var subgraph: Subgraph?
+    /// Made at once (not deferred)
+    private let made: ViewList?
+    /// No longer in the data
+    var isRemoved = false
+
+    init(id: ID, source: ForEachElementSource<ID>, state: ForEachState<Data, ID>, subgraph: Subgraph? = nil, list: ViewList? = nil) {
+        self.id = id
+        self.source = source
+        self.state = state
+        self.subgraph = subgraph
+        self.made = list
+    }
+
+    var list: ViewList { made ?? ViewList(element: ViewListElement(self)) }
+
+    var mayLetGo: Bool { !isRemoved && !isInUse && !isKept }
+
+    override func build() -> ViewListElement {
+        let subgraph = source.parent.makeChild()
+        // A container still holding a list from before the element went: what it makes is gone from the start.
+        if isRemoved { subgraph.destroy() } else { self.subgraph = subgraph }
+        let list = source.build(id, subgraph)
+        return list.staticSingleElement ?? ViewListElement { $0.makeUnary(list: list) }
+    }
+
+    override func rest() { state?.rest(self) }
 }

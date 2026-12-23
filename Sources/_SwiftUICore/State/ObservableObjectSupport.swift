@@ -47,6 +47,7 @@ public struct ObservedObject<ObjectType: ObservableObject>: DynamicProperty {
 }
 
 extension ObservedObject: _DynamicPropertyInstallable {
+    static var _holdsState: Bool { false }
     mutating func _install(slot: inout AnyObject?, context: DynamicPropertyContext) {
         let subscription = (slot as? ObjectSubscription) ?? ObjectSubscription()
         slot = subscription
@@ -150,6 +151,7 @@ final class EnvironmentObjectStorage<ObjectType: ObservableObject> {
 }
 
 extension EnvironmentObject: _DynamicPropertyInstallable {
+    static var _holdsState: Bool { false }
     mutating func _install(slot: inout AnyObject?, context: DynamicPropertyContext) {
         let storage: EnvironmentObjectStorage<ObjectType>
         if let existing = slot as? EnvironmentObjectStorage<ObjectType> {

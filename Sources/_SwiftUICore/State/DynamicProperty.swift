@@ -20,6 +20,12 @@ extension DynamicProperty {
 @MainActor
 protocol _DynamicPropertyInstallable: DynamicProperty {
     mutating func _install(slot: inout AnyObject?, context: DynamicPropertyContext)
+    /// Whether its slot keeps something of the view's own (`@State`), not only what it reads elsewhere (`@Environment`).
+    static var _holdsState: Bool { get }
+}
+
+extension _DynamicPropertyInstallable {
+    static var _holdsState: Bool { true }
 }
 
 /// Per-view context shared by all dynamic properties of a view.
@@ -75,6 +81,13 @@ final class DynamicPropertyBuffer {
     }
 
     var isEmpty: Bool { entries.isEmpty }
+
+    var holdsState: Bool {
+        entries.contains {
+            if case .install(let type, _, _) = $0 { return type._holdsState }
+            return false
+        }
+    }
 
     private static let installables = ConformanceIndex((any _DynamicPropertyInstallable).self)
     private static let dynamicProperties = ConformanceIndex((any DynamicProperty).self)

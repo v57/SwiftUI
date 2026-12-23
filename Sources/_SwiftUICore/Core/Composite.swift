@@ -22,6 +22,7 @@ func makeBodyAttribute<V, Body>(
 ) -> Attribute<Body> {
     let context = DynamicPropertyContext(host: inputs.host, subgraph: inputs.subgraph, environment: inputs.environment, path: path)
     let buffer = DynamicPropertyBuffer(for: V.self)
+    if buffer.holdsState { inputs.subgraph.holdsState = true }
     let view = animatedIfNeeded(view, host: inputs.host, scope: inputs.animationScope, subgraph: inputs.subgraph)
     let attribute = Attribute<Body>(inputs.subgraph)
     attribute.setLabel("body \(path)")
