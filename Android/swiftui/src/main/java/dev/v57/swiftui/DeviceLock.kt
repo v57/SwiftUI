@@ -23,8 +23,12 @@ internal object DeviceLock {
         }
     }
 
-    /** SWIFTUI_DEVICE_LOCK (biometrics, code) tries the apps' locks out on a device without one: nothing opens them. */
-    private val pretended = android.system.Os.getenv("SWIFTUI_DEVICE_LOCK")
+    /**
+     * SWIFTUI_DEVICE_LOCK (biometrics, code) tries the apps' locks out on a device without one: nothing opens them,
+     * unless it ends in "-opens", which answers as the right finger would. A release build reads no such variables.
+     */
+    private val pretended = android.system.Os.getenv("SWIFTUI_DEVICE_LOCK")?.removeSuffix("-opens")
+    private val opens = android.system.Os.getenv("SWIFTUI_DEVICE_LOCK")?.endsWith("-opens") == true
 
     private fun kind(): String = when {
         pretended != null -> pretended
@@ -37,6 +41,10 @@ internal object DeviceLock {
     private fun authenticate(listener: Int, title: String, reason: String) {
         val activity = Activities.current
         if (activity == null || pretended == null && !keyguard.isDeviceSecure) return SystemServices.emit(listener, "0", "unavailable")
+        if (opens) {
+            SystemServices.main.postDelayed({ SystemServices.emit(listener, "1") }, 800)
+            return
+        }
         if (Build.VERSION.SDK_INT < 30) {
             // The prompt with both came with Android 11.
             @Suppress("DEPRECATION")
