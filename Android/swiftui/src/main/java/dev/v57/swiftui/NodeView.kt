@@ -255,9 +255,9 @@ abstract class NodeView(val host: HostView, val nodeId: Int, val kind: Int) : Vi
     /** What the view itself shows as words. */
     protected open val accessibilityWords: CharSequence? get() = null
 
-    /** What a screen reader calls the view: the app's name for it, else its words. */
+    /** What a screen reader calls the view: the app's name for it, else its words; a value goes after what it is of. */
     private fun accessibilityName(): CharSequence? {
-        val name = access?.label ?: accessibilityWords
+        val name = access?.label ?: accessibilityWords ?: if (access?.value != null && accessibilityWidget == null) childrenWords() else null
         val value = access?.value ?: return name
         return if (name.isNullOrEmpty()) value else "$name, $value"
     }
@@ -267,6 +267,36 @@ abstract class NodeView(val host: HostView, val nodeId: Int, val kind: Int) : Vi
         Access.IGNORE, Access.COMBINE -> true
         Access.CONTAIN -> false
         else -> takesClicks && !hasOtherControls(this)
+    }
+
+    /** What takes taps inside a combined element: it does what the first does, the others are its actions, as on iOS. */
+    private fun combinedControls(): List<NodeView> {
+        if (access?.children != Access.COMBINE) return emptyList()
+        val controls = ArrayList<NodeView>()
+        fun visit(view: ViewGroup) {
+            for (index in 0 until view.childCount) {
+                val child = view.getChildAt(index) as? NodeView ?: continue
+                if (child.importantForAccessibility == IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS || child.alpha == 0f) continue
+                if (child.takesClicks || child.accessibilityWidget != null) {
+                    // One as large as this is this.
+                    if (!takesClicks || child.frameWidth != frameWidth || child.frameHeight != frameHeight) controls += child
+                } else visit(child)
+            }
+        }
+        visit(this)
+        return controls
+    }
+
+    /** Whose menu a long press here opens: its own or the row's around it, which leaves it to the button inside. */
+    private fun menuOwner(): NodeView? = when {
+        takesClicks || accessibilityMenu && !contains(this) { it.takesClicks } ->
+            generateSequence(this as View?) { it.parent as? View }.firstOrNull { it is NodeView && it.accessibilityMenu } as NodeView?
+        else -> null
+    }
+
+    private fun contains(view: ViewGroup, matches: (NodeView) -> Boolean): Boolean = (0 until view.childCount).any {
+        val child = view.getChildAt(it)
+        child is NodeView && (matches(child) || contains(child, matches))
     }
 
     private val takesClicks get() = accessibilityClicks || access?.has(Access.CLICK) == true
@@ -333,24 +363,29 @@ abstract class NodeView(val host: HostView, val nodeId: Int, val kind: Int) : Vi
         // As one element, in the words of what's inside; a control without any answers to its hint.
         if (name.isNullOrEmpty() && access?.children != Access.IGNORE && (takesClicks || speaksForChildren())) name = childrenWords().ifEmpty { access?.hint }
         info.contentDescription = name
-        if (access?.isDisabled == true) info.isEnabled = false
+        val controls = combinedControls()
+        val main = if (takesClicks) null else controls.firstOrNull()
+        if (main != null && main.access?.isDisabled != true) {
+            info.isClickable = true
+            info.addAction(AccessibilityAction.ACTION_CLICK)
+        }
+        if (main != null && access?.state == 0) main.addState(info)
+        for ((index, control) in (if (main != null) controls.drop(1) else controls).withIndex()) {
+            if (index < 16) info.addAction(AccessibilityAction(actionIDs[16 + index], control.spokenName().ifEmpty { "Action" }))
+        }
+        if (access?.isDisabled == true || main?.access?.isDisabled == true) info.isEnabled = false
         else if (takesClicks) {
             info.isClickable = true
             info.addAction(AccessibilityAction.ACTION_CLICK)
         }
-        if (accessibilityMenu || access?.has(Access.MENU) == true) {
+        if (menuOwner() != null || access?.has(Access.MENU) == true) {
             info.isLongClickable = true
             info.addAction(AccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, "Show Menu"))
         }
         if (kind == KIND_BUTTON || traits and Access.BUTTON != 0 || takesClicks && speaksForChildren()) info.className = "android.widget.Button"
         else if (traits and Access.IMAGE != 0) info.className = "android.widget.ImageView"
         if (access == null) return
-        if (access.state != 0) {
-            info.className = "android.widget.Switch"
-            info.isCheckable = true
-            @Suppress("DEPRECATION")
-            info.isChecked = access.state == 2
-        }
+        addState(info)
         if (traits and Access.SELECTED != 0) info.isSelected = true
         if (!access.hint.isNullOrEmpty() && access.hint != name) info.tooltipText = access.hint
         if (access.has(Access.DISMISS)) { info.isDismissable = true; info.addAction(AccessibilityAction.ACTION_DISMISS) }
@@ -361,14 +396,35 @@ abstract class NodeView(val host: HostView, val nodeId: Int, val kind: Int) : Vi
             if (access.has(Access.LESS)) info.addAction(AccessibilityAction.ACTION_SCROLL_BACKWARD)
         }
         access.actions.forEachIndexed { index, action ->
-            if (action.kind == Access.NAMED && index < 32) info.addAction(AccessibilityAction(actionIDs[index], action.name.orEmpty()))
+            if (action.kind == Access.NAMED && index < 16) info.addAction(AccessibilityAction(actionIDs[index], action.name.orEmpty()))
         }
     }
 
+    /** A switch says whether it is on. */
+    private fun addState(info: AccessibilityNodeInfo) {
+        val state = access?.state ?: 0
+        val widget = accessibilityWidget as? android.widget.Checkable
+        if (state == 0 && widget == null) return
+        info.className = "android.widget.Switch"
+        info.isCheckable = true
+        @Suppress("DEPRECATION")
+        info.isChecked = widget?.isChecked ?: (state == 2)
+    }
+
+    private fun spokenName(): String = accessibilityName()?.toString()?.ifEmpty { null } ?: childrenWords().ifEmpty { access?.hint.orEmpty() }
+
     override fun performAccessibilityAction(action: Int, arguments: android.os.Bundle?): Boolean {
+        val controls = combinedControls()
+        if (controls.isNotEmpty()) {
+            val main = if (takesClicks) null else controls.first()
+            val others = if (main != null) controls.drop(1) else controls
+            val chosen = if (action == AccessibilityNodeInfo.ACTION_CLICK) main
+                else actionIDs.indexOf(action).takeIf { it >= 16 }?.let { others.getOrNull(it - 16) }
+            if (chosen != null) return (chosen.accessibilityWidget ?: chosen).performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null)
+        }
         val index = when (action) {
             AccessibilityNodeInfo.ACTION_CLICK -> access?.index(Access.CLICK) ?: if (accessibilityClick()) return true else -1
-            AccessibilityNodeInfo.ACTION_LONG_CLICK -> access?.index(Access.MENU) ?: if (accessibilityOpenMenu()) return true else -1
+            AccessibilityNodeInfo.ACTION_LONG_CLICK -> access?.index(Access.MENU) ?: if (menuOwner()?.accessibilityOpenMenu() == true) return true else -1
             AccessibilityNodeInfo.ACTION_DISMISS -> access?.index(Access.DISMISS) ?: -1
             AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> access?.index(Access.MORE) ?: -1
             AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> access?.index(Access.LESS) ?: -1
