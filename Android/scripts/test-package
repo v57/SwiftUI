@@ -1,8 +1,8 @@
 #!/bin/bash
 # Builds a package's tests for Android and runs every test bundle on the connected device, outside an app.
 # Usage: Android/scripts/test-package <package> <scratch path> [NAME=value ...]
-# ONLY=<regex> picks bundles, LIMIT=<seconds> (120) ends one that hangs; other NAME=value pairs reach the tests.
-# Tests that need git, a server on this Mac (`adb reverse`) or an app's context fail or skip there; output is kept in
+# ONLY=<regex> picks bundles, SKIP=<regex> leaves tests out, LIMIT=<seconds> (120) ends one that hangs; other NAME=value pairs reach the tests.
+# Tests that need git, a server on this Mac (`adb reverse`), an app's context or Timer (the app's main loop) fail there; output is kept in
 # <scratch path>/tests/<bundle>.txt.
 set -e
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -11,7 +11,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 PACKAGE="$(cd "$1" && pwd)"; SCRATCH="$2"; shift 2
 SERIAL="${ANDROID_SERIAL:-$($ADB devices | awk 'NR>1 && $2=="device" && $1 !~ /^emulator-/ {print $1; exit}')}"
 [ -n "$SERIAL" ] || { echo "No physical Android device connected (adb devices)." >&2; exit 1; }
-SETTINGS=(); for pair in "$@"; do case "$pair" in ONLY=*|LIMIT=*) export "${pair?}";; *) SETTINGS+=("$pair");; esac; done
+SETTINGS=(); for pair in "$@"; do case "$pair" in ONLY=*|LIMIT=*|SKIP=*) export "${pair?}";; *) SETTINGS+=("$pair");; esac; done
 
 # A test bundle has no Kotlin host: what only it provides stays unresolved, and is preloaded empty.
 mkdir -p "$SCRATCH/tests"
@@ -37,7 +37,7 @@ for runner in "$PRODUCTS"/*-test-runner; do
   push "$runner" "$PRODUCTS/$name.so" "$DIR/"
   adb shell "cd $DIR && chmod +x $name-test-runner && timeout ${LIMIT:-120} env LD_PRELOAD=$SHARED/lib/libstubs.so \
     LD_LIBRARY_PATH=$SHARED/lib:$DIR HOME=$DIR TMPDIR=$DIR ${SETTINGS[*]} \
-    ./$name-test-runner --testing-library swift-testing --test-bundle-path $DIR/$name.so" > "$SCRATCH/tests/$name.txt" 2>&1 \
+    ./$name-test-runner --testing-library swift-testing --test-bundle-path $DIR/$name.so ${SKIP:+--skip '$SKIP'}" > "$SCRATCH/tests/$name.txt" 2>&1 \
     && result=passed || { result=FAILED; FAILED=1; }
   echo "$name: $result ($(grep -a 'Test run with' "$SCRATCH/tests/$name.txt" | tail -1 | sed 's/^[^T]*//'))"
   grep -aE "✘ Test |CANNOT LINK" "$SCRATCH/tests/$name.txt" | grep -v "Test run" | sort -u | cut -c1-200 | head -${LINES_PER_BUNDLE:-12} || true
