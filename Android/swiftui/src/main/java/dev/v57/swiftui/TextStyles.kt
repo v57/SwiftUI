@@ -463,8 +463,24 @@ internal class TextStyles(private val field: EditText, private val density: Floa
 
         override fun draw(canvas: Canvas, text: CharSequence?, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: Paint) {
             val (width, height) = shown() ?: return canvas.drawText(name, x, y.toFloat(), paint)
+            val bounds = RectF(x, (y - height).toFloat(), x + width, y.toFloat())
+            val film = Pictures.film(key, path, width) { redraw() }
+            if (film != null) return play(film, canvas, bounds)
             val bitmap = Pictures.bitmap(key, path, width) { redraw() } ?: return
-            canvas.drawBitmap(bitmap, null, RectF(x, (y - height).toFloat(), x + width, y.toFloat()), Paint(Paint.FILTER_BITMAP_FLAG))
+            canvas.drawBitmap(bitmap, null, bounds, Paint(Paint.FILTER_BITMAP_FLAG))
+        }
+
+        /** A picture that moves asks for its next frame each time it's drawn, so one that is scrolled away rests. */
+        private fun play(film: android.graphics.drawable.AnimatedImageDrawable, canvas: Canvas, bounds: RectF) {
+            film.setBounds(0, 0, film.intrinsicWidth, film.intrinsicHeight)
+            canvas.save()
+            canvas.translate(bounds.left, bounds.top)
+            canvas.scale(bounds.width() / film.intrinsicWidth, bounds.height() / film.intrinsicHeight)
+            film.draw(canvas)
+            canvas.restore()
+            if (!film.isRunning) film.start()
+            if (!Pictures.isDue(film)) return
+            field.postDelayed({ Pictures.drawn(film); if (field.isShown) redraw() }, 50)
         }
     }
 
@@ -482,6 +498,33 @@ internal class TextStyles(private val field: EditText, private val density: Floa
             val options = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
             android.graphics.BitmapFactory.decodeFile(path, options)
             return if (options.outWidth > 0 && options.outHeight > 0) options.outWidth to options.outHeight else null
+        }
+
+        /** Pictures that move (GIF, WebP); null in it: the picture is a still one */
+        private val films = HashMap<String, android.graphics.drawable.AnimatedImageDrawable?>()
+        private val waiting = HashSet<android.graphics.drawable.AnimatedImageDrawable>()
+
+        /** Whether the next frame is yet to be asked for */
+        fun isDue(film: android.graphics.drawable.AnimatedImageDrawable) = waiting.add(film)
+        fun drawn(film: android.graphics.drawable.AnimatedImageDrawable) { waiting -= film }
+
+        fun film(key: String, path: String, width: Int, then: () -> Unit): android.graphics.drawable.AnimatedImageDrawable? {
+            if (key in films) return films[key]
+            if (path.endsWith(".svg", ignoreCase = true)) return null
+            // The few last ones: their frames are drawn from the file's data.
+            if (films.size >= 16) films.clear()
+            films[key] = null
+            thread(name = "SwiftUI text film") {
+                val film = runCatching {
+                    ImageDecoder.decodeDrawable(ImageDecoder.createSource(File(path))) { decoder, info, _ ->
+                        // Ends the decoding: a still picture is `bitmap`'s.
+                        check(info.isAnimated)
+                        decoder.setTargetSampleSize(max(1, info.size.width / max(1, width)))
+                    } as? android.graphics.drawable.AnimatedImageDrawable
+                }.getOrNull() ?: return@thread
+                SystemServices.main.post { films[key] = film; then() }
+            }
+            return null
         }
 
         fun bitmap(key: String, path: String, width: Int, then: () -> Unit): Bitmap? {
