@@ -4,6 +4,8 @@
 #        [--package-path P] [--scratch-path S] [--app-id dev.v57.x] [--label X] [--version X.Y.Z]
 #        [--app-dir A]   with `all-apps`' package as P: the app's own, whose name, version and icon it takes
 #        [--no-build]    stages and installs what's built already
+#        [--no-launch]   installs without starting the app
+# SWIFTUI_MALLOC_DEBUG=1 packs a debug build that notes where its memory comes from: `am dumpheap -n <pid> <file>` lists it.
 # 1. cross-compiles the Swift app library (lib<Product>.so),
 # 2. stages it with the Swift runtime it needs into <module>/src/main/jniLibs/arm64-v8a,
 #    with its resource bundles, Info.plist (name, identifier and version, from the app's Xcode project) and icon,
@@ -11,13 +13,14 @@
 set -e
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 . "$ROOT/Android/scripts/env.sh"
-CONFIG=debug; MODULE=demo; PRODUCT=DemoAndroid; INSTALL=1; PACKAGE_PATH="$ROOT"; APP_ID=""; LABEL=""; SCRATCH=""; VERSION=""; APP_DIR=""; BUILD=1
+CONFIG=debug; MODULE=demo; PRODUCT=DemoAndroid; INSTALL=1; PACKAGE_PATH="$ROOT"; APP_ID=""; LABEL=""; SCRATCH=""; VERSION=""; APP_DIR=""; BUILD=1; LAUNCH=1
 while [ $# -gt 0 ]; do
   case "$1" in
     -c) CONFIG="$2"; shift ;;
     --module) MODULE="$2"; shift ;;
     --product) PRODUCT="$2"; shift ;;
     --no-install) INSTALL=0 ;;
+    --no-launch) LAUNCH=0 ;;
     --package-path) PACKAGE_PATH="$(cd "$2" && pwd)"; shift ;;
     --scratch-path) SCRATCH="$2"; shift ;;
     --app-dir) APP_DIR="$(cd "$2" && pwd)"; shift ;;
@@ -57,6 +60,21 @@ while [ ${#queue[@]} -gt 0 ]; do
     fi
   done
 done
+# An app's own native libraries (Hub's network agent): Android/libraries in the app's folder puts them in the folder it gets.
+if [ -x "${APP_DIR:-$PACKAGE_PATH}/Android/libraries" ]; then "${APP_DIR:-$PACKAGE_PATH}/Android/libraries" "$JNI"; fi
+# Gradle packs a wrap.sh from the resources only.
+WRAP="$ROOT/Android/demo/src/main/resources/lib/arm64-v8a/wrap.sh"
+rm -f "$WRAP"
+if [ -n "$SWIFTUI_MALLOC_DEBUG" ] && [ "$CONFIG" = debug ]; then
+  mkdir -p "$(dirname "$WRAP")"
+  printf '#!/system/bin/sh\nexport LIBC_DEBUG_MALLOC_OPTIONS=backtrace=24\nexec "$@"\n' >"$WRAP"
+fi
+# A shared library links with symbols missing (a module imported without its target as a dependency), and then the app
+# can't start: Swift symbols nothing staged defines.
+NM="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-nm"
+MISSING="$(comm -23 <("$NM" -D --undefined-only -P "$LIB" | awk '$2 == "U" && $1 ~ /^\$s/ {sub(/@.*/, "", $1); print $1}' | sort -u) \
+  <("$NM" -D --defined-only -P "$JNI"/*.so 2>/dev/null | awk '{sub(/@.*/, "", $1); print $1}' | sort -u) | head -20)"
+[ -z "$MISSING" ] || { echo "lib$PRODUCT.so misses symbols: $MISSING" >&2; exit 1; }
 echo "Staged: $(ls "$JNI" | tr '\n' ' ')"
 
 # Name, identifier and version from the app's Xcode project (its first target's), as Linux/scripts/build-app: in the
@@ -86,6 +104,12 @@ for entry in "CFBundleIdentifier=$APP_ID" "CFBundleName=$LABEL" "CFBundleShortVe
   /usr/bin/plutil -insert "${entry%%=*}" -string "${entry#*=}" "$BUNDLE/Info.plist"
 done
 
+# The languages the cut ICU data has (swift-android); ICULanguagePack offers the others.
+if [ "$CONFIG" = release ] && [ -z "$SWIFTUI_FULL_RUNTIME" ] && [ -f "$SCRATCH/icu-version" ]; then
+  /usr/bin/plutil -insert SwiftUIICUVersion -string "$(cat "$SCRATCH/icu-version")" "$BUNDLE/Info.plist"
+  /usr/bin/plutil -insert SwiftUIICULanguages -string "${SWIFTUI_ICU_LANGUAGES:-en}" "$BUNDLE/Info.plist"
+fi
+
 # The launcher icon, from the app's Icon Composer document: the whole square, which the launcher masks.
 RES="$ROOT/Android/$MODULE/src/main/res"
 rm -rf "$RES/drawable-nodpi/app_icon.png"; mkdir -p "$RES/drawable-nodpi"
@@ -98,12 +122,16 @@ ICON="$APP_DIR/Resources/AppIcon.icon"
 cd "$ROOT/Android"
 TASK=assembleDebug; VARIANT=debug
 [ "$CONFIG" = release ] && TASK=assembleRelease && VARIANT=release
-"$GRADLE" -q ":$MODULE:$TASK" -PswiftLibrary="$PRODUCT" -PappId="$APP_ID" -PappLabel="$LABEL" -PappVersion="$VERSION"
+# What the app adds to the manifest: permissions, links and documents it opens, services.
+MANIFEST="$APP_DIR/Android/AndroidManifest.xml"
+"$GRADLE" -q ":$MODULE:$TASK" -PswiftLibrary="$PRODUCT" -PappId="$APP_ID" -PappLabel="$LABEL" -PappVersion="$VERSION" \
+  $([ -f "$MANIFEST" ] && echo "-PappManifest=$MANIFEST")
 APK="$ROOT/Android/$MODULE/build/outputs/apk/$VARIANT/$MODULE-$VARIANT.apk"
 ls -la "$APK"
 [ "$INSTALL" = 1 ] || exit 0
 SERIAL="${ANDROID_SERIAL:-$($ADB devices | awk 'NR>1 && $2=="device" && $1 !~ /^emulator-/ {print $1; exit}')}"
 [ -n "$SERIAL" ] || { echo "No physical Android device connected (adb devices)." >&2; exit 1; }
 $ADB -s "$SERIAL" install -r "$APK"
+[ "$LAUNCH" = 1 ] || exit 0
 $ADB -s "$SERIAL" shell input keyevent KEYCODE_WAKEUP
 $ADB -s "$SERIAL" shell am start -S -n "$APP_ID/dev.v57.swiftui.SwiftUIActivity" $START_ARGS

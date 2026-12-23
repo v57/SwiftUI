@@ -152,12 +152,12 @@ public static class MergeModule
 }
 
 $release = $Configuration -eq "release"
-# The symbol fonts (Windows/scripts/symbol-fonts.py) are cut to SymbolNames.swift's glyphs: a table changed since
+# The symbol fonts (Android/tools/symbol-fonts) are cut to SymbolNames.swift's glyphs: a table changed since
 # shows new symbols as their names.
 $table = [Text.Encoding]::UTF8.GetBytes([IO.File]::ReadAllText("$root\Sources\SwiftUIWinUI\SymbolNames.swift").Replace("`r`n", "`n"))
 $tableHash = -join ([Security.Cryptography.SHA256]::Create().ComputeHash($table) | ForEach-Object { $_.ToString("x2") })
 if ($tableHash -ne (Get-Content "$root\Windows\SwiftUIHost\Assets\symbol-fonts.sha256" -ErrorAction SilentlyContinue)) {
-    Write-Warning "SymbolNames.swift changed since the symbol fonts were cut: rerun Windows/scripts/symbol-fonts.py (on a machine with fontTools)"
+    Write-Warning "SymbolNames.swift changed since the symbol fonts were cut: rerun Android/tools/symbol-fonts (on a machine with HarfBuzz)"
 }
 $package = if ($PackagePath) { (Resolve-Path $(if ([IO.Path]::IsPathRooted($PackagePath)) { $PackagePath } else { Join-Path $root $PackagePath })).Path } else { $root }
 

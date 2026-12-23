@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Cuts the Material Symbols font (Apache 2.0, google/material-design-icons), which Image(systemName:) uses off Apple
+platforms, to the glyphs SymbolNames.swift maps to: 10.7 MB become 0.3 MB. Writes, for committing:
+
+- Android/swiftui/src/main/assets/MaterialSymbolsOutlined.ttf (Android, Linux): the axes FILL and wght stay,
+- Windows/SwiftUIHost/Assets/MaterialSymbolsOutlined.ttf and …Filled.ttf: XAML can't set the FILL axis, so one font has
+  the outlines (wght stays) and the other the filled glyphs,
+- symbol-fonts.sha256 beside each: SymbolNames.swift's hash, so the build scripts see when the table changed since.
+
+Rerun after editing the table (symbol_map.py). Needs HarfBuzz's tools (brew install harfbuzz) and the whole font, which
+Android/scripts/fetch-assets downloads once.
+
+    Android/tools/symbol-fonts
+"""
+import hashlib, os, re, struct, subprocess, sys
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+TABLE = os.path.join(ROOT, "Sources", "SwiftUIAndroid", "SymbolNames.swift")
+FULL = os.path.join(ROOT, ".build", "MaterialSymbolsOutlined.ttf")
+ANDROID = os.path.join(ROOT, "Android", "swiftui", "src", "main", "assets")
+WINDOWS = os.path.join(ROOT, "Windows", "SwiftUIHost", "Assets")
+LETTERS = "abcdefghijklmnopqrstuvwxyz0123456789_"
+
+
+def glyphs(texts):
+    """The glyph ids each text is drawn with."""
+    lines = subprocess.run(["hb-shape", "--no-glyph-names", "--no-positions", "--no-clusters", FULL],
+                           input="\n".join(texts) + "\n", capture_output=True, text=True, check=True).stdout.split("\n")
+    return [[int(gid) for gid in line.strip("[]").split("|")] for line in lines[: len(texts)]]
+
+
+def cut(output, gids, axes):
+    subprocess.run(["hb-subset", FULL, "--output-file=" + output, "--gids=" + ",".join(map(str, sorted(gids))),
+                    "--unicodes=" + ",".join(f"{ord(c):X}" for c in LETTERS), "--no-layout-closure", "--layout-features=*",
+                    "--notdef-outline", "--name-IDs=*", "--variations=" + axes], check=True)
+    print(f"{os.path.relpath(output, ROOT)}: {os.path.getsize(output) / 1e6:.2f} MB")
+
+
+def rename(path, old, new):
+    """Replaces `old` in the font's names: two fonts of one app can't share a family name."""
+    data = open(path, "rb").read()
+    count = struct.unpack_from(">H", data, 4)[0]
+    tables = {}
+    for i in range(count):
+        tag, _, offset, length = struct.unpack_from(">4sIII", data, 12 + 16 * i)
+        tables[tag] = data[offset : offset + length]
+    table, records, storage = tables[b"name"], b"", b""
+    version, names, strings = struct.unpack_from(">HHH", table)
+    for i in range(names):
+        *ids, length, offset = struct.unpack_from(">HHHHHH", table, 6 + 12 * i)
+        encoding = "utf-16-be" if ids[0] in (0, 3) else "latin-1"
+        text = table[strings + offset :][:length].decode(encoding)
+        text = text.replace(old, new).replace(old.replace(" ", ""), new.replace(" ", "")).encode(encoding)
+        records += struct.pack(">HHHHHH", *ids, len(text), len(storage))
+        storage += text
+    tables[b"name"] = struct.pack(">HHH", version, names, 6 + len(records)) + records + storage
+    tables[b"head"] = tables[b"head"][:8] + bytes(4) + tables[b"head"][12:]
+    checksum = lambda b: sum(struct.unpack(f">{(len(b) + 3) // 4}I", b + bytes(-len(b) % 4))) & 0xFFFFFFFF
+    directory, body, head = b"", b"", 0
+    for tag, content in sorted(tables.items()):
+        offset = 12 + 16 * count + len(body)
+        if tag == b"head":
+            head = offset
+        directory += struct.pack(">4sIII", tag, checksum(content), offset, len(content))
+        body += content + bytes(-len(content) % 4)
+    font = bytearray(data[:12] + directory + body)
+    struct.pack_into(">I", font, head + 8, (0xB1B0AFBA - checksum(bytes(font))) & 0xFFFFFFFF)
+    open(path, "wb").write(font)
+
+
+def main():
+    if not os.path.exists(FULL):
+        subprocess.run([os.path.join(ROOT, "Android", "scripts", "fetch-assets"), "--full-font"], check=True)
+    table = open(TABLE, "rb").read().replace(b"\r\n", b"\n")
+    # What the table maps to, and what the backends show without it.
+    names = sorted(set(re.findall(r'\bg\("([^"]+)"\)', table.decode())) | {"help", "image"})
+    shaped = dict(zip(names, glyphs(names)))
+    missing = [name for name, ids in shaped.items() if len(ids) != 1]
+    if missing:
+        sys.exit("not in the font: " + ", ".join(missing))
+    gids = {ids[0] for ids in shaped.values()}
+    cut(os.path.join(ANDROID, "MaterialSymbolsOutlined.ttf"), gids, "GRAD=0 opsz=24")
+    cut(os.path.join(WINDOWS, "MaterialSymbolsOutlined.ttf"), gids, "FILL=0 GRAD=0 opsz=24")
+    cut(os.path.join(WINDOWS, "MaterialSymbolsOutlinedFilled.ttf"), gids, "FILL=1 GRAD=0 opsz=24 wght=400")
+    rename(os.path.join(WINDOWS, "MaterialSymbolsOutlinedFilled.ttf"), "Material Symbols Outlined", "Material Symbols Outlined Filled")
+    for folder in (ANDROID, WINDOWS):
+        with open(os.path.join(folder, "symbol-fonts.sha256"), "w") as file:
+            file.write(hashlib.sha256(table).hexdigest() + "\n")
+    print(f"{len(names)} glyphs")
+
+
+main()

@@ -1,0 +1,7 @@
+/* What a release's library shows the system: the rest is the app's own, and what nothing uses of it goes. */
+{
+  global: main; JNI_OnLoad; JNI_OnUnload; Java_*;
+    /* SwiftUIPortability and SecretService look these up by name. */
+    v57_android_*; v57_secret_*;
+  local: *;
+};

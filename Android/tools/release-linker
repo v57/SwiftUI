@@ -1,0 +1,24 @@
+#!/bin/bash
+# The linker of a release build: release-linker <ld.lld> <ICU data object> <linker arguments>… (Android/scripts/swift-android).
+# A module's objects are first joined as they are (-r); the library is linked with what cuts it. ICU's data comes first,
+# so ICU's code takes it instead of the SDK's own (every language, 30 MB). Metadata sections are only found through their
+# start and end, so they stay (nostart-stop-gc). The C++ library goes in too: no other library is handed C++ objects.
+LLD="$1" ICU="$2"; shift 2
+HERE="$(cd "$(dirname "$0")" && pwd)"
+args=(); copies=()
+trap 'rm -f "${copies[@]}"' EXIT
+for arg in "$@"; do
+  case "$arg" in
+    (-r|--relocatable) exec "$LLD" "${@}" ;;
+    (-lc++_shared|-lc++|-lstdc++) ;;
+    (@*)
+      grep -qE '(^|[ "])(-r|--relocatable)($|[ "])' "${arg#@}" && exec "$LLD" "$@"
+      copy="$(mktemp)"; copies+=("$copy")
+      sed -E 's/(^|[ "])-l(c\+\+_shared|c\+\+|stdc\+\+)($|[ "])/\1--as-needed\3/g' "${arg#@}" >"$copy"
+      args+=("@$copy") ;;
+    (*) args+=("$arg") ;;
+  esac
+done
+"$LLD" "$ICU" "${args[@]}" --gc-sections -z nostart-stop-gc --icf=all -O2 --pack-dyn-relocs=android+relr \
+  --use-android-relr-tags --wrap=CFURLCreateWithFileSystemPathRelativeToBase --undefined-version -z defs \
+  "--version-script=$HERE/../scripts/exports.map" -lssl -lcrypto -lz -lc++_static -lc++abi

@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""ICU's data for a release: the Swift SDK's (34 MB, every language), cut to the app's languages (3 MB for English), as
+an object file that takes the place of the one in the SDK's static ICU library. As Windows/scripts/build-icu.ps1: also
+gone are charset converters other than windows-125x and Shift-JIS, the word-break dictionaries of other languages,
+transliteration, character names and stringprep. Locales of other languages format as English until the user downloads
+their pack (ICULanguagePack in SwiftUI).
+
+    Android/scripts/icu-data <output.o> [language ...]   (after env.sh); prints the ICU version
+    Android/scripts/icu-data --test <output.dat> [language ...]   the data package itself
+"""
+import os, re, struct, subprocess, sys, tempfile
+
+ALIASES = {"he": ["iw"], "id": ["in"], "nb": ["no"], "fil": ["tl"], "zh": ["zh_CN", "zh_TW", "zh_HK", "zh_SG", "zh_MO"]}
+DICTIONARIES = {"cjdict": {"zh", "ja"}, "thaidict": {"th"}, "laodict": {"lo"}, "burmesedict": {"my"}, "khmerdict": {"km"}}
+CONVERTERS = set("""ibm-1252_P100-2000 ibm-5346_P100-1998 ibm-5347_P100-1998 ibm-5348_P100-1997 ibm-5349_P100-1998
+    ibm-5350_P100-1998 ibm-5351_P100-1998 ibm-5352_P100-1998 ibm-5353_P100-1998 ibm-5354_P100-1998 ibm-9447_P100-2002
+    ibm-9448_X100-2005 ibm-9449_P100-2002 ibm-943_P15A-2003 ibm-943_P130-1999""".split())
+
+
+def tool(name):
+    return os.path.join(os.environ["ANDROID_NDK_HOME"], "toolchains/llvm/prebuilt/darwin-x86_64/bin", name)
+
+
+def read(data):
+    """An ICU common data package: a header, a table of contents (item names and offsets), the items."""
+    header = struct.unpack_from("<H", data)[0]
+    if data[2:4] != b"\xda\x27":
+        raise SystemExit("icu-data: not ICU data")
+    count = struct.unpack_from("<I", data, header)[0]
+    entries = [struct.unpack_from("<II", data, header + 4 + 8 * i) for i in range(count)]
+    names = [data[header + n : data.index(b"\0", header + n)].decode() for n, _ in entries]
+    starts = [header + o for _, o in entries]
+    ends = starts[1:] + [len(data)]
+    return header, list(zip(names, starts, ends))
+
+
+def keeps(name, languages):
+    parts = name.split("/")
+    stem, _, ext = parts[-1].rpartition(".")
+    folder = parts[1] if len(parts) > 2 else ""
+    if ext == "res" and re.fullmatch(r"[a-z]{2,3}(_[A-Za-z0-9]+)*", stem) and stem not in ("root", "res_index"):
+        kept = languages | {alias for language in languages for alias in ALIASES.get(language, [])}
+        if stem.split("_")[0] not in kept and stem not in kept:
+            return False
+    if ext == "cnv" and stem not in CONVERTERS:
+        return False
+    if folder == "brkitr" and ext == "dict" and not DICTIONARIES.get(stem, set()) & languages:
+        return False
+    return folder != "translit" and stem != "unames" and ext not in ("spp", "cfu")
+
+
+def write(data, header, items):
+    """The same layout: names after the table, each item at a multiple of 16."""
+    names, places = b"", []
+    table = 4 + 8 * len(items)
+    for name, _, _ in items:
+        places.append(table + len(names))
+        names += name.encode() + b"\0"
+    offset = table + len(names)
+    offset += -(header + offset) % 16
+    toc, blobs = struct.pack("<I", len(items)), b""
+    start = offset
+    for place, (_, begin, end) in zip(places, items):
+        toc += struct.pack("<II", place, start + len(blobs))
+        blobs += data[begin:end]
+        blobs += b"\0" * (-(header + start + len(blobs)) % 16)
+    body = toc + names
+    return data[:header] + body + b"\0" * (start - len(body)) + blobs
+
+
+def main():
+    arguments = sys.argv[1:]
+    test = arguments[:1] == ["--test"]
+    output, *languages = arguments[1:] if test else arguments
+    languages = {re.split("[-_]", language)[0].lower() for language in languages} | {"en"}
+    library = os.path.join(os.environ["SWIFT_ANDROID_SDK_BUNDLE"],
+                           "swift-android/swift-resources/usr/lib/swift_static-aarch64/android/lib_FoundationICU.a")
+    with tempfile.TemporaryDirectory() as folder:
+        def path(name): return os.path.join(folder, name)
+        with open(path("full.o"), "wb") as file:
+            subprocess.run([tool("llvm-ar"), "p", library, "icu_packaged_data.cpp.o"], stdout=file, check=True)
+        symbols = subprocess.run([tool("llvm-nm"), path("full.o")], capture_output=True, text=True, check=True).stdout
+        symbol = re.search(r"\b(icudt(\d+)_dat)\b", symbols)
+        if not symbol:
+            raise SystemExit("icu-data: no ICU data in " + library)
+        section = ".rodata." + symbol[1]
+        subprocess.run([tool("llvm-objcopy"), "-O", "binary", "--only-section", section, path("full.o"), path("full.dat")], check=True)
+        data = open(path("full.dat"), "rb").read()
+        header, items = read(data)
+        cut = write(data, header, [item for item in items if keeps(item[0], languages)])
+        if test:
+            open(output, "wb").write(cut)
+        else:
+            open(path("cut.dat"), "wb").write(cut)
+            source = f"""    .section {section},"a",@progbits
+    .globl {symbol[1]}
+    .type {symbol[1]}, @object
+    .balign 16
+{symbol[1]}:
+    .incbin "{path('cut.dat')}"
+    .size {symbol[1]}, .-{symbol[1]}
+    .section .note.GNU-stack,"",@progbits
+"""
+            subprocess.run([tool("clang"), "--target=aarch64-linux-android28", "-x", "assembler", "-c", "-", "-o", output],
+                           input=source, text=True, check=True)
+        print(f"ICU data for {', '.join(sorted(languages))}: {len(cut) / 1e6:.1f} MB (all: {len(data) / 1e6:.1f} MB)", file=sys.stderr)
+        print(symbol[2])
+
+
+main()

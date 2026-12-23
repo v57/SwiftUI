@@ -1,16 +1,16 @@
 #!/bin/bash
-# Downloads the Material Symbols variable font (Apache 2.0, google/material-design-icons) that the
-# Android backend uses for Image(systemName:) — SF Symbols can't be shipped on Android.
+# The Material Symbols variable font (Apache 2.0, google/material-design-icons) that the Android and Linux backends use
+# for Image(systemName:), as SF Symbols can't be shipped off Apple's platforms. In git it's cut to the glyphs
+# SymbolNames.swift maps to (Android/tools/symbol-fonts); --full-font downloads the whole one, for cutting it again, to
+# .build/MaterialSymbolsOutlined.ttf.
 set -e
-DIR="$(cd "$(dirname "$0")/.." && pwd)/swiftui/src/main/assets"
-mkdir -p "$DIR"
-FONT="$DIR/MaterialSymbolsOutlined.ttf"
-if [ ! -s "$FONT" ]; then
-  curl -sSL -o "$FONT.tmp" 'https://raw.githubusercontent.com/google/material-design-icons/master/variablefont/MaterialSymbolsOutlined%5BFILL%2CGRAD%2Copsz%2Cwght%5D.ttf'
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+DIR="$ROOT/Android/swiftui/src/main/assets"
+if [ "$1" = --full-font ]; then
+  mkdir -p "$ROOT/.build"; FONT="$ROOT/.build/MaterialSymbolsOutlined.ttf"
+  curl -fsSL -o "$FONT.tmp" 'https://raw.githubusercontent.com/google/material-design-icons/master/variablefont/MaterialSymbolsOutlined%5BFILL%2CGRAD%2Copsz%2Cwght%5D.ttf'
   mv "$FONT.tmp" "$FONT"
+  exit 0
 fi
-# The license is in git; SwiftPM checks packages out read-only, so only fetch it when missing.
-if [ ! -s "$DIR/MaterialSymbols-LICENSE.txt" ]; then
-  curl -sSL -o "$DIR/MaterialSymbols-LICENSE.txt" 'https://raw.githubusercontent.com/google/material-design-icons/master/LICENSE'
-fi
-ls -la "$FONT"
+[ "$(shasum -a 256 <"$ROOT/Sources/SwiftUIAndroid/SymbolNames.swift" | cut -d' ' -f1)" = "$(cat "$DIR/symbol-fonts.sha256" 2>/dev/null)" ] \
+  || echo "SymbolNames.swift changed since the symbol fonts were cut: run Android/tools/symbol-fonts" >&2

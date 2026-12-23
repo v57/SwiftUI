@@ -127,8 +127,7 @@ libraries: `libsecret-1-dev` for [CryptoKit](CryptoKit.md) and [SecretService](S
 `libsqlite3-dev` for [SQLite3](SQLite3.md), and OpenSSL's headers (`libssl-dev`) for TLS in [Network](Network.md).
 `swift run <Product>` runs the app in place. `Linux/scripts/build-app` builds it and stages a runnable folder in
 `<package>/.build/linux/<Product>/`: the executable, its resource bundles, the Material Symbols font that draws
-`Image(systemName:)` (from `Android/scripts/fetch-assets` or an installed copy; without it symbols show
-placeholders), an `Info.plist` with the bundle identifier and version
+`Image(systemName:)` (cut to the glyphs the symbol table uses by `Android/tools/symbol-fonts`), an `Info.plist` with the bundle identifier and version
 from the app's Xcode project, so `UserDefaults` are the app's own, and a `.desktop` file:
 
 ```bash

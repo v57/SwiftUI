@@ -181,6 +181,25 @@ M = {
     "exclamationmark.arrow.circlepath": "sync_problem", "battery.100.bolt": "battery_charging_full", "battery.75": "battery_5_bar",
     "cube": "deployed_code", "cube.box": "package_2", "hand.point.up.left": "touch_app", "macbook.and.iphone": "devices",
     "text.and.command.macwindow": "terminal",
+    # The v57 apps and Hub on Android
+    "accessibility": "accessibility", "airplay.audio": "cast", "apps.iphone": "apps", "baseball": "sports_baseball",
+    "battery.50": "battery_3_bar", "battery.25": "battery_2_bar", "battery.0": "battery_0_bar", "candybarphone": "smartphone",
+    "c.square": "copyright", "character": "match_case", "character.book.closed": "dictionary", "clear": "backspace",
+    "control": "keyboard_control_key", "dice": "casino", "document": "draft", "document.on.document": "content_copy",
+    "escape": "keyboard_capslock", "fireworks": "celebration", "fish": "set_meal", "fn": "function", "football": "sports_football",
+    "function": "function", "f.square": "function", "gamecontroller": "sports_esports", "grid": "grid_4x4",
+    "infinity": "all_inclusive", "macbook": "laptop_mac", "macbook.gen2": "laptop_mac", "macmini": "desktop_mac",
+    "macpro.gen3": "desktop_mac", "megaphone": "campaign", "mug": "local_cafe", "numbers": "tag", "pc": "computer",
+    "radio": "radio", "restart": "restart_alt", "sensor": "sensors", "shadow": "ev_shadow", "signature": "signature",
+    "smartphone": "smartphone", "space": "space_bar", "sparkle": "star_shine", "sum": "functions", "table": "table",
+    "textbox": "text_fields", "t.square": "title", "e.square": "looks_3", "p.square": "local_parking", "v.square": "variables",
+    "visionpro": "head_mounted_device", "vision.pro": "head_mounted_device",
+    "arrowtriangle.right.circle": "play_circle", "chart.bar.xaxis": "bar_chart", "cloud.sun": "partly_cloudy_day",
+    "command.square": "keyboard_command_key", "externaldrive.badge.exclamationmark": "hard_drive",
+    "externaldrive.badge.icloud": "hard_drive", "lock.doc": "lock", "macwindow.badge.plus": "add_to_photos",
+    "network.badge.shield.half.filled": "vpn_lock", "person.crop.rectangle": "badge", "plus.forwardslash.minus": "exposure",
+    "questionmark.square.dashed": "help_center", "rectangle.3.group": "view_quilt", "rectangle.split.3x1": "view_column",
+    "shippingbox.and.arrow.backward": "unarchive", "paperplane.circle": "send",
 }
 
 def main():

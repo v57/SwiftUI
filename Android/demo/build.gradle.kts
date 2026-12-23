@@ -5,6 +5,8 @@ plugins {
 // The Swift app library to run (lib<name>.so) and the package id: -PswiftLibrary=X -PappId=Y.
 val swiftLibrary = (findProperty("swiftLibrary") as String?) ?: "DemoAndroid"
 val appId = (findProperty("appId") as String?) ?: "dev.v57.swiftui.demo"
+// What the app itself adds to the manifest (permissions, links, services), merged over the module's.
+val appManifest = findProperty("appManifest") as String?
 val appLabel = (findProperty("appLabel") as String?) ?: "SwiftUI Demo"
 
 android {
@@ -28,13 +30,18 @@ android {
         // Not debuggable (ART compiles the host code fully), signed with the debug key so it
         // installs like the debug build.
         release {
-            isMinifyEnabled = false
+            // Drops what nothing uses of Kotlin's library; Swift calls the host's own classes by name (release.pro).
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "release.pro")
             signingConfig = signingConfigs.getByName("debug")
         }
     }
+    if (appManifest != null) for (type in listOf("debug", "release")) sourceSets.getByName(type).manifest.srcFile(appManifest)
     packaging {
         // The Swift runtime libraries are prebuilt; keep them as they are.
         jniLibs { useLegacyPackaging = true; keepDebugSymbols += "**/*.so" }
+        resources { excludes += listOf("**/*.kotlin_builtins", "**/*.kotlin_module", "META-INF/**", "DebugProbesKt.bin") }
     }
 }
 

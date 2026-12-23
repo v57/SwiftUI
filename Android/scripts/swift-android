@@ -37,5 +37,42 @@ if [ ! -e "$SWIFT_ANDROID_TOOLCHAIN/usr/lib/swift/host/plugins/libFoundationMacr
   ln -sf "$FOUNDATION_MACROS" "$SCRATCH/foundation-macros/"
   set -- "$@" -Xswiftc -external-plugin-path -Xswiftc "$SCRATCH/foundation-macros#$PLUGIN_SERVER"
 fi
+# A release is cut for size, as Linux's and Windows': everything the app needs of Swift, Foundation and ICU goes into its
+# one library (the SDK's shared ones are 110 MB), functions and data are in sections of their own, and what nothing
+# reaches from the library's few exports goes. ICU has the data of SWIFTUI_ICU_LANGUAGES only (English always; see
+# icu-data). SWIFTUI_FULL_RUNTIME=1 builds one like a debug build's, with the shared libraries.
+RELEASE=""; prev=""
+for arg in "$@"; do
+  case "$prev=$arg" in -c=release|--configuration=release) RELEASE=1 ;; esac
+  prev="$arg"
+done
+if [ -n "$RELEASE" ] && [ -z "$SWIFTUI_FULL_RUNTIME" ]; then
+  mkdir -p "$SCRATCH"
+  LANGUAGES="${SWIFTUI_ICU_LANGUAGES:-en}"
+  ICU="$SCRATCH/icu-$(echo "$LANGUAGES" | tr ' ' '-').o"
+  [ -s "$ICU" ] || "$ROOT/Android/scripts/icu-data" "$ICU" $LANGUAGES >"$SCRATCH/icu-version"
+  # Android/tools/release-linker as the linker, in a folder named after what it does: a change links again.
+  LINKER="$SCRATCH/linker/$(cat "$ROOT/Android/tools/release-linker" "$ROOT/Android/scripts/exports.map" "$ICU" | shasum | cut -c1-8)"
+  mkdir -p "$LINKER"
+  printf '#!/bin/bash\nexec %q %q %q "$@"\n' "$ROOT/Android/tools/release-linker" \
+    "$(ls -d "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin)/ld.lld" "$ICU" >"$LINKER/ld.lld"
+  chmod +x "$LINKER/ld.lld"
+  # In a toolset, which is for the device's code alone: flags on the command line also reach the macros, built for this Mac.
+  cat >"$SCRATCH/release-toolset.json" <<JSON
+{
+  "schemaVersion": "1.0",
+  "swiftCompiler": { "extraCLIOptions": [
+    "-static-stdlib", "-Osize", "-Xfrontend", "-function-sections", "-Xfrontend", "-internalize-at-link",
+    "-Xfrontend", "-conditional-runtime-records", "-Xllvm", "-enable-machine-outliner=always",
+    "-Xclang-linker", "-static-libstdc++"
+  ] },
+  "cCompiler": { "extraCLIOptions": ["-Os", "-ffunction-sections", "-fdata-sections", "-DSWIFTUI_STATIC_RUNTIME"] },
+  "cxxCompiler": { "extraCLIOptions": ["-Os", "-ffunction-sections", "-fdata-sections"] },
+  "linker": { "path": "$LINKER/ld.lld" }
+}
+JSON
+  # The SDK keeps the static runtime in a resource folder of its own, which this flag picks.
+  set -- "$@" --static-swift-stdlib --toolset "$SCRATCH/release-toolset.json"
+fi
 exec "$SWIFT_ANDROID_TOOLCHAIN/usr/bin/swift" "$cmd" --swift-sdks-path "$SWIFT_ANDROID_SDKS" --swift-sdk "$SWIFT_ANDROID_TRIPLE" \
   -Xbuild-tools-swiftc -DV57_ANDROID "$@"
