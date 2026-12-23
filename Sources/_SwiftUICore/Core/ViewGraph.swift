@@ -309,10 +309,13 @@ public final class ViewGraph: AttributeGraphDelegate {
         didSet { if navigationTitle != oldValue { onNavigationTitleChange?(navigationTitle) } }
     }
 
+    /// Whether a `_windowCover` (an app's lock screen) hides the window: keys and shortcuts don't reach what's under it.
+    public var isCovered: Bool { presentations.isCovered }
+
     /// Dismisses the top-most presentation (Escape key). Returns true if one was dismissed.
     @discardableResult
     public func dismissTopPresentation() -> Bool {
-        guard let top = presentations.top else { return false }
+        guard let top = presentations.top, top.kind != .windowCover else { return false }
         top.interactiveDismiss()
         return true
     }
@@ -320,6 +323,7 @@ public final class ViewGraph: AttributeGraphDelegate {
     /// Finds a control with a matching keyboard shortcut and triggers it. Returns true if handled.
     @discardableResult
     public func performKeyboardShortcut(_ shortcut: KeyboardShortcut) -> Bool {
+        guard !isCovered else { return false }
         func visit(_ node: RenderNode) -> Bool {
             if node.actions.keyboardShortcut?() == shortcut, let action = node.actions.primary {
                 action()
@@ -335,6 +339,7 @@ public final class ViewGraph: AttributeGraphDelegate {
     /// true if a handler handled it.
     @discardableResult
     public func handleKeyPress(_ press: KeyPress) -> Bool {
+        guard !isCovered else { return false }
         var handlers: [@MainActor (KeyPress) -> KeyPress.Result] = []
         func visit(_ node: RenderNode) {
             if let handler = node.actions.keyPress { handlers.append(handler) }

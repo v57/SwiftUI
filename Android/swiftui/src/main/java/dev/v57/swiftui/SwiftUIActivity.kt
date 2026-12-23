@@ -43,6 +43,7 @@ open class SwiftUIActivity : Activity() {
         } else {
             setContentView(hostView)
         }
+        if (hidesRecents && android.os.Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
         hostView.postDelayed({ releaseFreedMemory() }, 3000)
         // Debugging: `am start --ei dev.v57.swiftui.dump <ms>` logs the view tree (tag SwiftUIDump).
         val dumpDelay = if (debuggable) intent.getIntExtra(EXTRA_DUMP, -1) else -1
@@ -109,10 +110,16 @@ open class SwiftUIActivity : Activity() {
     private val debuggable get() = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
     private var dumping = false
 
+    /** Whether the list of recent apps shows no picture of this one (`dev.v57.swiftui.hidesRecents` on the application). */
+    private val hidesRecents by lazy {
+        packageManager.getApplicationInfo(packageName, PackageManager.GET_META_DATA).metaData?.getBoolean("dev.v57.swiftui.hidesRecents") == true
+    }
+
     override fun onResume() {
         super.onResume()
         Activities.resumed(this)
         if (KeepRunning.current == null) Background.keepRunning()
+        if (hidesRecents && android.os.Build.VERSION.SDK_INT < 33) window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         hostView.phaseChanged(HostView.PHASE_ACTIVE)
         if (!debuggable) return
         dumping = true
@@ -124,6 +131,7 @@ open class SwiftUIActivity : Activity() {
     override fun onPause() {
         if (dumping) unregisterReceiver(dumpReceiver)
         dumping = false
+        if (hidesRecents && android.os.Build.VERSION.SDK_INT < 33) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         hostView.phaseChanged(HostView.PHASE_INACTIVE)
         super.onPause()
     }

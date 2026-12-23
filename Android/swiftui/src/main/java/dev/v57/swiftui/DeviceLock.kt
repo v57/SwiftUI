@@ -23,7 +23,11 @@ internal object DeviceLock {
         }
     }
 
+    /** SWIFTUI_DEVICE_LOCK (biometrics, code) tries the apps' locks out on a device without one: nothing opens them. */
+    private val pretended = android.system.Os.getenv("SWIFTUI_DEVICE_LOCK")
+
     private fun kind(): String = when {
+        pretended != null -> pretended
         !keyguard.isDeviceSecure -> "none"
         Build.VERSION.SDK_INT >= 30 &&
             context.getSystemService(BiometricManager::class.java).canAuthenticate(Authenticators.BIOMETRIC_WEAK) == BiometricManager.BIOMETRIC_SUCCESS -> "biometrics"
@@ -32,7 +36,7 @@ internal object DeviceLock {
 
     private fun authenticate(listener: Int, title: String, reason: String) {
         val activity = Activities.current
-        if (activity == null || !keyguard.isDeviceSecure) return SystemServices.emit(listener, "0", "unavailable")
+        if (activity == null || pretended == null && !keyguard.isDeviceSecure) return SystemServices.emit(listener, "0", "unavailable")
         if (Build.VERSION.SDK_INT < 30) {
             // The prompt with both came with Android 11.
             @Suppress("DEPRECATION")
@@ -45,12 +49,19 @@ internal object DeviceLock {
         }
         val prompt = BiometricPrompt.Builder(activity).setTitle(title).setSubtitle(reason)
             .setAllowedAuthenticators(Authenticators.BIOMETRIC_WEAK or Authenticators.DEVICE_CREDENTIAL).build()
-        prompt.authenticate(CancellationSignal(), activity.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
+        val callback = object : BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = SystemServices.emit(listener, "1")
             override fun onAuthenticationError(code: Int, message: CharSequence) {
                 val cancelled = code == BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED || code == BiometricPrompt.BIOMETRIC_ERROR_CANCELED
                 SystemServices.emit(listener, "0", if (cancelled) "cancelled" else message.toString())
             }
-        })
+        }
+        try {
+            prompt.authenticate(CancellationSignal(), activity.mainExecutor, callback)
+        } catch (error: SecurityException) {
+            // An app whose manifest lacks USE_BIOMETRIC: it stays locked instead of crashing.
+            android.util.Log.e("SwiftUI", "The app needs android.permission.USE_BIOMETRIC", error)
+            SystemServices.emit(listener, "0", "unavailable")
+        }
     }
 }

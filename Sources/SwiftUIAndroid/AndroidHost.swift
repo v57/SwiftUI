@@ -235,6 +235,8 @@ final class AndroidHost {
     /// Its Escape has no characters, for views to tell it from
     /// the key: a terminal takes the key and leaves Back alone.
     func back() -> Bool {
+        // A locked app: Back leaves it rather than going back in what the lock screen hides.
+        guard !graph.isCovered else { return false }
         var handled = graph.dismissTopPresentation()
             || graph.handleKeyPress(KeyPress(key: .escape, characters: "", modifiers: [], phase: .down))
             || graph.performKeyboardShortcut(.cancelAction)

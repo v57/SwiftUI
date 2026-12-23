@@ -14,6 +14,8 @@ final class PresentationEntry {
         case confirmationDialog
         case popover
         case menu
+        /// `_windowCover`: above every other presentation, whichever came first.
+        case windowCover
     }
 
     let id: Int
@@ -71,19 +73,24 @@ final class PresentationRegistry {
 
     func present(_ entry: PresentationEntry) {
         guard !(entries.peekValue ?? []).contains(where: { $0.id == entry.id }) else { return }
+        let shown = entries.peekValue ?? []
+        // At once: what a cover hides must not show through while it comes in.
+        if entry.kind == .windowCover { return entries.setValue(shown + [entry]) }
         withAnimation(.easeOut(duration: 0.18)) {
-            entries.setValue((entries.peekValue ?? []) + [entry])
+            entries.setValue(shown.filter { $0.kind != .windowCover } + [entry] + shown.filter { $0.kind == .windowCover })
         }
     }
 
     func remove(id: Int) {
-        guard (entries.peekValue ?? []).contains(where: { $0.id == id }) else { return }
-        withAnimation(.easeIn(duration: 0.12)) {
+        guard let entry = (entries.peekValue ?? []).first(where: { $0.id == id }) else { return }
+        withAnimation(entry.kind == .windowCover ? nil : .easeIn(duration: 0.12)) {
             entries.setValue((entries.peekValue ?? []).filter { $0.id != id })
         }
     }
 
     var top: PresentationEntry? { entries.peekValue?.last }
+    /// Whether a `_windowCover` hides the window's views and its other presentations.
+    var isCovered: Bool { top?.kind == .windowCover }
 }
 
 extension _ViewInputs {
@@ -177,7 +184,8 @@ struct _PresentationLayer: View {
                         _PresentationChrome(
                             entry: entry,
                             anchor: entry.kind == .popover || entry.kind == .menu
-                                ? entry.deferredAnchor.map { $0.value } ?? entry.anchor?.value : nil)
+                                ? entry.deferredAnchor.map { $0.value } ?? entry.anchor?.value : nil,
+                            isCovered: entry.kind != .windowCover && registry.entries.value.last?.kind == .windowCover)
                     }
                     return _PresentationChrome._makeView(view: _GraphValue(chrome), inputs: inputs)
                 }))
@@ -229,8 +237,14 @@ extension _PresentationContent: _GraphComparable {
 struct _PresentationChrome: View {
     let entry: PresentationEntry
     let anchor: CGRect?
+    /// Under a `_windowCover`: a screen reader doesn't read it either.
+    var isCovered = false
 
     var body: some View {
+        chrome.accessibilityHidden(isCovered)
+    }
+
+    @ViewBuilder private var chrome: some View {
         let entry = self.entry
         let appearance = entry.appearanceBox.appearance
         let radius = appearance.cornerRadius ?? 10
@@ -259,6 +273,11 @@ struct _PresentationChrome: View {
             }
             .background(Rectangle().fill(appearance.background ?? AnyShapeStyle(BackgroundStyle())))
             .transition(.move(edge: .bottom))
+        case .windowCover:
+            _PresentationContent(entry: entry)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .transition(.identity)
         case .alert, .confirmationDialog:
             ZStack {
                 Color.black.opacity(0.2)
@@ -313,7 +332,7 @@ struct _SheetActionBar: View {
 
 extension _PresentationChrome: _GraphComparable {
     nonisolated static func _isIdentical(_ lhs: _PresentationChrome, _ rhs: _PresentationChrome) -> Bool {
-        _onMainActor { lhs.entry === rhs.entry && lhs.anchor == rhs.anchor }
+        _onMainActor { lhs.entry === rhs.entry && lhs.anchor == rhs.anchor && lhs.isCovered == rhs.isCovered }
     }
 }
 
@@ -398,6 +417,15 @@ extension View {
         return fullScreenCover(isPresented: presented, onDismiss: onDismiss) {
             Group { if let value = item.wrappedValue { content(value) } }
         }
+    }
+
+    /// Not in Apple's SwiftUI, whose apps put a window of their own above the scene's for this: covers the window and
+    /// everything it presents (sheets, menus, alerts, those that come later too), at once, while `isPresented`. What is
+    /// under it gets no touches, keys or shortcuts, and screen readers don't read it. For an app's lock screen.
+    public func _windowCover<Content: View>(isPresented: Bool, @ViewBuilder content: @escaping () -> Content) -> some View {
+        accessibilityHidden(isPresented)
+            .modifier(_SheetModifier(isPresented: .constant(isPresented), onDismiss: nil, content: content, kind: .windowCover))
+            .toolbar(isPresented ? .hidden : .automatic, for: .automatic)
     }
 
     public func popover<Content: View>(isPresented: Binding<Bool>, attachmentAnchor: PopoverAttachmentAnchor = .rect(.bounds), arrowEdge: Edge = .top, @ViewBuilder content: @escaping () -> Content) -> some View {

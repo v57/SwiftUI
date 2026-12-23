@@ -1,8 +1,17 @@
 import Foundation
+import Observation
 import Testing
 import UniformTypeIdentifiers
 @testable import _SwiftUICore
 import SwiftUIHeadless
+
+@MainActor @Observable
+private final class LockModel {
+    var locked = false
+    var first = true
+    var second = false
+    var presses = 0
+}
 
 @MainActor
 @Suite(.serialized)
@@ -116,6 +125,45 @@ struct PresentationFeatureTests {
         host.finishAnimations()
         #expect(!host.texts.contains("Close"))
         #expect(host.graph.windowConfiguration.isToolbarHidden != true)
+    }
+
+    /// A window cover (an app's lock screen) stays above a sheet, also one presented under it, takes the keys and hides
+    /// what's under it from screen readers.
+    @Test func windowCoverHidesSheetsAndKeys() {
+        struct Screen: View {
+            @Bindable var model: LockModel
+            var body: some View {
+                Button("base") { model.presses += 1 }.keyboardShortcut("b")
+                    .sheet(isPresented: $model.first) { Text("first") }
+                    .sheet(isPresented: $model.second) { Text("second") }
+                    ._windowCover(isPresented: model.locked) { Text("locked") }
+            }
+        }
+        let model = LockModel()
+        let host = TestHost(Screen(model: model))
+        host.flush()
+        func isHidden(_ text: String) -> Bool {
+            var view = host.view(withText: text)
+            while let current = view {
+                if current.accessibility?.isHidden == true { return true }
+                view = current.superview
+            }
+            return false
+        }
+        #expect(host.graph.performKeyboardShortcut(KeyboardShortcut("b")) && model.presses == 1)
+        model.locked = true
+        host.flush()
+        #expect(host.texts.last == "locked" && host.graph.isCovered)
+        model.second = true
+        host.flush()
+        host.finishAnimations()
+        #expect(host.texts.contains("second") && host.texts.last == "locked")
+        #expect(!host.graph.performKeyboardShortcut(KeyboardShortcut("b")) && model.presses == 1)
+        #expect(!host.graph.dismissTopPresentation() && model.first)
+        #expect(isHidden("base") && isHidden("first") && isHidden("second") && !isHidden("locked"))
+        model.locked = false
+        host.flush()
+        #expect(!host.texts.contains("locked") && !host.graph.isCovered && !isHidden("first") && !isHidden("base"))
     }
 
     /// A menu opened in a sheet with toolbar actions (a picker in a form) picks its option: the presentation layer
