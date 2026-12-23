@@ -1,5 +1,6 @@
 package dev.v57.swiftui
 
+import android.annotation.SuppressLint
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.content.Context
@@ -11,6 +12,7 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.text.Editable
+import android.text.TextUtils
 import android.text.InputType
 import android.text.TextWatcher
 import android.util.TypedValue
@@ -213,7 +215,106 @@ class TextFieldNode(host: HostView, id: Int) : NodeView(host, id, KIND_TEXT_FIEL
         override fun onSelectionChanged(start: Int, end: Int) {
             super.onSelectionChanged(start, end)
             reportSelection(min(start, end), max(start, end))
+            showSource()
+            if (numbersLines) invalidate()
         }
+
+        override fun onDraw(canvas: android.graphics.Canvas) {
+            super.onDraw(canvas)
+            if (numbersLines) drawLineNumbers(canvas)
+        }
+
+        // A preview's pictures, rules and tables fit the width the text is about to get.
+        override fun onMeasure(width: Int, height: Int) {
+            styles?.fit(text, MeasureSpec.getSize(width) - totalPaddingLeft - totalPaddingRight)
+            super.onMeasure(width, height)
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) pressed = target(event)
+            val box = pressed ?: return super.onTouchEvent(event)
+            // A checkbox or a block's Copy takes its touch: the caret stays where it is, and no keyboard opens.
+            if (event.actionMasked == MotionEvent.ACTION_UP) {
+                pressed = null
+                if (isEnabled && target(event) === box) {
+                    if (box is TextStyles.CheckboxSpan) styles?.toggle(text, box) else if (box is TextStyles.GroundSpan) styles?.copy(text, box)
+                }
+            } else if (event.actionMasked == MotionEvent.ACTION_CANCEL) pressed = null
+            return true
+        }
+    }
+    private var pressed: Any? = null
+
+    /** What a touch is on in a live preview: a checkbox, or a block's Copy */
+    private fun target(event: MotionEvent): Any? {
+        val layout = field.layout ?: return null
+        val x = event.x - field.totalPaddingLeft + field.scrollX
+        val y = event.y - field.totalPaddingTop + field.scrollY
+        if (styles == null || y < 0 || y > layout.height) return null
+        val line = layout.getLineForVertical(y.toInt())
+        val start = layout.getLineStart(line)
+        val end = layout.getLineEnd(line)
+        val boxes = field.text.getSpans(start, end, TextStyles.CheckboxSpan::class.java)
+        boxes.firstOrNull { x >= it.left && x <= it.left + it.width }?.let { return it }
+        // The line under a bare fence too: that one is thinner than a finger.
+        val above = max(0, layout.getLineStart(max(0, line - 1)))
+        return field.text.getSpans(start, end, TextStyles.GroundSpan::class.java).firstOrNull {
+            val top = field.text.getSpanStart(it)
+            top in start until max(end, start + 1) && it.copies(x, layout.width) || line > 0 && top in above until start && it.copies(x, layout.width)
+        }
+    }
+
+    // Called by EditText's constructor too, before this node's properties exist.
+    private fun showSource() {
+        if (typing || updating) return
+        @Suppress("UNNECESSARY_SAFE_CALL")
+        styles?.select(field.text, field.selectionStart, field.selectionEnd, field.isFocused)
+    }
+    private var numbersLines = false
+    private var styles: TextStyles? = null
+    private val numberPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textAlign = android.graphics.Paint.Align.RIGHT }
+    /** Where the text's lines (paragraphs) start, for their numbers; null: to be found again */
+    private var lineStarts: IntArray? = null
+
+    private fun starts(): IntArray = lineStarts ?: run {
+        val text = field.text
+        val characters = CharArray(text.length).also { TextUtils.getChars(text, 0, text.length, it, 0) }
+        var starts = IntArray(64)
+        var count = 1
+        for (index in characters.indices) if (characters[index] == '\n') {
+            if (count == starts.size) starts = starts.copyOf(count * 2)
+            starts[count++] = index + 1
+        }
+        starts.copyOf(count).also { lineStarts = it }
+    }
+
+    /** The number of each line beside its first row, the caret's in the text's color. */
+    private fun drawLineNumbers(canvas: android.graphics.Canvas) {
+        val layout = field.layout ?: return
+        val starts = starts()
+        numberPaint.typeface = field.typeface
+        numberPaint.textSize = field.textSize * 0.85f
+        val top = field.totalPaddingTop
+        val right = field.scrollX + field.paddingLeft - numberPaint.textSize * 0.8f
+        val caret = starts.binarySearch(field.selectionEnd.coerceAtLeast(0)).let { if (it >= 0) it else -it - 2 }
+        val first = layout.getLineForVertical(field.scrollY - top)
+        var line = starts.binarySearch(layout.getLineStart(first)).let { if (it >= 0) it else -it - 1 }
+        while (line < starts.size) {
+            val row = layout.getLineForOffset(starts[line])
+            val baseline = layout.getLineBaseline(row) + top
+            if (baseline - field.lineHeight > field.scrollY + field.height) break
+            numberPaint.color = withAlpha(field.currentTextColor, if (line == caret && field.isFocused) 0.9f else 0.35f)
+            canvas.drawText((line + 1).toString(), right, baseline.toFloat(), numberPaint)
+            line++
+        }
+    }
+
+    /** Room for the numbers, three digits at least */
+    private fun gutter(): Int {
+        numberPaint.typeface = field.typeface
+        numberPaint.textSize = field.textSize * 0.85f
+        return (numberPaint.measureText("0") * max(3, starts().size.toString().length) + numberPaint.textSize * 1.6f).roundToInt()
     }
     private var tracksSelection = false
     private var updating = false
@@ -234,6 +335,7 @@ class TextFieldNode(host: HostView, id: Int) : NodeView(host, id, KIND_TEXT_FIEL
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) { typing = true }
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable?) {
+                lineStarts = null
                 if (!updating) host.event(nodeId, Events.SET_TEXT, text = s.toString())
                 typing = false
                 reportSelection(min(field.selectionStart, field.selectionEnd), max(field.selectionStart, field.selectionEnd))
@@ -246,6 +348,7 @@ class TextFieldNode(host: HostView, id: Int) : NodeView(host, id, KIND_TEXT_FIEL
             } else false
         }
         field.onFocusChangeListener = View.OnFocusChangeListener { _, focused ->
+            showSource()
             host.event(nodeId, Events.FOCUS_CHANGED, if (focused) 1.0 else 0.0)
         }
     }
@@ -287,6 +390,9 @@ class TextFieldNode(host: HostView, id: Int) : NodeView(host, id, KIND_TEXT_FIEL
         val keyboard = r.u8()
         val capitalization = r.u8()
         val selectionStart = r.i32(); val selectionLength = r.i32()
+        val numbers = r.bool()
+        val spacing = r.f32() * d
+        val runs = TextStyles.read(r)
         tracksSelection = flags and 64 != 0
         val enabled = flags and 1 != 0
         val secure = flags and 2 != 0
@@ -302,6 +408,12 @@ class TextFieldNode(host: HostView, id: Int) : NodeView(host, id, KIND_TEXT_FIEL
             field.inputType = inputType(secure, multiline, noAutocorrect, keyboard, capitalization, contentType)
             autofill(contentType)
             field.isSingleLine = !multiline
+            // After `isSingleLine`, which puts its own transformation in the dots' place.
+            field.transformationMethod = when {
+                secure -> android.text.method.PasswordTransformationMethod.getInstance()
+                multiline -> null
+                else -> android.text.method.SingleLineTransformationMethod.getInstance()
+            }
             field.imeOptions = if (multiline) EditorInfo.IME_ACTION_NONE else EditorInfo.IME_ACTION_DONE
             field.gravity = (if (multiline) Gravity.TOP else Gravity.CENTER_VERTICAL) or Gravity.START
             // A text editor (flag 4) is a plain page: no underline and no inset, as on the other platforms.
@@ -321,9 +433,22 @@ class TextFieldNode(host: HostView, id: Int) : NodeView(host, id, KIND_TEXT_FIEL
             }
         }
         if (field.text.toString() != text) {
-            val selection = field.selectionEnd
-            field.setText(text)
-            field.setSelection(min(selection.coerceAtLeast(0), text.length))
+            val current = field.text
+            val most = min(current.length, text.length)
+            var head = 0
+            while (head < most && current[head] == text[head]) head++
+            var tail = 0
+            while (tail < most - head && current[current.length - 1 - tail] == text[text.length - 1 - tail]) tail++
+            if (flags and 4 != 0 && head + tail > 0) {
+                // A command changed a part of an editor's text: only that is replaced, so the keyboard, the undo steps
+                // and the rest of the text's styles stay.
+                current.replace(head, current.length - tail, text, head, text.length - tail)
+            } else {
+                val selection = field.selectionEnd
+                field.setText(text)
+                field.setSelection(min(selection.coerceAtLeast(0), text.length))
+                styles = null
+            }
         }
         if (!typing && selectionStart >= 0 && (field.selectionStart != selectionStart || field.selectionEnd != selectionStart + selectionLength)) {
             val end = field.text.length
@@ -334,6 +459,7 @@ class TextFieldNode(host: HostView, id: Int) : NodeView(host, id, KIND_TEXT_FIEL
         if (field.hint?.toString() != placeholder) field.hint = placeholder
         if (field.isEnabled != enabled) field.isEnabled = enabled
         if (field.textSize != size * d) field.setTextSize(TypedValue.COMPLEX_UNIT_PX, size * d)
+        if (field.lineSpacingExtra != spacing) field.setLineSpacing(spacing, 1f)
         val typeface = Fonts.typeface(design, weight, italic, name)
         if (field.typeface != typeface) field.typeface = typeface
         if (field.currentTextColor != color || configured != styled) {
@@ -341,6 +467,16 @@ class TextFieldNode(host: HostView, id: Int) : NodeView(host, id, KIND_TEXT_FIEL
             field.setTextColor(color)
             field.setHintTextColor(withAlpha(color, 0.5f))
         }
+        if (runs.isNotEmpty() || styles != null) {
+            val current = styles ?: TextStyles(field, d).also {
+                styles = it
+                it.fit(field.text, field.width - field.totalPaddingLeft - field.totalPaddingRight)
+            }
+            current.apply(field.text, runs, field.selectionStart, field.selectionEnd, field.isFocused)
+        }
+        numbersLines = numbers
+        val left = if (numbers) gutter() else if (flags and 4 != 0) 0 else field.paddingLeft
+        if (field.paddingLeft != left) field.setPadding(left, field.paddingTop, field.paddingRight, field.paddingBottom)
         val textAlignment = when (alignment) { 1 -> TEXT_ALIGNMENT_CENTER; 2 -> TEXT_ALIGNMENT_VIEW_END; else -> TEXT_ALIGNMENT_VIEW_START }
         if (field.textAlignment != textAlignment) field.textAlignment = textAlignment
         updating = false
@@ -366,12 +502,14 @@ private fun inputType(secure: Boolean, multiline: Boolean, noAutocorrect: Boolea
     var type = when {
         keyboard == 4 || keyboard == 11 -> InputType.TYPE_CLASS_NUMBER
         keyboard == 8 -> InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-        keyboard == 5 || contentType == "telephoneNumber" -> InputType.TYPE_CLASS_PHONE
+        // Digits and separators, as on iOS: a phone pad has both, where a number field takes digits alone.
+        keyboard == 2 || keyboard == 5 || contentType == "telephoneNumber" -> InputType.TYPE_CLASS_PHONE
         else -> InputType.TYPE_CLASS_TEXT
     }
+    if (secure && type != InputType.TYPE_CLASS_TEXT) return InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
     if (type == InputType.TYPE_CLASS_TEXT) {
         type = type or when {
-            secure -> if (keyboard == 4 || keyboard == 11) InputType.TYPE_NUMBER_VARIATION_PASSWORD else InputType.TYPE_TEXT_VARIATION_PASSWORD
+            secure -> InputType.TYPE_TEXT_VARIATION_PASSWORD
             keyboard == 3 || contentType == "URL" -> InputType.TYPE_TEXT_VARIATION_URI
             keyboard == 7 || contentType == "emailAddress" || contentType == "username" -> InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
             contentType == "name" || contentType == "givenName" || contentType == "familyName" -> InputType.TYPE_TEXT_VARIATION_PERSON_NAME

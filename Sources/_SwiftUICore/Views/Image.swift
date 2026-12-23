@@ -30,6 +30,18 @@ public struct ResolvedImage: Hashable, Sendable {
     /// Symbol effects to run (`symbolEffect`).
     public var symbolEffects: [_SymbolEffectRequest] = []
     public var contentTransition = ContentTransition.interpolate
+
+    /// The one color a backend draws a symbol in when its symbols are single-color glyphs. With a palette that is the
+    /// mark's, except in a filled shape (`checkmark.circle.fill`): its glyph is the shape with the mark cut out, so it
+    /// takes the shape's color, the palette's second.
+    public var glyphColor: Color.Resolved? {
+        guard renderingMode != nil, renderingMode != .monochrome, let first = paletteColors.first else { return tint }
+        if renderingMode == .palette, paletteColors.count > 1, case .system(let name) = source {
+            let parts = name.split(separator: ".")
+            if parts.count > 2, parts.last == "fill" { return paletteColors[1] }
+        }
+        return first
+    }
 }
 
 /// An opaque platform image with its intrinsic size (compared by identity).

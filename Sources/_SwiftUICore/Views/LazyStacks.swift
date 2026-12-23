@@ -94,7 +94,11 @@ public enum ScrollIndicatorVisibility: Sendable { case automatic, visible, hidde
 
 extension View {
     public func scrollDisabled(_ disabled: Bool) -> some View { environment(\.scrollDisabled, disabled) }
-    public func scrollDismissesKeyboard(_ mode: ScrollDismissesKeyboardMode) -> some View { self }
+    /// Dragging the content puts the on-screen keyboard away (Android; `automatic` leaves it). `interactively` does it as
+    /// `immediately` does: only iOS lets a finger drag the keyboard.
+    public func scrollDismissesKeyboard(_ mode: ScrollDismissesKeyboardMode) -> some View {
+        transformEnvironment(\.scrollConfiguration) { $0.dismissesKeyboard = mode == .immediately || mode == .interactively }
+    }
 }
 
 extension ViewListID {
@@ -380,6 +384,12 @@ extension _ViewInputs {
         viewportObserver.order = depth
         viewportObserver.onChange = { _ in items.invalidate() }
         viewportObserver.isEager = true
+        // While no row shows, nothing asks where the stack is: it finds out itself, or a stack that comes in (or moves)
+        // in the middle of the viewport would go on filtering for its old place.
+        let originObserver = Attribute<CGFloat>(subgraph, isEqual: { $0 == $1 }) { geometry.value.origin[axis] }
+        originObserver.order = depth
+        originObserver.onChange = { _ in if items.peekValue?.isEmpty ?? true { items.invalidate() } }
+        originObserver.isEager = true
         let path = self.path
         let tracer = self.tracer
         let computer = Attribute<LayoutComputer>(subgraph, isEqual: LayoutComputer.equivalence) {

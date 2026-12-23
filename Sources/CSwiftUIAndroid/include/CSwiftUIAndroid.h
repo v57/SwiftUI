@@ -49,7 +49,8 @@ void sui_web_evaluate(int32_t id, int32_t request, const char *script);
 
 /// SurfaceSession's calls: a view something else draws into, with raw input (AndroidSurface.swift). `create` returns its
 /// id, or -1; `place` puts the picture in a part of the view (dp).
-int32_t sui_surface_create(void);
+/// `takesInput`: every finger, mouse button and key over it, and the keyboard's focus.
+int32_t sui_surface_create(bool takesInput);
 void sui_surface_place(int32_t id, float x, float y, float width, float height);
 void sui_surface_keyboard(int32_t id, bool shown);
 void sui_surface_release(int32_t id);

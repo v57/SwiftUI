@@ -49,6 +49,63 @@ struct ByteWriter {
     /// ARGB, 8 bits per channel.
     mutating func color(_ color: Color.Resolved) { u32(Self.argb(color)) }
 
+    /// How a text editor's text is styled, by UTF-16 offsets: the colors, then the other styles.
+    mutating func textRuns(_ field: ResolvedTextField) {
+        i32(field.foregroundRuns.count)
+        if !field.foregroundRuns.isEmpty {
+            // Scalars outside the BMP take two UTF-16 units.
+            var wide: [Int] = []
+            var index = 0
+            for scalar in field.text.unicodeScalars {
+                if scalar.value > 0xFFFF { wide.append(index) }
+                index += 1
+            }
+            func units(_ offset: Int) -> Int {
+                var low = 0, high = wide.count
+                while low < high {
+                    let middle = (low + high) / 2
+                    if wide[middle] < offset { low = middle + 1 } else { high = middle }
+                }
+                return offset + low
+            }
+            for run in field.foregroundRuns {
+                i32(units(run.range.lowerBound)); i32(units(run.range.upperBound))
+                color(run.color)
+            }
+        }
+        i32(field.styleRuns.count)
+        for run in field.styleRuns {
+            i32(run.range.lowerBound); i32(run.range.upperBound)
+            let isPlain = run.preview == nil && run.shows == .always
+            u8((run.isBold ? 1 : 0) | (run.isItalic ? 2 : 0) | (run.isStruckThrough ? 4 : 0) | (run.isMonospaced ? 8 : 0) | (isPlain ? 0 : 16))
+            f32(run.scale)
+            optionalColor(run.background)
+            if !isPlain { preview(run) }
+        }
+    }
+
+    /// When the run shows, the text whose caret decides it, and what it shows.
+    private mutating func preview(_ run: ResolvedTextField.StyleRun) {
+        u8(run.shows.rawValue)
+        i32(run.block?.lowerBound ?? -1); i32(run.block?.upperBound ?? -1)
+        optionalColor(run.color)
+        switch run.preview {
+        case nil: u8(0)
+        case .hidden?: u8(1)
+        case .text(let text, let indent, let width)?: u8(2); string(text); f32(indent); f32(width)
+        case .checkbox(let isOn, let target, let toggled, let indent, let width)?:
+            u8(3); bool(isOn); i32(target.lowerBound); i32(target.upperBound); string(toggled); f32(indent); f32(width)
+        case .rule?: u8(4)
+        case .column(let column, let alignment)?: u8(5); i32(column); u8(alignment == .center ? 1 : alignment == .trailing ? 2 : 0)
+        case .image(let path, let width, let height, let fraction)?:
+            u8(6); string(path); f32(width ?? 0); f32(height ?? 0); f32(fraction ?? 0)
+        case .height(let height)?: u8(7); f32(height)
+        case .indent(let first, let rest)?: u8(8); f32(first); f32(rest)
+        case .ground(let radius, let copies)?: u8(9); f32(radius); i32(copies?.lowerBound ?? -1); i32(copies?.upperBound ?? -1)
+        case .aligned(let alignment)?: u8(10); u8(alignment == .center ? 1 : alignment == .trailing ? 2 : 0)
+        }
+    }
+
     /// A color that may be absent (flag byte + ARGB).
     mutating func optionalColor(_ color: Color.Resolved?) {
         bool(color != nil)
@@ -262,6 +319,9 @@ extension ByteWriter {
             u8(field.autocapitalization.map { UInt8($0) } ?? 255)
             i32(field.selection?.lowerBound ?? -1)
             i32(field.selection?.count ?? 0)
+            bool(field.showsLineNumbers)
+            f32(field.lineSpacing)
+            textRuns(field)
         case .slider(let slider):
             f64(slider.value)
             f64(slider.range.lowerBound)
@@ -283,18 +343,21 @@ extension ByteWriter {
             bool(scroll.initialAnchor != nil)
             f32(scroll.initialAnchor?.x ?? CGFloat(0)); f32(scroll.initialAnchor?.y ?? CGFloat(0))
             u8(Self.bounce(scroll.verticalBounce)); u8(Self.bounce(scroll.horizontalBounce))
-            bool(actions.scrollSnapTarget != nil)
+            u8((scroll.snaps ? 1 : 0) | (scroll.dismissesKeyboard ? 2 : 0))
         case .effect(let effect):
             self.effect(effect)
             // What the view must handle itself (touches are only claimed when someone listens).
             var flags: UInt8 = 0
             if actions.primary != nil { flags |= 1 }
-            if actions.pointer != nil || actions.dragItem != nil { flags |= 2 }
+            if actions.pointer != nil { flags |= 2 }
             if actions.pressed != nil { flags |= 4 }
             if actions.secondaryClick != nil { flags |= 8 }
             // Hover handlers (onHover, onContinuousHover): fed by mouse/stylus hover and by
             // touches (a touch platform has no hover); they never claim touches.
             if actions.hover != nil || actions.hoverLocation != nil { flags |= 16 }
+            // A long press drags; a drag looks for a target.
+            if actions.dragItem != nil { flags |= 32 }
+            if !actions.dropTypes.isEmpty { flags |= 64 }
             u8(flags)
         case .datePicker(let picker):
             f64(picker.date.timeIntervalSince1970)
@@ -348,8 +411,7 @@ extension ByteWriter {
             i32(AndroidBitmap.bitmap(for: platform.object)?.id ?? -1)
         }
         bool(image.isResizable)
-        let tinted = image.renderingMode == nil || image.renderingMode == .monochrome
-        optionalColor(tinted ? image.tint : (image.paletteColors.first ?? image.tint))
+        optionalColor(image.glyphColor)
         optionalColor(image.redactedColor)
     }
 

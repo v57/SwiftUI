@@ -11,21 +11,22 @@ import CoreGraphics
 /// globals the runtime fills in when the class is first used; in the AppKit catalog the first
 /// `NodeAnimation` was stored through one of them still zero, which overwrote its class pointer, and
 /// releasing it crashed in `Renderer.tick`.
+/// The big payloads are boxed: every node of the tree holds two contents, and most hold nothing.
 public enum RenderContent: Equatable {
     case empty
     indirect case text(ResolvedText)
     case color(Color.Resolved)
-    case shape(ResolvedShape)
-    case image(ResolvedImage)
+    indirect case shape(ResolvedShape)
+    indirect case image(ResolvedImage)
     /// Container: children are the label.
-    case button(ResolvedButton)
+    indirect case button(ResolvedButton)
     case toggle(ResolvedToggle)
-    case textField(ResolvedTextField)
-    case slider(ResolvedSlider)
+    indirect case textField(ResolvedTextField)
+    indirect case slider(ResolvedSlider)
     /// Container: children are the scrollable content.
-    case scrollView(ResolvedScrollView)
+    indirect case scrollView(ResolvedScrollView)
     /// Container applying a display effect to its children.
-    case effect(DisplayEffect)
+    indirect case effect(DisplayEffect)
     indirect case datePicker(ResolvedDatePicker)
     case colorWell(Color.Resolved)
     /// Canvas drawing commands, in the node's local coordinates.
@@ -115,8 +116,26 @@ public struct ResolvedTextField: Equatable, Sendable {
     public var selection: Range<Int>?
     /// Text editors: a gutter numbers the lines (`textEditorLineNumbers`).
     public var showsLineNumbers = false
+    /// Text editors: `lineSpacing`
+    public var lineSpacing: CGFloat = 0
     /// `TextEditor(text: Binding<AttributedString>)`: the text's foreground colors, by Unicode scalar offsets.
     public var foregroundRuns: [ForegroundRun] = []
+    /// `textEditorHighlighting`: weights, slants, sizes and grounds besides the colors, by UTF-16 offsets.
+    public var styleRuns: [StyleRun] = []
+
+    public struct StyleRun: Equatable, Sendable {
+        /// UTF-16 offsets
+        public var range: Range<Int>
+        public var background: Color.Resolved?
+        public var isBold: Bool, isItalic: Bool, isStruckThrough: Bool, isMonospaced: Bool
+        public var scale: CGFloat
+        /// A live preview, with the run's color
+        public var preview: TextEditorPreview?
+        public var color: Color.Resolved?
+        public var shows: TextEditorRun.Phase
+        /// Where the caret turns the preview into the source
+        public var block: Range<Int>?
+    }
 
     /// A range of the text drawn in one color.
     public struct ForegroundRun: Equatable, Sendable {
@@ -156,6 +175,10 @@ public struct ResolvedScrollView: Equatable, Sendable {
     public var initialAnchor: UnitPoint?
     /// Incremented to flash the scroll indicators.
     public var flashCount = 0
+    /// Whether it rests only where `scrollTargetBehavior` says (`RenderActions.scrollSnapTarget`)
+    public var snaps = false
+    /// Whether dragging the content puts the on-screen keyboard away (`scrollDismissesKeyboard`)
+    public var dismissesKeyboard = false
 }
 
 public enum DisplayEffect: Equatable, Sendable {
@@ -223,7 +246,8 @@ public struct RenderActions {
     /// The button's `.keyboardShortcut` now; nil without one or while the button is disabled.
     public var keyboardShortcut: (@MainActor () -> KeyboardShortcut?)?
     /// Right click / long press (context menus).
-    public var secondaryClick: (@MainActor () -> Void)?
+    /// At the click or the long press in the view, where the backend knows it.
+    public var secondaryClick: (@MainActor (CGPoint?) -> Void)?
     /// Scroll views report their content offset.
     public var scrolled: (@MainActor (CGPoint) -> Void)?
     /// Responder-chain actions handled by the view (selector name → handler; false = not handled).
@@ -262,10 +286,27 @@ public struct PointerEvent: Sendable {
     public var phase: Phase
     public var location: CGPoint
     public var timestamp: Double
-    public init(phase: Phase, location: CGPoint, timestamp: Double) {
+    /// Two fingers on the view: how far they have spread and turned since the second came down. Nil with one finger,
+    /// and always with a mouse.
+    public var pinch: Pinch?
+
+    public struct Pinch: Hashable, Sendable {
+        public var magnification: CGFloat
+        public var degrees: Double
+        /// Between the two fingers when the second came down.
+        public var startLocation: CGPoint
+        public init(magnification: CGFloat, degrees: Double, startLocation: CGPoint) {
+            self.magnification = magnification
+            self.degrees = degrees
+            self.startLocation = startLocation
+        }
+    }
+
+    public init(phase: Phase, location: CGPoint, timestamp: Double, pinch: Pinch? = nil) {
         self.phase = phase
         self.location = location
         self.timestamp = timestamp
+        self.pinch = pinch
     }
 }
 
@@ -377,6 +418,8 @@ public protocol RenderBackend: PlatformServices {
     func readPasteboardString() -> String?
     /// Decodes image data (PNG, JPEG, ...) into a platform image.
     func decodeImage(_ data: Data, scale: CGFloat) -> PlatformImage?
+    /// The same cut to `maxPixelSize` on its long side, without holding up the main thread where the backend can.
+    func decodeImage(_ data: Data, maxPixelSize: Int?) async -> PlatformImage?
     /// Called before the renderer applies a batch of changes (a commit or an animation frame); every
     /// call until `didCommit()` belongs to it (AppKit opens one Core Animation transaction for it).
     func willCommit()
@@ -397,6 +440,7 @@ extension RenderBackend {
     public func writeToPasteboard(_ items: [Any]) {}
     public func performHapticFeedback(_ feedback: SensoryFeedback) {}
     public func decodeImage(_ data: Data, scale: CGFloat) -> PlatformImage? { nil }
+    public func decodeImage(_ data: Data, maxPixelSize: Int?) async -> PlatformImage? { decodeImage(data, scale: 1) }
     public func readPasteboard() -> [NSItemProvider] { [] }
     public func readPasteboardString() -> String? { nil }
     public func willCommit() {}

@@ -574,9 +574,122 @@ extension EnvironmentValues {
 extension View {
     /// Not Apple API: text editors in the content number their lines in a gutter at their leading edge, drawn by the
     /// backend from the text view's own line geometry (wrapped lines get one number; the caret's line is emphasized).
-    /// `.automatic` and `.hidden` show none. GTK draws it; other backends ignore it so far.
+    /// `.automatic` and `.hidden` show none. GTK and Android draw it; other backends ignore it so far.
     public func textEditorLineNumbers(_ visibility: Visibility) -> some View {
         environment(\.textEditorLineNumbers, visibility)
+    }
+
+    /// Not Apple API: styles the text of the text editors in the content as it's typed (syntax colors, headings), while
+    /// their binding stays a plain string. `runs` is asked again when the text or `id` changes: put into `id` what else
+    /// the styles depend on (the language, the theme). GTK draws the colors, Android all of it.
+    public func textEditorHighlighting(_ id: some Hashable & Sendable, runs: @escaping (String) -> [TextEditorRun]) -> some View {
+        environment(\.textEditorHighlighting, TextEditorHighlighting(id: AnyHashable(id), runs: runs))
+    }
+}
+
+/// How a part of a text editor's text looks (`textEditorHighlighting`).
+public struct TextEditorRun: Equatable, Sendable {
+    /// UTF-16 offsets
+    public var range: Range<Int>
+    /// nil: the editor's own
+    public var color: Color?
+    /// Behind the text
+    public var background: Color?
+    public var isBold: Bool
+    public var isItalic: Bool
+    public var isStruckThrough: Bool
+    public var isMonospaced: Bool
+    /// Of the editor's font size
+    public var scale: CGFloat
+    /// What shows instead of the text, or what its lines are drawn with
+    public var preview: TextEditorPreview?
+    /// Whether the run is there for the source, for the preview (while the caret isn't in `block`), or always
+    public var shows: Phase
+    /// Where the caret turns a preview into the source; nil: the lines the run is on
+    public var block: Range<Int>?
+
+    public enum Phase: UInt8, Sendable { case always, source, preview }
+
+    public init(
+        range: Range<Int>, color: Color? = nil, background: Color? = nil, isBold: Bool = false, isItalic: Bool = false,
+        isStruckThrough: Bool = false, isMonospaced: Bool = false, scale: CGFloat = 1, preview: TextEditorPreview? = nil,
+        shows: Phase = .always, block: Range<Int>? = nil
+    ) {
+        self.range = range
+        self.color = color
+        self.background = background
+        self.isBold = isBold
+        self.isItalic = isItalic
+        self.isStruckThrough = isStruckThrough
+        self.isMonospaced = isMonospaced
+        self.scale = scale
+        self.preview = preview
+        self.shows = shows
+        self.block = block
+    }
+
+    /// Whether it does more than color the text.
+    var isStyled: Bool {
+        background != nil || isBold || isItalic || isStruckThrough || isMonospaced || scale != 1 || preview != nil || shows != .always
+    }
+}
+
+/// A live preview in a text editor (`TextEditorRun.preview`): the text stays what it is, and what stands for it shows
+/// while the caret isn't there. Sizes are in points. Android draws them; elsewhere the text shows as it is.
+public enum TextEditorPreview: Equatable, Sendable {
+    /// Nothing, for the marks around styled text
+    case hidden
+    /// Another text (a bullet), centered in `mark` points after `indent`
+    case text(String, indent: CGFloat, mark: CGFloat)
+    /// A checkbox in the same place; a tap puts `toggled` in the place of `target`'s text
+    case checkbox(isOn: Bool, target: Range<Int>, toggled: String, indent: CGFloat, mark: CGFloat)
+    /// A line across the editor
+    case rule
+    /// What's between the cells of a table's row: the run is what comes before the cell in `column`, and the columns of
+    /// the `block` line up. `alignment` is the cell's.
+    case column(Int, alignment: TextAlignment)
+    /// The picture in a file, as wide as it is or as fits; with a size, no larger than that. `fraction` is a part of the
+    /// editor's width.
+    case image(path: String, width: CGFloat? = nil, height: CGFloat? = nil, fraction: CGFloat? = nil)
+    /// Whole lines: their height, whatever they hold (a code block's fences)
+    case height(CGFloat)
+    /// Whole lines: where each begins, and where its wrapped rows do; with the run's color, a bar at the start
+    case indent(first: CGFloat, rest: CGFloat)
+    /// Whole lines: the run's background as one ground across the editor, with a button on its first line that copies
+    /// the text in `copies`
+    case ground(cornerRadius: CGFloat, copies: Range<Int>?)
+    /// Whole lines: which side they're on
+    case aligned(TextAlignment)
+}
+
+struct TextEditorHighlighting: Equatable {
+    var id: AnyHashable
+    var runs: (String) -> [TextEditorRun]
+    static func == (a: Self, b: Self) -> Bool { a.id == b.id }
+
+    /// The last text's runs: the editor's content is resolved again for its selection and focus too.
+    @MainActor final class Memory {
+        private var highlighting: TextEditorHighlighting?
+        private var text = ""
+        private var runs: [TextEditorRun] = []
+
+        func runs(of text: String, by highlighting: TextEditorHighlighting) -> [TextEditorRun] {
+            if self.highlighting != highlighting || self.text != text {
+                let length = text.utf16.count
+                runs = highlighting.runs(text).filter { !$0.range.isEmpty && $0.range.lowerBound >= 0 && $0.range.upperBound <= length }
+                self.highlighting = highlighting
+                self.text = text
+            }
+            return runs
+        }
+    }
+}
+
+struct TextEditorHighlightingKey: EnvironmentKey { static var defaultValue: TextEditorHighlighting? { nil } }
+extension EnvironmentValues {
+    var textEditorHighlighting: TextEditorHighlighting? {
+        get { self[TextEditorHighlightingKey.self] }
+        set { self[TextEditorHighlightingKey.self] = newValue }
     }
 }
 

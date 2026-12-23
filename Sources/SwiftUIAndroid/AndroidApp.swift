@@ -1,6 +1,7 @@
 #if os(Android)
 import Foundation
 import CSwiftUIAndroid
+import SwiftUIPortability
 import _SwiftUICore
 
 /// Runs an `App` on Android. The activity owns the main loop: `App.main()` (called by the host
@@ -46,10 +47,44 @@ public enum AndroidAppRunner {
             guard let token = token as? PresentedWindow else { return }
             close { $0.scene == token.scene }
         }
+        listenForOpenedURLs()
+        runBackgroundTasks()
         if ProcessInfo.processInfo.environment["SWIFTUI_PERF"] != nil || AndroidSystemProperties.get("debug.swiftui.perf") == "1" {
             AndroidPerf.enabled = true
         }
     }
+
+    /// Links and documents opened in the app, and what other apps share with it (Opening.kt), go to `onOpenURL`: files as
+    /// file URLs of the app's own copies, shared text as a `data:` URL.
+    private static func listenForOpenedURLs() {
+        let listener = AndroidServices.listen { message in
+            let urls = message.fields.dropFirst().compactMap { field -> URL? in
+                guard field.hasPrefix("text:") else { return URL(string: field) }
+                return URL(string: "data:text/plain;charset=utf-8;base64," + Data(field.dropFirst(5).utf8).base64EncodedString())
+            }
+            DispatchQueue.main.async { AppRuntime.openWhenHandled(urls) }
+        }
+        AndroidServices.call("opening.listen", [String(listener)])
+    }
+
+    /// The turns `backgroundTask` handlers get (Background.kt): an identifier, and "stop" when its time is over.
+    private static func runBackgroundTasks() {
+        guard !AppRuntime.backgroundTasks.isEmpty else { return }
+        let listener = AndroidServices.listen { message in
+            let identifier = message[0], stops = message[1] == "stop"
+            Task { @MainActor in
+                runningTasks.removeValue(forKey: identifier)?.cancel()
+                guard !stops, let perform = AppRuntime.backgroundTasks[identifier] else { return }
+                runningTasks[identifier] = Task {
+                    await perform(())
+                    AndroidServices.call("background.finished", [identifier, "0"])
+                }
+            }
+        }
+        AndroidServices.call("background.listen", [String(listener)])
+    }
+
+    private static var runningTasks: [String: Task<Void, Never>] = [:]
 
     /// A window opened from code (`HostingWindow`): its description is a scene appended after the app's.
     final class PresentedWindow {
@@ -133,6 +168,10 @@ public enum AndroidAppRunner {
             window = pending.removeValue(forKey: number)
         } else if number >= 0, Int(number) < scenes.count {
             window = (Int(number), nil)
+        } else if number == -2 {
+            // An activity of its own for one scene (AutofillActivity). Without that scene, not another one in its place.
+            guard let id = AndroidServices.call("window.scene")?[0], let index = scenes.firstIndex(where: { $0.id == id }) else { return nil }
+            window = (index, nil)
         } else {
             window = nil
         }

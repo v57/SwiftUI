@@ -54,6 +54,16 @@ internal class WebSession private constructor(context: Context) {
         view.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView, progress: Int) = state()
             override fun onReceivedTitle(view: WebView, title: String?) = state()
+            // A page's messages to the app come as prompts: unlike a JavaScript interface, which every frame gets, a
+            // prompt says which address it's from.
+            override fun onJsPrompt(
+                view: WebView, url: String?, message: String?, defaultValue: String?, result: android.webkit.JsPromptResult,
+            ): Boolean {
+                if (message != BRIDGE) return super.onJsPrompt(view, url, message, defaultValue, result)
+                result.confirm("")
+                Native.webEvent(id, MESSAGE, 0, "${url.orEmpty()}\n${defaultValue.orEmpty()}")
+                return true
+            }
         }
     }
 
@@ -80,6 +90,8 @@ internal class WebSession private constructor(context: Context) {
         private const val STATE = 1
         private const val FAILED = 2
         private const val RESULT = 3
+        private const val MESSAGE = 4
+        private const val BRIDGE = "dev.v57.bridge"
 
         private val sessions = SparseArray<WebSession>()
 

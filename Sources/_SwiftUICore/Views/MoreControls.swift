@@ -57,11 +57,50 @@ public struct KeyboardShortcut: Hashable, Sendable {
     public static let cancelAction = KeyboardShortcut(.escape, modifiers: [])
 }
 
-/// Two-way connection between a `@FocusState` and a focusable control.
+/// Two-way connection between a focusable control and the `@FocusState`s bound to it: `focused` modifiers around one
+/// another (a form row's own, and its app's on the field in it) all follow the control, and each moves its focus.
 @MainActor
 struct FocusRequest {
-    let isFocused: @MainActor () -> Bool
-    let setFocused: @MainActor (Bool) -> Void
+    struct Connection {
+        let isFocused: @MainActor () -> Bool
+        let setFocused: @MainActor (Bool) -> Void
+    }
+
+    /// What a control's bindings last agreed on, kept by the control
+    @MainActor
+    final class Memory {
+        var isFocused = false
+    }
+
+    private var connections: [Connection]
+
+    init(isFocused: @escaping @MainActor () -> Bool, setFocused: @escaping @MainActor (Bool) -> Void) {
+        connections = [Connection(isFocused: isFocused, setFocused: setFocused)]
+    }
+
+    /// This one inside `outer`.
+    func inside(_ outer: FocusRequest?) -> FocusRequest {
+        guard let outer else { return self }
+        var both = self
+        both.connections += outer.connections
+        return both
+    }
+
+    func isFocused() -> Bool { connections.reduce(false) { $1.isFocused() || $0 } }
+
+    /// Whether the control should have the focus: when its bindings differ, the one that changed asks for it, or lets go
+    /// of it. The control's answer brings the others along.
+    func isWanted(_ memory: Memory) -> Bool {
+        let values = connections.map { $0.isFocused() }
+        guard Set(values).count == 1 else { return !memory.isFocused }
+        memory.isFocused = values[0]
+        return values[0]
+    }
+
+    func setFocused(_ focused: Bool, _ memory: Memory) {
+        memory.isFocused = focused
+        for connection in connections { connection.setFocused(focused) }
+    }
 }
 
 extension FocusRequest: _GraphComparable {
@@ -161,8 +200,11 @@ extension EnvironmentValues {
 }
 
 extension View {
+    /// Without hit testing the view takes no clicks or touches at all, gestures and menus included: what's behind it
+    /// gets them.
     public func allowsHitTesting(_ enabled: Bool) -> some View {
         transformEnvironment(\.allowsHitTesting) { $0 = $0 && enabled }
+            .modifier(_HitTestingEffect(isEnabled: enabled))
     }
 
     public func keyboardShortcut(_ key: KeyEquivalent, modifiers: EventModifiers = .command) -> some View {
@@ -272,19 +314,21 @@ extension View {
     }
 
     public func focused(_ condition: FocusState<Bool>.Binding) -> some View {
-        environment(\.focusRequest, FocusRequest(
+        let request = FocusRequest(
             isFocused: { condition.wrappedValue },
             setFocused: { if condition.wrappedValue != $0 { condition.wrappedValue = $0 } }
-        ))
+        )
+        return transformEnvironment(\.focusRequest) { $0 = request.inside($0) }
     }
 
     public func focused<V: Hashable>(_ binding: FocusState<V?>.Binding, equals value: V) -> some View {
-        environment(\.focusRequest, FocusRequest(
+        let request = FocusRequest(
             isFocused: { binding.wrappedValue == value },
             setFocused: { focused in
                 if focused { binding.wrappedValue = value } else if binding.wrappedValue == value { binding.wrappedValue = nil }
             }
-        ))
+        )
+        return transformEnvironment(\.focusRequest) { $0 = request.inside($0) }
     }
 
 }

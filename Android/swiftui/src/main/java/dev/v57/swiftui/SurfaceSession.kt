@@ -16,11 +16,11 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 
 /**
- * The view behind Swift's `AndroidSurface`: something else draws into it (a video decoder), and it takes every finger,
+ * The view behind Swift's `AndroidSurface`: something else draws into it (a video decoder), and, unless it is a picture only, it takes every finger,
  * mouse button and key as they come instead of SwiftUI's gestures. Everything runs on the main thread.
  */
-internal class SurfaceSession private constructor(context: Context) : TextureView.SurfaceTextureListener {
-    val view = InputSurfaceView(context, this)
+internal class SurfaceSession private constructor(context: Context, takesInput: Boolean) : TextureView.SurfaceTextureListener {
+    val view = InputSurfaceView(context, this, takesInput)
     val id = NativeViews.add(view)
     private var surface: Surface? = null
     /** Where the picture goes in the view, in dp; the whole view while null. */
@@ -76,7 +76,7 @@ internal class SurfaceSession private constructor(context: Context) : TextureVie
     companion object {
         private val sessions = SparseArray<SurfaceSession>()
 
-        @JvmStatic fun create(): Int = SurfaceSession(SecretStore.context).let { sessions.put(it.id, it); it.id }
+        @JvmStatic fun create(takesInput: Boolean): Int = SurfaceSession(SecretStore.context, takesInput).let { sessions.put(it.id, it); it.id }
 
         @JvmStatic fun place(id: Int, x: Float, y: Float, width: Float, height: Float) {
             val session = sessions.get(id) ?: return
@@ -96,22 +96,22 @@ internal class SurfaceSession private constructor(context: Context) : TextureVie
 }
 
 /** The drawing surface with raw input. Coordinates go to Swift in dp, from its top left corner. */
-internal class InputSurfaceView(context: Context, private val session: SurfaceSession) : TextureView(context) {
+internal class InputSurfaceView(context: Context, private val session: SurfaceSession, private val takesInput: Boolean) : TextureView(context) {
     private val density = resources.displayMetrics.density
     /** The on-screen keyboard types here while it's shown; a hardware one always does while the view has the focus. */
     private var wantsKeyboard = false
     private var keyboardVisible = false
 
     init {
-        isFocusable = true
-        isFocusableInTouchMode = true
+        isFocusable = takesInput
+        isFocusableInTouchMode = takesInput
         defaultFocusHighlightEnabled = false
     }
 
     /** Takes the focus as it appears: a hardware keyboard types into it at once, and a field's on-screen one goes away. */
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        post {
+        if (takesInput) post {
             requestFocus()
             if (!wantsKeyboard) context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(windowToken, 0)
         }
@@ -120,6 +120,7 @@ internal class InputSurfaceView(context: Context, private val session: SurfaceSe
     // MARK: Fingers and the mouse
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (!takesInput) return false
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             if (!isFocused) requestFocus()
             parent?.requestDisallowInterceptTouchEvent(true)
@@ -146,11 +147,13 @@ internal class InputSurfaceView(context: Context, private val session: SurfaceSe
     }
 
     override fun onHoverEvent(event: MotionEvent): Boolean {
+        if (!takesInput) return false
         if (event.actionMasked != MotionEvent.ACTION_HOVER_EXIT) pointer(MOVED, event)
         return true
     }
 
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        if (!takesInput) return super.onGenericMotionEvent(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_BUTTON_PRESS -> pointer(PRESSED, event, event.actionButton)
             MotionEvent.ACTION_BUTTON_RELEASE -> pointer(RELEASED, event, event.actionButton)

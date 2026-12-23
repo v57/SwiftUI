@@ -128,11 +128,14 @@ private struct ClosureDropHandler: _DropHandler {
 
 private struct DelegateDropHandler: _DropHandler {
     let delegate: any DropDelegate
+    private func info(at location: CGPoint) -> DropInfo {
+        DropInfo(location: location, providers: DragSessions.items.compactMap { $0 as? NSItemProvider })
+    }
     func targeted(_ value: Bool) {
-        let info = DropInfo(location: .zero, providers: [])
+        let info = info(at: DragSessions.location)
         if value { delegate.dropEntered(info: info) } else { delegate.dropExited(info: info) }
     }
-    func updated(location: CGPoint) { _ = delegate.dropUpdated(info: DropInfo(location: location, providers: [])) }
+    func updated(location: CGPoint) { _ = delegate.dropUpdated(info: info(at: location)) }
     func perform(providers: [AnyObject], location: CGPoint, types: [String]) -> Bool {
         let info = DropInfo(location: location, providers: providers.compactMap { $0 as? NSItemProvider })
         guard delegate.validateDrop(info: info) else { return false }
@@ -200,6 +203,11 @@ public enum DragSessions {
     }
 
     static var observers: [ObjectIdentifier: Observer] = [:]
+
+    /// What the drag over the window carries (platform item providers), and where it is in the target it enters or
+    /// leaves: for the delegate's `DropInfo` before the drop. Set by backends that know.
+    public static var items: [AnyObject] = []
+    public static var location = CGPoint.zero
 
     /// Called by backends when a drag starts and ends.
     public static func update(_ phase: DragSession.Phase) {

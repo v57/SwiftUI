@@ -61,7 +61,11 @@ internal class MediaSession private constructor(private val context: Context) : 
         player.setOnErrorListener { _, what, extra -> stopped(); isPrepared = false; report(FAILED, text = message(what, extra)); true }
         surface?.let(player::setSurface)
         try {
-            if (address.startsWith("/")) player.setDataSource(address) else player.setDataSource(context, Uri.parse(address))
+            if (address.startsWith("/")) {
+                FragmentedMovie.open(address)?.let(player::setDataSource) ?: player.setDataSource(address)
+            } else {
+                player.setDataSource(context, Uri.parse(address))
+            }
             player.prepareAsync()
         } catch (error: Exception) {
             // After `open` returned, as every other report.

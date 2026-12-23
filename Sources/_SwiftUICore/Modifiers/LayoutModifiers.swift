@@ -94,7 +94,10 @@ final class PaddingComputer: UnaryLayoutComputer {
         return ViewGeometry(
             origin: CGPoint(x: geometry.origin.x + insets.leading, y: geometry.origin.y + insets.top),
             size: size,
-            proposal: ProposedViewSize(size)
+            // What sizing offered it (measured), not the size it took: a scroll view's stack would share its own height
+            // out again between its flexible children.
+            proposal: ProposedViewSize(
+                width: geometry.proposal.width.map { max(0, $0 - insets.horizontal) }, height: geometry.proposal.height.map { max(0, $0 - insets.vertical) })
         )
     }
 
@@ -118,6 +121,18 @@ extension View {
 }
 
 // MARK: - Fixed frame
+
+extension UnaryLayoutComputer {
+    /// Where the content's guide is in a frame of `size` that aligns it.
+    fileprivate func alignment(_ key: AlignmentKey, in size: CGSize, proposal: ProposedViewSize, alignment: Alignment) -> CGFloat? {
+        let childSize = child.sizeThatFits(proposal)
+        guard let guide = child.explicitAlignment(key, in: childSize) else { return nil }
+        let frame = ViewGeometry(origin: .zero, size: size, proposal: ProposedViewSize(size))
+        // Without the content's own guides (the frame's would ask for this one again).
+        let placed = frame.aligning(childSize: childSize, child: child, container: ViewDimensions(size: size), alignment: alignment, proposal: proposal)
+        return guide + (key.axis == .horizontal ? placed.origin.x : placed.origin.y)
+    }
+}
 
 public struct _FrameLayout: UnaryLayoutModifier, Equatable {
     let width: CGFloat?
@@ -149,13 +164,16 @@ final class FrameComputer: UnaryLayoutComputer {
         return CGSize(width: width ?? childSize.width, height: height ?? childSize.height)
     }
 
-    override func explicitAlignment(_ key: AlignmentKey, in size: CGSize) -> CGFloat? { nil }
+    /// The content's own guides count through a frame (measured): a text in one still lines up by its baseline.
+    override func explicitAlignment(_ key: AlignmentKey, in size: CGSize) -> CGFloat? {
+        alignment(key, in: size, proposal: ProposedViewSize(width: width ?? size.width, height: height ?? size.height), alignment: alignment)
+    }
 
     override func placeChild(in geometry: ViewGeometry, child: LayoutComputer) -> ViewGeometry {
         // Unfixed axes pass the frame's own proposal through (as when sizing).
         let proposal = ProposedViewSize(width: width ?? geometry.proposal.width, height: height ?? geometry.proposal.height)
         let childSize = child.sizeThatFits(proposal)
-        return geometry.aligning(childSize: childSize, child: child, container: dimensions(size: geometry.size), alignment: alignment, proposal: proposal)
+        return geometry.aligning(childSize: childSize, child: child, container: ViewDimensions(size: geometry.size), alignment: alignment, proposal: proposal)
     }
 
     override func hasSameParameters(as other: LayoutComputer) -> Bool {
@@ -219,16 +237,23 @@ final class FlexFrameComputer: UnaryLayoutComputer {
         )
     }
 
-    override func explicitAlignment(_ key: AlignmentKey, in size: CGSize) -> CGFloat? { nil }
+    override func explicitAlignment(_ key: AlignmentKey, in size: CGSize) -> CGFloat? {
+        let l = layout
+        let proposal = ProposedViewSize(
+            width: Self.clampProposal(size.width, min: l.minWidth, ideal: l.idealWidth, max: l.maxWidth),
+            height: Self.clampProposal(size.height, min: l.minHeight, ideal: l.idealHeight, max: l.maxHeight)
+        )
+        return alignment(key, in: size, proposal: proposal, alignment: l.alignment)
+    }
 
     override func placeChild(in geometry: ViewGeometry, child: LayoutComputer) -> ViewGeometry {
         let l = layout
         let proposal = ProposedViewSize(
-            width: Self.clampProposal(geometry.size.width, min: l.minWidth, ideal: l.idealWidth, max: l.maxWidth),
-            height: Self.clampProposal(geometry.size.height, min: l.minHeight, ideal: l.idealHeight, max: l.maxHeight)
+            width: Self.clampProposal(geometry.proposal.width, min: l.minWidth, ideal: l.idealWidth, max: l.maxWidth),
+            height: Self.clampProposal(geometry.proposal.height, min: l.minHeight, ideal: l.idealHeight, max: l.maxHeight)
         )
         let childSize = child.sizeThatFits(proposal)
-        return geometry.aligning(childSize: childSize, child: child, container: dimensions(size: geometry.size), alignment: l.alignment, proposal: proposal)
+        return geometry.aligning(childSize: childSize, child: child, container: ViewDimensions(size: geometry.size), alignment: l.alignment, proposal: proposal)
     }
 
     override func hasSameParameters(as other: LayoutComputer) -> Bool {

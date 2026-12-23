@@ -7,5 +7,13 @@
             android:authorities="${applicationId}.swiftui.files"
             android:exported="false"
             android:grantUriPermissions="true" />
+        <!-- The app's own notifications (Opening.kt). An app that takes links or documents gives it filters in its own
+             manifest, App/Android/AndroidManifest.xml. -->
+        <activity
+            android:name="dev.v57.swiftui.OpenActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
     </application>
 </manifest>

@@ -53,9 +53,16 @@ public final class RenderNode {
     public internal(set) var presentation = RenderPresentation.identity
     public internal(set) var children: [RenderNode] = []
     public internal(set) weak var parent: RenderNode?
-    public internal(set) var actions = RenderActions()
+    public internal(set) var actions: RenderActions {
+        // Lent, not copied: reading one handler of all.
+        _read { if let rare { yield rare.actions } else { yield Self.noActions } }
+        _modify { yield &rareValues.actions }
+    }
     /// Accessibility properties attached by accessibility modifiers.
-    public internal(set) var accessibility: AccessibilityProperties?
+    public internal(set) var accessibility: AccessibilityProperties? {
+        get { rare?.accessibility }
+        set { if rare != nil || newValue != nil { rareValues.accessibility = newValue } }
+    }
     /// Backend view. Backends own its type.
     public var handle: AnyObject?
     /// The children's views as last given to the backend (a container's), for incremental syncs.
@@ -67,26 +74,64 @@ public final class RenderNode {
     var targetFrame: CGRect = .zero
     var animationScope: AnimationScope?
     /// Set on group nodes created by `.transition`.
-    var transition: AnyTransition?
+    var transition: AnyTransition? {
+        get { rare?.transition }
+        set { if rare != nil || newValue != nil { rareValues.transition = newValue } }
+    }
     /// Set on group nodes created by `.matchedGeometryEffect`.
-    var matchKey: AnyHashable?
+    var matchKey: AnyHashable? {
+        get { rare?.matchKey }
+        set { if rare != nil || newValue != nil { rareValues.matchKey = newValue } }
+    }
     /// A container standing in for its content (a list item's own space): transitions and matched
     /// geometry of the views just inside it apply to it. It has a platform view only while it holds
     /// some (a lazy item's placeholder costs the backend nothing, and moving it is free).
     var forwardsTransitions = false
     /// The transition and match key of a group just inside a forwarding container that was removed
     /// in this update (its views go before the container when an item is torn down).
-    var removedInnerTransition: AnyTransition?
-    var removedInnerMatchKey: AnyHashable?
+    var removedInnerTransition: AnyTransition? {
+        get { rare?.removedInnerTransition }
+        set { if rare != nil || newValue != nil { rareValues.removedInnerTransition = newValue } }
+    }
+    var removedInnerMatchKey: AnyHashable? {
+        get { rare?.removedInnerMatchKey }
+        set { if rare != nil || newValue != nil { rareValues.removedInnerMatchKey = newValue } }
+    }
     var isRemoved = false
     var needsContent = false
     var needsFrame = false
     var isPending = false
     var animation: NodeAnimation?
-    var transitionAnimation: TransitionAnimation?
+    var transitionAnimation: TransitionAnimation? {
+        get { rare?.transitionAnimation }
+        set { if rare != nil || newValue != nil { rareValues.transitionAnimation = newValue } }
+    }
     /// While the backend applies content that can't be interpolated, the animation of the change
     /// (backends run content transitions, e.g. a cross-fade, with it).
-    public internal(set) var contentAnimation: Animation?
+    public internal(set) var contentAnimation: Animation? {
+        get { rare?.contentAnimation }
+        set { if rare != nil || newValue != nil { rareValues.contentAnimation = newValue } }
+    }
+
+    /// What few nodes have, together most of a node's size: apart, so the thousands of layout-only nodes stay small.
+    private final class Rare {
+        var actions = RenderActions()
+        var accessibility: AccessibilityProperties?
+        var transition: AnyTransition?
+        var matchKey: AnyHashable?
+        var removedInnerTransition: AnyTransition?
+        var removedInnerMatchKey: AnyHashable?
+        var transitionAnimation: TransitionAnimation?
+        var contentAnimation: Animation?
+    }
+    private static let noActions = RenderActions()
+    private var rare: Rare?
+    private var rareValues: Rare {
+        if let rare { return rare }
+        let made = Rare()
+        rare = made
+        return made
+    }
 
     init(kind: Kind, path: ViewPath?) {
         self.kind = kind

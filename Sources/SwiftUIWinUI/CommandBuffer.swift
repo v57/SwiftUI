@@ -350,8 +350,7 @@ extension ByteWriter {
             i32(WinUIBitmap.bitmap(for: platform.object)?.id ?? -1)
         }
         bool(image.isResizable)
-        let tinted = image.renderingMode == nil || image.renderingMode == .monochrome
-        optionalColor(tinted ? image.tint : (image.paletteColors.first ?? image.tint))
+        optionalColor(image.glyphColor)
         optionalColor(image.redactedColor)
     }
 

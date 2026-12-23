@@ -1,6 +1,7 @@
 #if os(Android)
 import Foundation
 import CSwiftUIAndroid
+import SwiftUIPortability
 @_exported import _SwiftUICore
 
 /// The Swift side of one Android view (the backend's view handle). The Kotlin view lives in
@@ -335,6 +336,14 @@ public final class AndroidBackend: RenderBackend {
         return PlatformImage(object: AndroidBitmap(id: id), size: CGSize(width: CGFloat(size.0) / scale, height: CGFloat(size.1) / scale))
     }
 
+    public func decodeImage(_ data: Data, maxPixelSize: Int?) async -> PlatformImage? {
+        let answer = await Task.detached(priority: .userInitiated) {
+            AndroidServices.call("pictures.bitmap", [String(maxPixelSize ?? 0)], bytes: data)
+        }.value
+        guard let answer, let id = Int32(answer[0]), let width = Double(answer[1]), let height = Double(answer[2]) else { return nil }
+        return PlatformImage(object: AndroidBitmap(id: id), size: CGSize(width: width, height: height))
+    }
+
     public func readPasteboard() -> [NSItemProvider] {
         guard let text = AndroidPlatform.call(hostView, .paste, nil) else { return [] }
         return [NSItemProvider(object: text)]
@@ -354,6 +363,10 @@ enum AndroidPlatform {
         case reveal
         /// The keyboard without a text field (AndroidKeyboard): "1" or "0".
         case typing
+        /// "node,x,y": the answer to a scroll view's `scrollRest`.
+        case scrollTo
+        /// "node", then what other apps get of the drag, a line each ("text:…", "url:…", "file:///…").
+        case startDrag
     }
 
     @MainActor

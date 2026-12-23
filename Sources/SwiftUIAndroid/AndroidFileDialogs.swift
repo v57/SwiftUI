@@ -13,8 +13,7 @@ final class AndroidFileDialogs {
 
     func present(_ request: FileDialogRequest, host: sui_ref, completion: @escaping @MainActor ([URL]?) -> Void) {
         let types = request.contentTypes.compactMap { UTType($0) }
-        // Android gives apps no paths of folders.
-        if !types.isEmpty, types.allSatisfy({ $0.conforms(to: .directory) }) { return completion(nil) }
+        let picksFolder = request.kind == .open && !types.isEmpty && types.allSatisfy { $0.conforms(to: .directory) }
         let id = String(nextID)
         nextID += 1
         pending[id] = completion
@@ -22,7 +21,7 @@ final class AndroidFileDialogs {
         if request.kind == .save, (name as NSString).pathExtension.isEmpty, let ext = types.first?.preferredFilenameExtension {
             name += "." + ext
         }
-        let fields = [id, request.kind == .save ? "save" : "open", request.allowsMultipleSelection ? "1" : "0", name,
+        let fields = [id, request.kind == .save ? "save" : picksFolder ? "folder" : "open", request.allowsMultipleSelection ? "1" : "0", name,
                       Self.mimeTypes(types).joined(separator: ";")]
         if AndroidPlatform.call(host, .fileDialog, fields.joined(separator: "\u{1F}")) == nil { complete(id: id, paths: nil) }
     }

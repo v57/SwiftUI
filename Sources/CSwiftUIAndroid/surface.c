@@ -63,7 +63,7 @@ void sui_surface_load(JNIEnv *e, jclass native) {
     check(e);
     sessionClass = (*e)->NewGlobalRef(e, found);
     (*e)->DeleteLocalRef(e, found);
-    createMethod = (*e)->GetStaticMethodID(e, sessionClass, "create", "()I");
+    createMethod = (*e)->GetStaticMethodID(e, sessionClass, "create", "(Z)I");
     placeMethod = (*e)->GetStaticMethodID(e, sessionClass, "place", "(IFFFF)V");
     keyboardMethod = (*e)->GetStaticMethodID(e, sessionClass, "showKeyboard", "(IZ)V");
     releaseMethod = (*e)->GetStaticMethodID(e, sessionClass, "release", "(I)V");
@@ -71,10 +71,10 @@ void sui_surface_load(JNIEnv *e, jclass native) {
 
 // MARK: Swift → Kotlin
 
-int32_t sui_surface_create(void) {
+int32_t sui_surface_create(bool takesInput) {
     JNIEnv *e = sessionClass ? sui_jni_env() : NULL;
     if (!e) return -1;
-    jint id = (*e)->CallStaticIntMethod(e, sessionClass, createMethod);
+    jint id = (*e)->CallStaticIntMethod(e, sessionClass, createMethod, (jboolean)takesInput);
     if ((*e)->ExceptionCheck(e)) id = -1;
     check(e);
     return id;

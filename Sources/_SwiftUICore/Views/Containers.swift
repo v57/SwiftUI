@@ -49,7 +49,9 @@ public struct ScrollView<Content: View>: View {
                 horizontalBounce: configuration.horizontalBounce,
                 clipsContent: !configuration.clipDisabled,
                 initialAnchor: configuration.defaultAnchor,
-                flashCount: configuration.flashCount
+                flashCount: configuration.flashCount,
+                snaps: configuration.targetBehavior != .none,
+                dismissesKeyboard: configuration.dismissesKeyboard
             ))
         }
         var actions = RenderActions()

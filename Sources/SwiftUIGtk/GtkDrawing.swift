@@ -76,8 +76,7 @@ enum GtkDrawing {
             cairo_fill(cr)
             return
         }
-        let tinted = image.renderingMode == nil || image.renderingMode == .monochrome
-        let tint = tinted ? image.tint : (image.paletteColors.first ?? image.tint)
+        let tint = image.glyphColor
         switch image.source {
         case .system:
             drawSymbol(image, color: tint ?? GtkTheme.foreground, in: cr, size: size)

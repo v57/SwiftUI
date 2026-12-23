@@ -1,11 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Vault keeps what the v57 apps share (SharedStore.kt). -->
+    <queries><provider android:authorities="dev.v57.vault.shared" /></queries>
+    <!-- No backup to anyone's cloud: the apps keep keys and passwords in their files. -->
     <application
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/no_backup"
         android:label="${appLabel}"
         android:icon="@mipmap/ic_launcher"
         android:theme="@android:style/Theme.DeviceDefault.DayNight"
-        android:hardwareAccelerated="true">
+        android:hardwareAccelerated="true"
+        android:enableOnBackInvokedCallback="true">
+        <meta-data android:name="dev.v57.swiftui.shared" android:value="dev.v57.vault.shared" />
         <!-- simpleperf / Perfetto can profile release builds. -->
         <profileable android:shell="true" />
         <activity

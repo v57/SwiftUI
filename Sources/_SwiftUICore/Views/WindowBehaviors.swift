@@ -35,6 +35,9 @@ public struct WindowConfiguration: Equatable, @unchecked Sendable {
     public var preferredColorScheme: ColorScheme?
     /// `windowMenuBarVisibility(.hidden)`: the content draws the window's menu bar itself (`windowMenuBar`).
     public var isMenuBarHidden: Bool?
+    /// `statusBarHidden` and `persistentSystemOverlays`: the system's bars over the window (phones and tablets).
+    public var isStatusBarHidden: Bool?
+    public var areSystemOverlaysHidden: Bool?
     public var allowsActivationEvents: Bool?
     public var resizeObservers: [WindowResizeObserver] = []
     /// `dismissalConfirmationDialog` in a window: closing asks first.
@@ -49,6 +52,7 @@ public struct WindowConfiguration: Equatable, @unchecked Sendable {
             && lhs.isToolbarHidden == rhs.isToolbarHidden && lhs.isToolbarBackgroundHidden == rhs.isToolbarBackgroundHidden
             && lhs.toolbarColorScheme == rhs.toolbarColorScheme && lhs.allowsActivationEvents == rhs.allowsActivationEvents
             && lhs.preferredColorScheme == rhs.preferredColorScheme && lhs.isMenuBarHidden == rhs.isMenuBarHidden
+            && lhs.isStatusBarHidden == rhs.isStatusBarHidden && lhs.areSystemOverlaysHidden == rhs.areSystemOverlaysHidden
             && lhs.resizeObservers.map(ObjectIdentifier.init) == rhs.resizeObservers.map(ObjectIdentifier.init)
             && (lhs.closeConfirmation == nil) == (rhs.closeConfirmation == nil)
     }
@@ -68,6 +72,8 @@ public struct WindowConfiguration: Equatable, @unchecked Sendable {
         toolbarColorScheme = next.toolbarColorScheme ?? toolbarColorScheme
         preferredColorScheme = next.preferredColorScheme ?? preferredColorScheme
         isMenuBarHidden = next.isMenuBarHidden ?? isMenuBarHidden
+        isStatusBarHidden = next.isStatusBarHidden ?? isStatusBarHidden
+        areSystemOverlaysHidden = next.areSystemOverlaysHidden ?? areSystemOverlaysHidden
         allowsActivationEvents = next.allowsActivationEvents ?? allowsActivationEvents
         resizeObservers += next.resizeObservers
         closeConfirmation = next.closeConfirmation ?? closeConfirmation

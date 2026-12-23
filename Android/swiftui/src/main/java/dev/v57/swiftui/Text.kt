@@ -35,6 +35,8 @@ object Fonts {
         runCatching { Typeface.createFromAsset(context.assets, "MaterialSymbolsOutlined.ttf") }.getOrElse { Typeface.DEFAULT }
     }
 
+    fun symbols(filled: Boolean, weight: Int) = varied(symbols, "'FILL' ${if (filled) 1 else 0}, 'wght' $weight")
+
     fun typeface(design: Int, weight: Int, italic: Boolean, name: String?): Typeface {
         val key = "$design/$weight/$italic/$name"
         cache[key]?.let { return it }
@@ -47,6 +49,16 @@ object Fonts {
         val result = Typeface.create(base, weight.coerceIn(1, 1000), italic)
         cache[key] = result
         return result
+    }
+
+    private val variedCache = HashMap<Pair<Typeface, String>, Typeface>()
+
+    /** The typeface with its axes set: made once, as each made anew holds a font collection of its own (8 KB). */
+    fun varied(typeface: Typeface, axes: String): Typeface = variedCache.getOrPut(typeface to axes) {
+        val paint = Paint()
+        paint.typeface = typeface
+        paint.fontVariationSettings = axes
+        paint.typeface ?: typeface
     }
 
     private fun named(name: String): Typeface? {
@@ -75,8 +87,10 @@ class FontSpan(
         if (letterSpacingPx != 0f && sizePx > 0) paint.letterSpacing = letterSpacingPx / sizePx
         if (baselineShiftPx != 0f) paint.baselineShift -= baselineShiftPx.toInt()
         if (features != null) paint.fontFeatureSettings = features
-        if (variation != null) paint.fontVariationSettings = variation
+        if (variation != null) paint.typeface = Fonts.varied(typeface, variation)
     }
+
+    fun scaled(by: Float) = FontSpan(typeface, sizePx * by, letterSpacingPx * by, baselineShiftPx * by, features, variation)
 }
 
 /** A link run: tapping it opens the URL (through the view's openURL action). */
@@ -97,13 +111,42 @@ class TextSpec(
     val firstSizePx: Float,
     val gradient: Gradient?,
 ) {
+    /** The text at `widthPx`; one that doesn't fit its lines is smaller, down to `minimumScaleFactor`. */
     fun layout(paint: TextPaint, widthPx: Int): StaticLayout {
+        val whole = layout(text, 1f, paint, widthPx)
+        if (minimumScaleFactor >= 1 || lineLimit <= 0 || !isCut(whole)) return whole
+        var scale = 1f
+        if (lineLimit == 1) {
+            paint.textSize = firstSizePx
+            // Glyphs' widths are rounded: a little less than what the sizes say.
+            scale = widthPx / max(1f, Layout.getDesiredWidth(text, paint)) + 0.02f
+        }
+        while (true) {
+            scale = max(minimumScaleFactor, min(scale - 0.02f, 1f))
+            val layout = layout(scaled(scale), scale, paint, widthPx)
+            if (scale <= minimumScaleFactor || !isCut(layout)) return layout
+        }
+    }
+
+    private fun isCut(layout: StaticLayout) = layout.lineCount > 0 && layout.getEllipsisCount(layout.lineCount - 1) > 0
+
+    private fun scaled(scale: Float): CharSequence {
+        val copy = SpannableStringBuilder(text)
+        for (span in copy.getSpans(0, copy.length, FontSpan::class.java)) {
+            val start = copy.getSpanStart(span); val end = copy.getSpanEnd(span)
+            copy.removeSpan(span)
+            copy.setSpan(span.scaled(scale), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        return copy
+    }
+
+    private fun layout(text: CharSequence, scale: Float, paint: TextPaint, widthPx: Int): StaticLayout {
         val alignment = when (alignment) {
             1 -> Layout.Alignment.ALIGN_CENTER
             2 -> Layout.Alignment.ALIGN_OPPOSITE
             else -> Layout.Alignment.ALIGN_NORMAL
         }
-        paint.textSize = firstSizePx
+        paint.textSize = firstSizePx * scale
         val builder = StaticLayout.Builder.obtain(text, 0, text.length, paint, max(1, widthPx))
             .setAlignment(alignment)
             .setIncludePad(false)

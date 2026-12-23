@@ -449,6 +449,42 @@ struct InteractionTests {
         #expect(model.log == ["row 110", "row 110", "double"])
     }
 
+    /// Lifting one finger ends the pinch; the drag beside it goes on with the other, and no tap comes of it.
+    @Test func pinchesMagnifyAndTurn() {
+        struct Screen: View {
+            let model: InteractionModel
+            @GestureState var pinch: CGFloat = 1
+            @GestureState var drag = CGSize.zero
+            var body: some View {
+                Text("page").frame(width: 200, height: 200)
+                    .gesture(
+                        MagnifyGesture()
+                            .updating($pinch) { value, state, _ in state = value.magnification }
+                            .onEnded { model.log.append("zoomed \($0.magnification)") }
+                            .simultaneously(with: DragGesture(minimumDistance: 8)
+                                .updating($drag) { value, state, _ in state = value.translation }
+                                .onEnded { model.log.append("dragged \(Int($0.translation.width))") }))
+                Text("pinch \(Int(pinch * 10)) drag \(Int(drag.width))")
+                Text("dial").gesture(RotateGesture().onEnded { model.log.append("turned \(Int($0.rotation.degrees))") })
+                Text("tap").gesture(TapGesture().onEnded { model.log.append("tapped") })
+            }
+        }
+        let model = InteractionModel()
+        let host = TestHost(Screen(model: model))
+        host.pinch("page", magnification: 2) {
+            #expect(model.log == ["zoomed 2.0"])
+            #expect(host.view(withText: "pinch 10 drag 0") != nil)
+        }
+        #expect(model.log == ["zoomed 2.0", "dragged 30"])
+        #expect(host.view(withText: "pinch 10 drag 0") != nil)
+        model.log = []
+        host.pinch("dial", magnification: 1, degrees: 90)
+        host.pinch("tap", magnification: 1.5)
+        #expect(model.log == ["turned 90"])
+        host.pinch("page", magnification: 3)
+        #expect(model.log == ["turned 90", "zoomed 3.0", "dragged 30"])
+    }
+
     @Test func controlsBoundToObservableModelsUpdate() {
         struct Screen: View {
             @Bindable var model: InteractionModel

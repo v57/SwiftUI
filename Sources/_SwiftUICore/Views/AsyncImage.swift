@@ -28,6 +28,13 @@ extension Image {
         guard let image = ImageDecoder.backend?.decodeImage(data, scale: scale) else { return nil }
         self.init(_platformImage: image)
     }
+
+    /// Not Apple API: like `init(_platformData:)`, cut to `maxPixelSize` on its long side (never enlarged) and decoded
+    /// off the main thread where the backend can (Android); each pixel is a point.
+    @MainActor
+    public static func _decoded(_ data: Data, maxPixelSize: Int? = nil) async -> Image? {
+        await ImageDecoder.backend?.decodeImage(data, maxPixelSize: maxPixelSize).map { Image(_platformImage: $0) }
+    }
 }
 
 struct ImageDecoderKey: EnvironmentKey { static let defaultValue = ImageDecoder { _, _ in nil } }

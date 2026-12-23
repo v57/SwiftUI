@@ -80,6 +80,7 @@ class _TapRecognizer<Value>: _TypedRecognizer<Value> {
             if event.timestamp - lastTapTime > 0.4 { taps = 0 }
             start = event
         case .moved:
+            if event.pinch != nil { return finish(.failed) }
             if let start, distance(start.location, event.location) > 10 { finish(.failed) }
         case .ended:
             guard let start, distance(start.location, event.location) <= 10 else { return finish(.failed) }
@@ -255,17 +256,64 @@ public struct WindowDragGesture: Gesture {
     }
 }
 
-/// Pinch / rotation need multi-touch input; on pointer-only platforms they never fire.
+/// Two fingers spreading or closing. Needs a touch screen whose backend reports `PointerEvent.pinch` (Android); with a
+/// pointer it never fires.
 public struct MagnifyGesture: Gesture {
     public struct Value: Equatable, Sendable { public var magnification: CGFloat; public var startLocation: CGPoint }
-    public init(minimumScaleDelta: CGFloat = 0.01) {}
-    public func _makeRecognizer() -> _TypedRecognizer<Value> { _TypedRecognizer() }
+    public var minimumScaleDelta: CGFloat
+    public init(minimumScaleDelta: CGFloat = 0.01) { self.minimumScaleDelta = minimumScaleDelta }
+    public func _makeRecognizer() -> _TypedRecognizer<Value> {
+        let minimum = minimumScaleDelta
+        return _PinchRecognizer(
+            starts: { abs($0.magnification - 1) >= minimum },
+            value: { Value(magnification: $0.magnification, startLocation: $0.startLocation) })
+    }
 }
 
+/// Two fingers turning around each other; like `MagnifyGesture`, only from a touch screen.
 public struct RotateGesture: Gesture {
     public struct Value: Equatable, Sendable { public var rotation: Angle; public var startLocation: CGPoint }
-    public init(minimumAngleDelta: Angle = .degrees(1)) {}
-    public func _makeRecognizer() -> _TypedRecognizer<Value> { _TypedRecognizer() }
+    public var minimumAngleDelta: Angle
+    public init(minimumAngleDelta: Angle = .degrees(1)) { self.minimumAngleDelta = minimumAngleDelta }
+    public func _makeRecognizer() -> _TypedRecognizer<Value> {
+        let minimum = abs(minimumAngleDelta.degrees)
+        return _PinchRecognizer(
+            starts: { abs($0.degrees) >= minimum },
+            value: { Value(rotation: .degrees($0.degrees), startLocation: $0.startLocation) })
+    }
+}
+
+/// Follows two fingers from their first real movement until one of them lifts.
+@MainActor
+final class _PinchRecognizer<Value>: _TypedRecognizer<Value> {
+    let starts: (PointerEvent.Pinch) -> Bool
+    let value: (PointerEvent.Pinch) -> Value
+    private var last: PointerEvent.Pinch?
+
+    init(starts: @escaping (PointerEvent.Pinch) -> Bool, value: @escaping (PointerEvent.Pinch) -> Value) {
+        self.starts = starts
+        self.value = value
+    }
+
+    override func handle(_ event: PointerEvent) {
+        switch event.phase {
+        case .began: break
+        case .moved:
+            if let pinch = event.pinch {
+                if state != .active {
+                    guard starts(pinch) else { return }
+                    state = .active
+                }
+                last = pinch
+                emitChanged(value(pinch))
+            } else if state == .active, let last {
+                emitEnded(value(last))
+            }
+        case .ended:
+            if state == .active, let last { emitEnded(value(last)) } else { finish(.failed) }
+        case .cancelled: finish(.failed)
+        }
+    }
 }
 
 @MainActor
@@ -352,8 +400,8 @@ public struct SimultaneousGesture<First: Gesture, Second: Gesture>: Gesture {
         let combined = _MultiRecognizer<Value>(children: [a, b])
         a.changed.append { [unowned combined] in combined.emitChanged(Value(first: $0, second: nil)) }
         b.changed.append { [unowned combined] in combined.emitChanged(Value(first: nil, second: $0)) }
-        a.ended.append { [unowned combined] in combined.emitEnded(Value(first: $0, second: nil)) }
-        b.ended.append { [unowned combined] in combined.emitEnded(Value(first: nil, second: $0)) }
+        a.ended.append { [unowned combined] in combined.report(Value(first: $0, second: nil)) }
+        b.ended.append { [unowned combined] in combined.report(Value(first: nil, second: $0)) }
         return combined
     }
 }
@@ -406,8 +454,15 @@ final class _MultiRecognizer<Value>: _TypedRecognizer<Value> {
             child.handle(event)
             if exclusive, child.state == .ended { break }
         }
-        if children.allSatisfy({ $0.state == .failed }) { finish(.failed) }
+        if children.allSatisfy({ $0.state == .failed }) { return finish(.failed) }
+        // One of two gestures ending leaves the other going (a pinch ends when a finger lifts, a drag goes on).
+        guard !exclusive, state != .ended, children.contains(where: { $0.state == .ended }) else { return }
+        if event.phase == .ended || event.phase == .cancelled || children.allSatisfy({ $0.state == .ended || $0.state == .failed }) {
+            finish(.ended)
+        }
     }
+    /// A child ended: tells the handlers, and leaves ending the whole to `handle`.
+    func report(_ value: Value) { for handler in ended { handler(value) } }
     override func resume(from previous: _GestureRecognizer) {
         guard let previous = previous as? _MultiRecognizer<Value> else { return }
         for (child, old) in zip(children, previous.children) { child.resume(from: old) }

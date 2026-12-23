@@ -222,7 +222,7 @@ final class WinUIHost {
         case .pressed: actions.pressed?(a != 0)
         case .submit: actions.submit?()
         case .focusChanged: actions.focusChanged?(a != 0)
-        case .secondaryClick: actions.secondaryClick?()
+        case .secondaryClick: actions.secondaryClick?(nil)
         case .scrolled: actions.scrolled?(CGPoint(x: a, y: b))
         case .scrollPhase:
             let phases: [ScrollPhase] = [.idle, .tracking, .interacting, .decelerating, .animating]

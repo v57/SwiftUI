@@ -48,6 +48,8 @@ public struct WindowDescription {
     public var id: String?
     /// Presenting values (`WindowGroup(for:)`): windows open only through `openWindow(value:)`.
     public var valueType: Any.Type?
+    /// The group has a value for a window opened without one, so it opens like a plain one.
+    public var hasDefaultValue = false
     /// A single-instance window (`Window`).
     public var isSingle = false
     private let buildGraph: @MainActor (any RenderBackend, AnyHashable?) -> ViewGraph
@@ -82,8 +84,8 @@ public struct WindowDescription {
     /// Builds the window's view graph (no presented value).
     public var makeGraph: @MainActor (any RenderBackend) -> ViewGraph { { makeGraphForValue($0, nil) } }
 
-    /// Opens at launch (the first plain window group / window).
-    public var opensAtLaunch: Bool { role == .main && valueType == nil && launchBehavior != .suppressed && kind == .standard }
+    /// Opens at launch (the first window group that needs no value / window).
+    public var opensAtLaunch: Bool { role == .main && (valueType == nil || hasDefaultValue) && launchBehavior != .suppressed && kind == .standard }
 
     /// Window chrome (`windowStyle`, `UtilityWindow`).
     public var kind: WindowKind = .standard
@@ -107,6 +109,7 @@ public struct WindowGroup<Content: View>: Scene {
     /// Makes a window's content from its presented value, once per window.
     let content: (AnyHashable?) -> () -> Content
     let valueType: Any.Type?
+    var hasDefaultValue = false
     var defaultSize: CGSize?
 
     public init(@ViewBuilder content: @escaping () -> Content) {
@@ -170,6 +173,7 @@ public struct WindowGroup<Content: View>: Scene {
             let box = _WindowValueBox(value: value?.base as? D ?? defaultValue())
             return { content(Binding(get: { box.value ?? defaultValue() }, set: { box.value = $0 })) }
         }
+        self.hasDefaultValue = true
     }
 
     public init<D: Codable & Hashable>(id: String? = nil, for type: D.Type, @ViewBuilder content: @escaping (Binding<D>) -> Content, defaultValue: @escaping () -> D) {
@@ -186,6 +190,7 @@ public struct WindowGroup<Content: View>: Scene {
         }
         description.id = id
         description.valueType = valueType
+        description.hasDefaultValue = hasDefaultValue
         windows.append(description)
     }
 

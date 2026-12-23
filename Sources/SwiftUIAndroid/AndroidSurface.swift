@@ -54,8 +54,9 @@ public final class AndroidSurface {
     private struct Reference { weak var surface: AndroidSurface? }
     private static var surfaces: [Int32: Reference] = [:]
 
-    public init() {
-        view = AndroidPlatformView(id: sui_surface_create())
+    /// `takesInput`: false for a picture only, which leaves touches and keys to the views around it.
+    public init(takesInput: Bool = true) {
+        view = AndroidPlatformView(id: sui_surface_create(takesInput))
         Self.surfaces[view.id] = Reference(surface: self)
     }
 
@@ -87,7 +88,7 @@ public final class AndroidSurface {
     }
 }
 
-/// An `AndroidSurface` at the size it is given, taking the keyboard's focus as it appears; what's behind it shows where its
+/// An `AndroidSurface` at the size it is given, taking the keyboard's focus as it appears (when it takes input); what's behind it shows where its
 /// picture doesn't reach.
 public struct AndroidSurfaceView: View {
     let surface: AndroidSurface

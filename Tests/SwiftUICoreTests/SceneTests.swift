@@ -47,6 +47,14 @@ struct SceneFeatureTests {
         #expect(window.defaultSize == CGSize(width: 400, height: 300))
     }
 
+    @Test func aGroupWithADefaultValueOpensAtLaunch() {
+        var windows: [WindowDescription] = []
+        WindowGroup(for: String.self) { Text($0.wrappedValue) } defaultValue: { "personal" }._collectWindows(into: &windows)
+        WindowGroup(for: String.self) { Text($0.wrappedValue ?? "") }._collectWindows(into: &windows)
+        #expect(windows[0].opensAtLaunch)
+        #expect(!windows[1].opensAtLaunch)
+    }
+
     @Test func utilityWindowsAndMenuBarExtras() {
         var windows: [WindowDescription] = []
         UtilityWindow("Inspector", id: "inspector") { Text("i") }._collectWindows(into: &windows)

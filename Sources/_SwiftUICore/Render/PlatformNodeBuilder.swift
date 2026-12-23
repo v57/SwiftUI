@@ -18,7 +18,7 @@ extension _ViewInputs {
     @discardableResult
     func makePlatformNode(
         content: Attribute<RenderContent>,
-        actions: RenderActions = RenderActions(),
+        actions: RenderActions? = nil,
         childOrigin: Attribute<CGPoint>? = nil
     ) -> _RenderInputs {
         let renderer = host.renderer
@@ -44,7 +44,7 @@ extension _ViewInputs {
 
     /// A platform render node for a view without children (text, images, shapes, colors): its
     /// sink computes the content itself, and no origin is made for children.
-    func makeLeafPlatformNode(actions: RenderActions = RenderActions(), content: @escaping @MainActor () -> RenderContent) {
+    func makeLeafPlatformNode(actions: RenderActions? = nil, content: @escaping @MainActor () -> RenderContent) {
         let renderer = host.renderer
         let node = makePlatformNodeWithoutSink(actions: actions)
         let geometry = self.geometry
@@ -64,11 +64,11 @@ extension _ViewInputs {
 
     /// Creates a platform render node for this view whose frame and content someone else pushes to
     /// the renderer (`makePlatformNode` adds the sink attribute that does).
-    func makePlatformNodeWithoutSink(actions: RenderActions = RenderActions()) -> RenderNode {
+    func makePlatformNodeWithoutSink(actions: RenderActions? = nil) -> RenderNode {
         let renderer = host.renderer
         let node = renderer.makePlatformNode(path: path)
         node.animationScope = animationScope
-        renderer.setActions(node, forwarding(actions, from: node))
+        if let actions { renderer.setActions(node, forwarding(actions, from: node)) }
         renderer.append(node, to: render.parent)
         subgraph.onDestroy { renderer.remove(node) }
         if let attachment = accessibility, !attachment.isConsumed {
@@ -91,8 +91,10 @@ extension _ViewInputs {
         let own = actions.pointer
         actions.pointer = { [weak node] event in
             if let node, let outer = gesture.node, let pointer = outer.actions.pointer {
-                pointer(PointerEvent(
-                    phase: event.phase, location: node.convert(event.location, to: outer), timestamp: event.timestamp))
+                var outerEvent = event
+                outerEvent.location = node.convert(event.location, to: outer)
+                if let start = event.pinch?.startLocation { outerEvent.pinch?.startLocation = node.convert(start, to: outer) }
+                pointer(outerEvent)
             }
             own?(event)
         }

@@ -17,50 +17,33 @@ open class SwiftUIActivity : Activity() {
         private set
 
     private val backCallback = OnBackInvokedCallback {
-        if (!Native.back(hostView.host)) finish()
+        if (!Native.back(hostView.host)) leave()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val library = libraryName()
-        // Foundation's home/temporary directories: the app's private storage.
-        if (android.system.Os.getenv("HOME").isNullOrEmpty() || android.system.Os.getenv("HOME") == "/") {
-            android.system.Os.setenv("HOME", filesDir.absolutePath, true)
-        }
-        android.system.Os.setenv("TMPDIR", cacheDir.absolutePath, true)
-        // The folders every other system gives a home (URL.documentsDirectory and the rest name them).
-        SharedFiles.linkDownloads(applicationContext)
-        for (name in listOf("Documents", "Downloads", ".cache", ".config", ".local/share")) java.io.File(filesDir, name).mkdirs()
-        // The system's language, or the app's own (Android's per-app languages): Swift's AppLanguage reads it.
-        val locale = resources.configuration.locales[0]
-        android.system.Os.setenv("LANG", locale.toLanguageTag(), true)
-        // Foundation doesn't know Android's time zone and falls back to UTC.
-        android.system.Os.setenv("TZ", java.util.TimeZone.getDefault().id, true)
-        // The device's kind and name for Swift (SwiftUIPortability's AndroidDevice).
-        android.system.Os.setenv("SWIFTUI_DEVICE_KIND", if (resources.configuration.smallestScreenWidthDp >= 600) "tablet" else "phone", true)
-        val deviceName = android.provider.Settings.Global.getString(contentResolver, android.provider.Settings.Global.DEVICE_NAME)
-        if (!deviceName.isNullOrBlank()) android.system.Os.setenv("SWIFTUI_DEVICE_NAME", deviceName, true)
-        SecretStore.context = applicationContext
-        if (!started) {
-            AppBundle.install(applicationContext)
-            FileDialogs.cleanUp(applicationContext)
-        }
         // Debugging: `am start -e env.NAME value` sets environment variables for the Swift app (debuggable builds:
         // any app can start this activity).
-        if (debuggable) intent.extras?.keySet()?.filter { it.startsWith("env.") }?.forEach { key ->
-            android.system.Os.setenv(key.removePrefix("env."), intent.getStringExtra(key) ?: "", true)
-        }
-        if (!started) {
-            System.loadLibrary(library)
-            check(Native.runMain(library)) { "lib$library.so has no SwiftUI App entry point" }
-            started = true
-        }
-        hostView = HostView(this, scene = intent.getIntExtra(EXTRA_SCENE, -1))
+        val environment = if (debuggable) intent.extras?.keySet().orEmpty().filter { it.startsWith("env.") }
+            .associate { it.removePrefix("env.") to (intent.getStringExtra(it) ?: "") } else emptyMap()
+        Activities.resumed(this)
+        AppHost.start(applicationContext, libraryName(), environment)
+        SystemServices.sceneName = sceneName
+        hostView = HostView(this, scene = if (sceneName != null) NAMED_SCENE else intent.getIntExtra(EXTRA_SCENE, -1))
         hostView.onToolbarChange = { items ->
             actionBar?.setDisplayHomeAsUpEnabled(items.any { it.id == BACK })
             invalidateOptionsMenu()
         }
-        setContentView(hostView)
+        // Debugging: a phone's window on a tablet (`-e env.SWIFTUI_WINDOW 390x720 -e env.SWIFTUI_DEVICE_KIND phone`).
+        val size = environment["SWIFTUI_WINDOW"]?.split("x")?.mapNotNull { it.toFloatOrNull()?.times(resources.displayMetrics.density)?.toInt() }
+        if (size?.size == 2) {
+            setContentView(android.widget.FrameLayout(this).apply {
+                addView(hostView, android.widget.FrameLayout.LayoutParams(size[0], size[1], android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL))
+            })
+        } else {
+            setContentView(hostView)
+        }
+        hostView.postDelayed({ releaseFreedMemory() }, 3000)
         // Debugging: `am start --ei dev.v57.swiftui.dump <ms>` logs the view tree (tag SwiftUIDump).
         val dumpDelay = if (debuggable) intent.getIntExtra(EXTRA_DUMP, -1) else -1
         if (dumpDelay >= 0) hostView.postDelayed({ hostView.dump() }, dumpDelay.toLong())
@@ -92,14 +75,25 @@ open class SwiftUIActivity : Activity() {
         return true
     }
 
+    /** Back with nothing left to go back to: the app's window goes behind, as it was, as Home does; an extra one closes. */
+    private fun leave() {
+        if (!isTaskRoot || !moveTaskToBack(false)) finish()
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (!Native.back(hostView.host)) super.onBackPressed()
+        if (!Native.back(hostView.host)) leave()
     }
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
-        if (!hostView.fileDialogs!!.finished(requestCode, resultCode, data)) super.onActivityResult(requestCode, resultCode, data)
+        if (hostView.fileDialogs!!.finished(requestCode, resultCode, data) || Activities.finished(requestCode, resultCode, data)) return
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        Activities.permissionsAnswered(requestCode, grantResults)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -117,6 +111,8 @@ open class SwiftUIActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        Activities.resumed(this)
+        if (KeepRunning.current == null) Background.keepRunning()
         hostView.phaseChanged(HostView.PHASE_ACTIVE)
         if (!debuggable) return
         dumping = true
@@ -132,6 +128,16 @@ open class SwiftUIActivity : Activity() {
         super.onPause()
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        releaseFreedMemory()
+    }
+
+    /** Off the main thread: it goes through the whole heap. */
+    private fun releaseFreedMemory() {
+        Thread({ Native.releaseFreedMemory() }, "memory").start()
+    }
+
     override fun onStop() {
         hostView.phaseChanged(HostView.PHASE_BACKGROUND)
         // Without a media service of its own the app plays nothing out of sight.
@@ -145,6 +151,9 @@ open class SwiftUIActivity : Activity() {
         super.onDestroy()
     }
 
+    /** The id of the scene an activity of its own shows; null for the launch scene, or the window being opened. */
+    protected open val sceneName: String? get() = null
+
     protected open fun libraryName(): String {
         val info = packageManager.getActivityInfo(componentName, PackageManager.GET_META_DATA)
         return info.metaData?.getString(META_LIBRARY)
@@ -155,9 +164,9 @@ open class SwiftUIActivity : Activity() {
         const val META_LIBRARY = "dev.v57.swiftui.library"
         const val BACK = "navigation.back"
         /** Index of the scene to show (default: the one that opens at launch). */
+        private const val NAMED_SCENE = -2
         const val EXTRA_SCENE = "dev.v57.swiftui.scene"
         const val EXTRA_DUMP = "dev.v57.swiftui.dump"
-        private var started = false
         internal const val TAG = "SwiftUI"
 
         internal fun log(message: String) = Log.i(TAG, message)

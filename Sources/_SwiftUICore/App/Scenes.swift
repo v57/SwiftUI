@@ -102,8 +102,28 @@ extension Scene {
             window.environmentTransforms.append { $0[keyPath: keyPath] = value }
         }
     }
+    /// Work the system lets the app do now and then while no window shows. Only Android's backend runs it, when a turn was
+    /// asked for (`AndroidServices`' "background.schedule").
+    public func backgroundTask<D, R>(_ task: BackgroundTask<D, R>, action: @escaping @Sendable (D) async -> R) -> some Scene {
+        if let perform = action as? @Sendable (()) async -> Void { AppRuntime.backgroundTasks[task.identifier] = perform }
+        return self
+    }
     /// Keyboard shortcut of the window's "Show" command (Window menu).
     public func keyboardShortcut(_ key: KeyEquivalent, modifiers: EventModifiers = .command) -> some Scene { self }
+}
+
+/// A kind of background work, by the identifier it's scheduled under.
+public struct BackgroundTask<Request, Response>: Sendable {
+    let identifier: String
+}
+
+extension BackgroundTask where Request == Void, Response == Void {
+    public static func appRefresh(_ identifier: String) -> BackgroundTask<Void, Void> { BackgroundTask(identifier: identifier) }
+}
+
+extension AppRuntime {
+    /// The scenes' `backgroundTask` handlers, by identifier.
+    public static var backgroundTasks: [String: @Sendable (()) async -> Void] = [:]
 }
 
 extension WindowDescription {

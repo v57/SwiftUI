@@ -258,8 +258,11 @@ extension View {
     public func symbolVariant(_ variant: SymbolVariants) -> some View { environment(\.symbolVariants, variant) }
     public func ignoresSafeArea(_ regions: SafeAreaRegions = .all, edges: Edge.Set = .all) -> some View { self }
     public func edgesIgnoringSafeArea(_ edges: Edge.Set) -> some View { self }
-    public func statusBarHidden(_ hidden: Bool = true) -> some View { self }
-    public func persistentSystemOverlays(_ visibility: Visibility) -> some View { self }
+    /// Android: hides the system's bars, which come back for a moment with a swipe from the edge.
+    public func statusBarHidden(_ hidden: Bool = true) -> some View { _windowConfiguration { $0.isStatusBarHidden = hidden } }
+    public func persistentSystemOverlays(_ visibility: Visibility) -> some View {
+        _windowConfiguration { if visibility != .automatic { $0.areSystemOverlaysHidden = visibility == .hidden } }
+    }
 }
 
 public enum SymbolRenderingMode: Hashable, Sendable { case monochrome, multicolor, hierarchical, palette }

@@ -1,6 +1,7 @@
 #if os(Android)
 import Foundation
 import CSwiftUIAndroid
+import SwiftUIPortability
 import _SwiftUICore
 
 /// Hosts one view graph in an `dev.v57.swiftui.HostView`. Like the AppKit host, graph updates are
@@ -15,6 +16,8 @@ final class AndroidHost {
     private var frameRequested = false
     private var insets = EdgeInsets()
     private var size = CGSize.zero
+    /// The target a drag is over (AndroidDrag).
+    var dropTarget: DropTarget?
     private var sizeClasses: (UserInterfaceSizeClass, UserInterfaceSizeClass)?
 
     init(view: sui_ref, density: CGFloat, makeGraph: (any RenderBackend) -> ViewGraph) {
@@ -46,9 +49,16 @@ final class AndroidHost {
     // MARK: Window
 
     private var windowAppearance = ""
+    /// The status bar and the navigation bar
+    private var hiddenBars = ["0", "0"]
 
     /// The app bar's visibility, the window's background (behind the system bars too) and its colour scheme.
     private func configureWindow(_ configuration: WindowConfiguration) {
+        let bars = [configuration.isStatusBarHidden == true, configuration.areSystemOverlaysHidden == true].map { $0 ? "1" : "0" }
+        if bars != hiddenBars {
+            hiddenBars = bars
+            _ = AndroidServices.call("window.hideBars", bars)
+        }
         var environment = EnvironmentValues()
         func background(_ scheme: ColorScheme) -> String {
             environment.colorScheme = scheme
@@ -115,6 +125,12 @@ final class AndroidHost {
             graph.setEnvironment { $0.scenePhase = phase }
             // The system may end a stopped app without telling it.
             if phase != .active { UserDefaults.standard.synchronize() }
+        case 3:
+            // The system's font size, in thousandths
+            let size = DynamicTypeSize(fontScale: CGFloat(value) / 1000)
+            guard size != .large || AppRuntime.environment.dynamicTypeSize != .large else { return }
+            graph.setEnvironment { $0.dynamicTypeSize = size }
+            AppRuntime.environment.dynamicTypeSize = size
         default:
             break
         }
@@ -148,12 +164,17 @@ final class AndroidHost {
         case scrolled, scrollPhase, openURL, setDate, setColor
         case pointerBegan = 20, pointerMoved, pointerEnded, pointerCancelled
         case hover = 24, hoverLocation
-        case setSelection = 30, fileDialog
+        case setSelection = 30, fileDialog, scrollRest
+        case dragStarted, dragEntered, dragMoved, dropped, dragEnded
     }
 
     func handle(node id: Int32, type: Int32, a: Double, b: Double, c: Double, text: String?) {
         if type == Event.fileDialog.rawValue {
             backend.fileDialogs.complete(text ?? "")
+            flushNow()
+            return
+        }
+        if let event = Event(rawValue: type), dragEvent(event, node: id, accepted: a != 0, text: text ?? "") {
             flushNow()
             return
         }
@@ -172,8 +193,12 @@ final class AndroidHost {
         case .pressed: actions.pressed?(a != 0)
         case .submit: actions.submit?()
         case .focusChanged: actions.focusChanged?(a != 0)
-        case .secondaryClick: actions.secondaryClick?()
+        case .secondaryClick: actions.secondaryClick?(CGPoint(x: a, y: b))
         case .scrolled: actions.scrolled?(CGPoint(x: a, y: b))
+        case .scrollRest:
+            // Where a drag or a fling would come to rest: the host scrolls to what this answers.
+            guard let target = actions.scrollSnapTarget?(CGPoint(x: a, y: b)) else { break }
+            _ = AndroidPlatform.call(view, .scrollTo, "\(id),\(target.x),\(target.y)")
         case .scrollPhase:
             let phases: [ScrollPhase] = [.idle, .tracking, .interacting, .decelerating, .animating]
             actions.scrollPhase?(phases[max(0, min(phases.count - 1, Int(a)))])
@@ -185,7 +210,7 @@ final class AndroidHost {
             let argb = UInt32(truncatingIfNeeded: Int64(a))
             func channel(_ shift: UInt32) -> Float { Float((argb >> shift) & 0xFF) / 255 }
             actions.setColor?(Color.Resolved(red: channel(16), green: channel(8), blue: channel(0), opacity: channel(24)))
-        case .fileDialog: break // Handled above: it has no node.
+        case .fileDialog, .dragStarted, .dragEntered, .dragMoved, .dropped, .dragEnded: break // Handled above.
         case .setSelection: actions.setSelection?(Int(a)..<(Int(a) + Int(b)))
         case .hover:
             actions.hover?(a != 0)
@@ -193,7 +218,12 @@ final class AndroidHost {
             actions.hoverLocation?(c != 0 ? CGPoint(x: a, y: b) : nil)
         case .pointerBegan, .pointerMoved, .pointerEnded, .pointerCancelled:
             let phase: PointerEvent.Phase = event == .pointerBegan ? .began : event == .pointerMoved ? .moved : event == .pointerEnded ? .ended : .cancelled
-            actions.pointer?(PointerEvent(phase: phase, location: CGPoint(x: a, y: b), timestamp: c))
+            // Two fingers: "magnification,degrees,x,y" (EffectNode.pinch).
+            var pinch: PointerEvent.Pinch?
+            if let parts = text?.split(separator: ",").compactMap({ Double($0) }), parts.count == 4 {
+                pinch = PointerEvent.Pinch(magnification: parts[0], degrees: parts[1], startLocation: CGPoint(x: parts[2], y: parts[3]))
+            }
+            actions.pointer?(PointerEvent(phase: phase, location: CGPoint(x: a, y: b), timestamp: c, pinch: pinch))
         }
         // Show the event's effect in the next frame.
         flush()
@@ -201,12 +231,14 @@ final class AndroidHost {
 
     /// The system Back button: dismisses the top presentation (sheet, alert, ...), else does what Escape does on a
     /// desktop (`onExitCommand`, `onKeyPress(.escape)`, a Cancel button: what an app draws itself, like a menu or a
-    /// dialog, closes that way), else pops the navigation stack. Its Escape has no characters, for views to tell it from
+    /// dialog, closes that way), else presses the back button a page draws itself (⌘[), else pops the navigation stack.
+    /// Its Escape has no characters, for views to tell it from
     /// the key: a terminal takes the key and leaves Back alone.
     func back() -> Bool {
         var handled = graph.dismissTopPresentation()
             || graph.handleKeyPress(KeyPress(key: .escape, characters: "", modifiers: [], phase: .down))
             || graph.performKeyboardShortcut(.cancelAction)
+            || graph.performKeyboardShortcut(KeyboardShortcut("[", modifiers: .command))
         if !handled, let pop = toolbarActions["navigation.back"] {
             pop()
             handled = true

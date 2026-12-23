@@ -23,9 +23,73 @@ struct FocusedReader: View {
     var body: some View { Text("note \(note ?? "-") title \(title ?? "-")") }
 }
 
+/// A row that follows its field's focus, around a field its app focuses by name
+private struct FocusForm: View {
+    enum Field { case name, port }
+    struct Row<Content: View>: View {
+        let title: String
+        @ViewBuilder var content: Content
+        @FocusState private var isFocused: Bool
+        var body: some View {
+            VStack {
+                Button("\(title) \(isFocused ? "ring" : "-")") { isFocused = true }
+                content.focused($isFocused)
+            }
+        }
+    }
+
+    @FocusState private var field: Field?
+    var body: some View {
+        VStack {
+            Row(title: "name") { TextField("n", text: .constant("")).focused($field, equals: .name) }
+            Row(title: "port") { TextField("p", text: .constant("")).focused($field, equals: .port) }
+            Button(field.map { "\($0)" } ?? "none") { field = nil }
+            Button("next") { field = .port }
+        }
+    }
+}
+
 @MainActor
 @Suite(.serialized)
 struct FocusCommandTests {
+    @Test func focusedAroundFocused() {
+        let host = TestHost(FocusForm())
+        func fields() -> [HeadlessView] { host.allViews.filter { if case .textField = $0.content { true } else { false } } }
+        func wanted() -> [Bool] { fields().map { if case .textField(let field) = $0.content { field.wantsFocus } else { false } } }
+        func answer(_ index: Int, _ focused: Bool) {
+            fields()[index].node?.actions.focusChanged?(focused)
+            host.flush()
+        }
+        #expect(wanted() == [false, false])
+
+        // The user taps a field: both follow.
+        answer(0, true)
+        #expect(host.texts.contains("name ring") && host.texts.contains("name"))
+        #expect(wanted() == [true, false])
+
+        // The app lets go of it.
+        host.tap("name")
+        #expect(wanted() == [false, false])
+        answer(0, false)
+        #expect(host.texts.contains("name -") && host.texts.contains("none"))
+
+        // The row focuses its field, and the app hears.
+        host.tap("port -")
+        #expect(wanted() == [false, true])
+        answer(1, true)
+        #expect(host.texts.contains("port ring") && host.texts.contains("port"))
+
+        // The app moves it on.
+        answer(1, false)
+        answer(0, true)
+        host.tap("next")
+        #expect(wanted() == [false, true])
+        answer(0, false)
+        answer(1, true)
+        #expect(host.texts.contains("port ring") && host.texts.contains("name -") && host.texts.contains("port"))
+        #expect(wanted() == [false, true])
+    }
+
     @Test func focusedValuesFollowFocus() throws {
         let host = TestHost(VStack {
             FocusedReader()

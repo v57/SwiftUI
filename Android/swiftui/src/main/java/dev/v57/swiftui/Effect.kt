@@ -1,6 +1,7 @@
 package dev.v57.swiftui
 
 import android.graphics.Bitmap
+import android.graphics.BlurMaskFilter
 import android.graphics.BlendMode
 import android.graphics.Canvas
 import android.graphics.ColorMatrixColorFilter
@@ -45,7 +46,11 @@ class EffectNode(host: HostView, id: Int) : NodeView(host, id, KIND_EFFECT) {
         var transform: FloatArray? = null
         var projection: FloatArray? = null
         var layerPaint: Paint? = null
-        isFocusable = false
+        if (isFocusable && effect.type != 10) {
+            // Cleared while it still says so to SwiftUI.
+            if (isFocused) clearFocus()
+            isFocusable = false
+        }
         val v = effect.values
         when (effect.type) {
             1 -> baseAlpha = v[0]
@@ -147,45 +152,92 @@ class EffectNode(host: HostView, id: Int) : NodeView(host, id, KIND_EFFECT) {
         }
     }
 
-    private var shadowBitmap: Bitmap? = null
-
-    /** A soft shadow of the content: its alpha, blurred, in the shadow color, at the offset. */
+    /**
+     * A soft shadow of the content: its alpha, blurred, in the shadow color, at the offset. Blurring leaves no detail, so
+     * the alpha is drawn smaller the further it's blurred, and nothing of it stays but the bitmap the frame draws.
+     */
     private fun drawShadow(canvas: Canvas, shadow: Shadow) {
         if (width <= 0 || height <= 0) return
         val d = host.density
-        val bitmap = shadowBitmap?.takeIf { it.width == width && it.height == height }
-            ?: Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { shadowBitmap = it }
-        bitmap.eraseColor(0)
-        super.dispatchDraw(Canvas(bitmap))
-        val paint = shadowPaint(shadow, d)
+        val shrink = (shadow.radius * d / 4).toInt().coerceIn(1, 8)
+        val scale = 1f / shrink
+        val content = Bitmap.createBitmap((width + shrink - 1) / shrink, (height + shrink - 1) / shrink, Bitmap.Config.ALPHA_8)
+        val drawing = Canvas(content).apply { scale(scale, scale) }
+        super.dispatchDraw(drawing)
+        // The canvas would keep the bitmap until it's collected.
+        drawing.setBitmap(null)
         val offset = IntArray(2)
-        val alpha = bitmap.extractAlpha(paint, offset)
-        canvas.drawBitmap(alpha, offset[0] + shadow.dx * d, offset[1] + shadow.dy * d, Paint().apply { color = shadow.color })
-        alpha.recycle()
+        val alpha = if (shadow.radius > 0) {
+            val blur = Paint(Paint.ANTI_ALIAS_FLAG).apply { maskFilter = BlurMaskFilter(shadow.radius * d * scale, BlurMaskFilter.Blur.NORMAL) }
+            content.extractAlpha(blur, offset).also { content.recycle() }
+        } else {
+            content
+        }
+        canvas.save()
+        canvas.translate(shadow.dx * d, shadow.dy * d)
+        canvas.scale(shrink.toFloat(), shrink.toFloat())
+        StretchedAlpha(alpha).draw(canvas, offset[0].toFloat(), offset[1].toFloat(), Paint(Paint.FILTER_BITMAP_FLAG).apply { color = shadow.color })
+        canvas.restore()
     }
 
     // MARK: Touches
 
     private var longPress: Runnable? = null
     private var longPressFired = false
+    /** Opens the menu of a view that also drags, once the finger has stayed. */
+    private var heldMenu: Runnable? = null
+    /** The menu opened under this touch: moving on closes it and drags, as on iOS. */
+    private var openedMenu = false
     private var downX = 0f
     private var downY = 0f
     private var pressedInside = false
+    private var leadX = 0f
+    private var leadY = 0f
+    private var pinch: Pinch? = null
+
+    /** Two fingers since the second came down: how far they have spread and turned (PointerEvent.Pinch). */
+    private class Pinch(event: MotionEvent, private val density: Float) {
+        private val x = (event.getX(0) + event.getX(1)) / 2
+        private val y = (event.getY(0) + event.getY(1)) / 2
+        private val spread = spread(event)
+        private var angle = angle(event)
+        private var turned = 0.0
+
+        fun read(event: MotionEvent): String? {
+            if (event.pointerCount < 2) return null
+            val now = angle(event)
+            // The short way round, added up, so more than half a turn counts on.
+            turned += (now - angle + 540) % 360 - 180
+            angle = now
+            return "${spread(event) / spread},$turned,${x / density},${y / density}"
+        }
+
+        private fun spread(event: MotionEvent) =
+            maxOf(1.0, kotlin.math.hypot((event.getX(1) - event.getX(0)).toDouble(), (event.getY(1) - event.getY(0)).toDouble()))
+
+        private fun angle(event: MotionEvent) = Math.toDegrees(
+            kotlin.math.atan2((event.getY(1) - event.getY(0)).toDouble(), (event.getX(1) - event.getX(0)).toDouble()))
+    }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        val region = hitRegion
-        if (event.actionMasked == MotionEvent.ACTION_DOWN && region != null && !region.contains(event.x.toInt(), event.y.toInt())) return false
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            // Outside its content shape, or not to be seen (a page under another), as on iOS.
+            if (hitRegion?.contains(event.x.toInt(), event.y.toInt()) == false || baseAlpha == 0f) return false
+        }
         return super.dispatchTouchEvent(event)
     }
 
     /** The node has hover handlers (HostView feeds them from touches and pointer hover). */
     val tracksHover get() = touchFlags and FLAG_HOVER != 0
 
+    /** Something can be dropped on the node (DragAndDrop). */
+    val takesDrops get() = touchFlags and FLAG_DROP != 0
+
     /** Taps on a scroll view inside come here (ScrollNode). */
     val takesTaps get() = touchFlags and (FLAG_PRIMARY or FLAG_POINTER) != 0
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        val touchFlags = touchFlags and FLAG_HOVER.inv()
+        val touchFlags = touchFlags and (FLAG_HOVER or FLAG_DROP).inv()
         if (touchFlags == 0 && !isFocusable) return false
         if (touchFlags == 0) {
             if (event.actionMasked == MotionEvent.ACTION_DOWN) requestFocus()
@@ -193,40 +245,94 @@ class EffectNode(host: HostView, id: Int) : NodeView(host, id, KIND_EFFECT) {
             return false
         }
         val d = host.density
-        val x = event.x / d
-        val y = event.y / d
+        // The first finger leads; when it lifts before the second, the touch goes on from where it was.
+        val x = (event.x + leadX) / d
+        val y = (event.y + leadY) / d
         val time = event.eventTime / 1000.0
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                leadX = 0f; leadY = 0f
+                pinch = null
                 if (isFocusable) requestFocus()
                 downX = event.x; downY = event.y
                 longPressFired = false
+                openedMenu = false
                 pressedInside = true
                 if (touchFlags and FLAG_PRESSED != 0) host.event(nodeId, Events.PRESSED, 1.0)
                 if (touchFlags and FLAG_POINTER != 0) host.event(nodeId, Events.POINTER_BEGAN, x.toDouble(), y.toDouble(), time)
-                if (touchFlags and FLAG_SECONDARY != 0) {
+                val menu = holder(FLAG_SECONDARY)
+                val source = holder(FLAG_DRAG)
+                if (menu != null || source != null) {
                     val runnable = Runnable {
                         longPressFired = true
+                        longPress = null
                         performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
-                        // The touch was for the menu: letting go isn't a tap.
-                        if (touchFlags and FLAG_POINTER != 0) host.event(nodeId, Events.POINTER_CANCELLED, x.toDouble(), y.toDouble(), time)
-                        host.event(nodeId, Events.SECONDARY_CLICK)
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                        endTouch(x, y, time)
+                        when {
+                            menu == null -> source!!.startDrag(this)
+                            source == null -> menu.openMenu(this)
+                            // Holding on opens the menu, moving drags.
+                            else -> {
+                                val open = Runnable { heldMenu = null; menu.openMenu(this); openedMenu = true }
+                                heldMenu = open
+                                postDelayed(open, HOLD_FOR_MENU)
+                            }
+                        }
                     }
-                    longPress = runnable
-                    postDelayed(runnable, ViewConfiguration.getLongPressTimeout().toLong())
+                    // A mouse or a stylus has a button for the menu.
+                    if (event.buttonState and (MotionEvent.BUTTON_SECONDARY or MotionEvent.BUTTON_STYLUS_PRIMARY) != 0) {
+                        longPressFired = true
+                        endTouch(x, y, time)
+                        menu?.openMenu(this)
+                    } else {
+                        longPress = runnable
+                        postDelayed(runnable, ViewConfiguration.getLongPressTimeout().toLong())
+                    }
                 }
             }
             MotionEvent.ACTION_MOVE -> {
                 val slop = ViewConfiguration.get(context).scaledTouchSlop
-                if (abs(event.x - downX) > slop || abs(event.y - downY) > slop) cancelLongPress()
-                if (touchFlags and FLAG_POINTER != 0 && !longPressFired) host.event(nodeId, Events.POINTER_MOVED, x.toDouble(), y.toDouble(), time)
+                if (abs(event.x - downX) > slop || abs(event.y - downY) > slop) {
+                    val source = holder(FLAG_DRAG)
+                    // A mouse drags without holding first.
+                    val drags = heldMenu != null || openedMenu || (longPress != null && event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE)
+                    cancelLongPress()
+                    if (drags && source != null) {
+                        if (!longPressFired) endTouch(x, y, time)
+                        longPressFired = true
+                        source.startDrag(this, closesMenu = openedMenu)
+                        openedMenu = false
+                        return true
+                    }
+                }
+                if (touchFlags and FLAG_POINTER != 0 && !longPressFired) {
+                    host.event(nodeId, Events.POINTER_MOVED, x.toDouble(), y.toDouble(), time, pinch?.read(event))
+                }
                 val inside = event.inside(this)
                 if (inside != pressedInside) {
                     pressedInside = inside
-                    if (touchFlags and FLAG_PRESSED != 0) host.event(nodeId, Events.PRESSED, if (inside) 1.0 else 0.0)
+                    if (touchFlags and FLAG_PRESSED != 0 && !longPressFired) host.event(nodeId, Events.PRESSED, if (inside) 1.0 else 0.0)
+                }
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> if (touchFlags and FLAG_POINTER != 0 && event.pointerCount == 2) {
+                cancelLongPress()
+                parent?.requestDisallowInterceptTouchEvent(true)
+                pinch = Pinch(event, d)
+            }
+            MotionEvent.ACTION_POINTER_UP -> {
+                if (event.actionIndex == 0) {
+                    leadX += event.getX(0) - event.getX(1)
+                    leadY += event.getY(0) - event.getY(1)
+                }
+                if (pinch != null) {
+                    pinch = null
+                    // One finger again: this ends the pinch.
+                    if (!longPressFired) host.event(nodeId, Events.POINTER_MOVED, x.toDouble(), y.toDouble(), time)
                 }
             }
             MotionEvent.ACTION_UP -> {
+                heldMenu?.let { removeCallbacks(it); it.run() }
                 cancelLongPress()
                 if (touchFlags and FLAG_POINTER != 0 && !longPressFired) host.event(nodeId, Events.POINTER_ENDED, x.toDouble(), y.toDouble(), time)
                 if (touchFlags and FLAG_PRESSED != 0) host.event(nodeId, Events.PRESSED, 0.0)
@@ -241,10 +347,46 @@ class EffectNode(host: HostView, id: Int) : NodeView(host, id, KIND_EFFECT) {
         return true
     }
 
+    /** Who answers a long press here: this view, or the closest one around it that does (a row, for its button). */
+    private fun holder(flag: Int): EffectNode? =
+        generateSequence(this as android.view.View?) { it.parent as? android.view.View }
+            .filterIsInstance<EffectNode>().firstOrNull { it.touchFlags and flag != 0 }
+
+    /** The touch was for a menu or a drag: letting go isn't a tap. */
+    private fun endTouch(x: Float, y: Float, time: Double) {
+        if (touchFlags and FLAG_POINTER != 0) host.event(nodeId, Events.POINTER_CANCELLED, x.toDouble(), y.toDouble(), time)
+        if (touchFlags and FLAG_PRESSED != 0) host.event(nodeId, Events.PRESSED, 0.0)
+    }
+
+    /** Where `touched` (in this view, or itself) went down, in this view. */
+    private fun point(touched: EffectNode): FloatArray {
+        val here = IntArray(2)
+        val there = IntArray(2)
+        getLocationInWindow(here)
+        touched.getLocationInWindow(there)
+        return floatArrayOf(touched.downX + there[0] - here[0], touched.downY + there[1] - here[1])
+    }
+
+    private fun openMenu(touched: EffectNode) {
+        val (x, y) = point(touched)
+        host.event(nodeId, Events.SECONDARY_CLICK, (x / host.density).toDouble(), (y / host.density).toDouble())
+    }
+
+    /** Where the finger holds the view while it is dragged. */
+    var dragPoint = floatArrayOf(0f, 0f)
+        private set
+
+    private fun startDrag(touched: EffectNode, closesMenu: Boolean = false) {
+        dragPoint = point(touched)
+        host.event(nodeId, Events.DRAG_STARTED, if (closesMenu) 1.0 else 0.0)
+    }
+
     override fun cancelLongPress() {
         super.cancelLongPress()
         longPress?.let(::removeCallbacks)
         longPress = null
+        heldMenu?.let(::removeCallbacks)
+        heldMenu = null
     }
 
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
@@ -265,6 +407,9 @@ class EffectNode(host: HostView, id: Int) : NodeView(host, id, KIND_EFFECT) {
         const val FLAG_PRESSED = 4
         const val FLAG_SECONDARY = 8
         const val FLAG_HOVER = 16
+        const val FLAG_DRAG = 32
+        const val FLAG_DROP = 64
+        private const val HOLD_FOR_MENU = 300L
 
         /** Reads ByteWriter.effect. Values: opacity [o]; transform [dx, dy, sx, sy, deg, ax, ay];
          *  projection [9]; shadow [_, radius, dx, dy] + color in flags; focusable [wants, ring];
@@ -279,6 +424,77 @@ class EffectNode(host: HostView, id: Int) : NodeView(host, id, KIND_EFFECT) {
             12 -> Effect(type, FloatArray(20) { r.f32() })
             13 -> Effect(type, floatArrayOf(r.u8().toFloat()))
             else -> Effect(type)
+        }
+    }
+}
+
+/**
+ * A shadow's alpha without the rows and columns that repeat in its middle: a card's keeps its corners and edges (a few KB
+ * instead of the card's size), and the middle is stretched back when drawn.
+ */
+private class StretchedAlpha(alpha: Bitmap) {
+    private val width = alpha.width
+    private val height = alpha.height
+    private val columns: IntRange
+    private val rows: IntRange
+    private val kept: Bitmap
+
+    init {
+        val stride = alpha.rowBytes
+        val bytes = ByteArray(stride * height)
+        alpha.copyPixelsToBuffer(java.nio.ByteBuffer.wrap(bytes))
+        fun row(y: Int) = java.nio.ByteBuffer.wrap(bytes, y * stride, width)
+        rows = longestRun(height) { y -> row(y) == row(y - 1) }
+        // The rows of the run are the same: one of them is enough.
+        val distinct = IntArray(height - (rows.last - rows.first)) { source(it, rows) * stride }
+        columns = longestRun(width) { x -> distinct.all { bytes[it + x] == bytes[it + x - 1] } }
+        // One row and one column stand for each run.
+        val keptWidth = width - (columns.last - columns.first)
+        val keptHeight = height - (rows.last - rows.first)
+        if (keptWidth.toLong() * keptHeight * 2 > width.toLong() * height) {
+            kept = alpha
+        } else {
+            kept = Bitmap.createBitmap(keptWidth, keptHeight, Bitmap.Config.ALPHA_8)
+            val small = ByteArray(kept.rowBytes * keptHeight)
+            for (y in 0 until keptHeight) for (x in 0 until keptWidth) {
+                small[y * kept.rowBytes + x] = bytes[source(y, rows) * stride + source(x, columns)]
+            }
+            kept.copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(small))
+            alpha.recycle()
+        }
+    }
+
+    private fun source(index: Int, run: IntRange) = if (index <= run.first) index else index + run.last - run.first
+
+    /** The longest range of lines each equal to the one before it (a single line when none is). */
+    private inline fun longestRun(count: Int, sameAsPrevious: (Int) -> Boolean): IntRange {
+        var best = 0..0
+        var start = 0
+        for (line in 1..count) {
+            if (line < count && sameAsPrevious(line)) continue
+            if (line - 1 - start > best.last - best.first) best = start..line - 1
+            start = line
+        }
+        return best
+    }
+
+    fun draw(canvas: Canvas, left: Float, top: Float, paint: Paint) {
+        if (kept.width == width && kept.height == height) {
+            canvas.drawBitmap(kept, left, top, paint)
+            return
+        }
+        // From and to, before the run, the run, and after it.
+        fun parts(run: IntRange, full: Int) = listOf(
+            (0 to run.first) to (0 to run.first),
+            (run.first to run.first + 1) to (run.first to run.last + 1),
+            (run.first + 1 to full - (run.last - run.first)) to (run.last + 1 to full),
+        ).filter { it.first.first < it.first.second }
+        val from = Rect()
+        val to = RectF()
+        for ((fromY, toY) in parts(rows, height)) for ((fromX, toX) in parts(columns, width)) {
+            from.set(fromX.first, fromY.first, fromX.second, fromY.second)
+            to.set(left + toX.first, top + toY.first, left + toX.second, top + toY.second)
+            canvas.drawBitmap(kept, from, to, paint)
         }
     }
 }

@@ -28,14 +28,16 @@ public struct _FocusableModifier: ViewModifier {
     public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
         let inputs = inputs.with(path: "focusable")
         let environment = inputs.environment
+        let focus = FocusRequest.Memory()
         let content = Attribute<RenderContent>(inputs.subgraph, isEqual: { $0 == $1 }) {
             let env = environment.value
-            guard modifier.attribute.value.isFocusable else { return .effect(.group) }
-            return .effect(.focusable(wantsFocus: env.focusRequest?.isFocused() ?? false, showsFocusRing: env.isFocusEffectEnabled))
+            // A disabled view gives up the keyboard and can't take it
+            guard modifier.attribute.value.isFocusable, env.isEnabled else { return .effect(.group) }
+            return .effect(.focusable(wantsFocus: env.focusRequest?.isWanted(focus) ?? false, showsFocusRing: env.isFocusEffectEnabled))
         }
         var actions = RenderActions()
         actions.focusChanged = { focused in
-            AnyAttribute.withoutDependencies { environment.value.focusRequest?.setFocused(focused) }
+            AnyAttribute.withoutDependencies { environment.value.focusRequest?.setFocused(focused, focus) }
         }
         var childInputs = inputs
         childInputs.render = inputs.makePlatformNode(content: content, actions: actions)

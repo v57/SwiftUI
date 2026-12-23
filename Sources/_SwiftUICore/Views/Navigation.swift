@@ -319,46 +319,90 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>: V
     let content: Content?
     let detail: Detail
     let columnVisibility: Binding<NavigationSplitViewVisibility>?
+    let compactColumn: Binding<NavigationSplitViewColumn>?
     @State private var sidebarWidth: CGFloat = 144  // SwiftUI's default sidebar column width on macOS
     @State private var contentWidth: CGFloat = 200  // SwiftUI's default content column width
     @State private var internalVisibility = NavigationSplitViewVisibility.automatic
+    @State private var internalCompactColumn = NavigationSplitViewColumn.sidebar
+
+    init(
+        columns: Binding<NavigationSplitViewVisibility>?, compact: Binding<NavigationSplitViewColumn>?, sidebar: Sidebar,
+        content: Content?, detail: Detail
+    ) {
+        self.sidebar = sidebar
+        self.content = content
+        self.detail = detail
+        self.columnVisibility = columns
+        self.compactColumn = compact
+    }
 
     public init(@ViewBuilder sidebar: () -> Sidebar, @ViewBuilder content: () -> Content, @ViewBuilder detail: () -> Detail) {
-        self.sidebar = sidebar()
-        self.content = content()
-        self.detail = detail()
-        self.columnVisibility = nil
+        self.init(columns: nil, compact: nil, sidebar: sidebar(), content: content(), detail: detail())
     }
 
     public init(columnVisibility: Binding<NavigationSplitViewVisibility>, @ViewBuilder sidebar: () -> Sidebar, @ViewBuilder content: () -> Content, @ViewBuilder detail: () -> Detail) {
-        self.sidebar = sidebar()
-        self.content = content()
-        self.detail = detail()
-        self.columnVisibility = columnVisibility
+        self.init(columns: columnVisibility, compact: nil, sidebar: sidebar(), content: content(), detail: detail())
     }
 
-    /// The compact column only matters when the split view collapses into a stack (never on the desktop).
+    /// The compact column is the one that shows while the split view is collapsed into a stack: in a window with a
+    /// compact width (a phone's), never on the desktop.
     public init(
         columnVisibility: Binding<NavigationSplitViewVisibility>, preferredCompactColumn: Binding<NavigationSplitViewColumn>,
         @ViewBuilder sidebar: () -> Sidebar, @ViewBuilder content: () -> Content, @ViewBuilder detail: () -> Detail
     ) {
-        self.init(columnVisibility: columnVisibility, sidebar: sidebar, content: content, detail: detail)
+        self.init(columns: columnVisibility, compact: preferredCompactColumn, sidebar: sidebar(), content: content(), detail: detail())
     }
 
     public init(
         preferredCompactColumn: Binding<NavigationSplitViewColumn>, @ViewBuilder sidebar: () -> Sidebar,
         @ViewBuilder content: () -> Content, @ViewBuilder detail: () -> Detail
     ) {
-        self.init(sidebar: sidebar, content: content, detail: detail)
+        self.init(columns: nil, compact: preferredCompactColumn, sidebar: sidebar(), content: content(), detail: detail())
     }
 
     private var visibility: Binding<NavigationSplitViewVisibility> { columnVisibility ?? $internalVisibility }
     @Environment(\._controlDesign) private var design
+    @Environment(\.horizontalSizeClass) private var widthClass
 
     public var body: some View {
+        if widthClass == .compact { collapsed } else { columns }
+    }
+
+    /// One column at a time, as in a stack: the sidebar, over it the content (with three columns) and the detail, each
+    /// with a way back to the one below. What isn't pushed doesn't exist, as on iOS.
+    private var collapsed: some View {
+        let column = compactColumn ?? $internalCompactColumn
+        let shown = column.wrappedValue
+        return ZStack {
+            compactLevel(sidebar.environment(\.isSidebarColumn, true), isTop: shown == .sidebar)
+            if let content, shown != .sidebar {
+                compactLevel(content, isTop: shown == .content)
+                    .modifier(_CompactColumnBack { column.wrappedValue = .sidebar })
+            }
+            if shown == .detail {
+                compactLevel(ZStack { detail }, isTop: true)
+                    .modifier(_CompactColumnBack { [hasContent = content != nil] in column.wrappedValue = hasContent ? .content : .sidebar })
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .animation(.default, value: shown)
+    }
+
+    private func compactLevel<Column: View>(_ column: Column, isTop: Bool) -> some View {
+        column
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(.background)
+            .allowsHitTesting(isTop)
+            .accessibilityHidden(!isTop)
+            .transformPreference(NavigationTitleKey.self) { if !isTop { $0 = nil } }
+            .transformPreference(ToolbarItemsKey.self) { if !isTop { $0 = [] } }
+            .transition(.move(edge: .trailing))
+    }
+
+    private var columns: some View {
         let visibility = self.visibility
         let showsSidebar = visibility.wrappedValue != .detailOnly
-        HStack(spacing: 0) {
+        return HStack(spacing: 0) {
             if showsSidebar {
                 sidebar
                     .environment(\.isSidebarColumn, true)
@@ -383,7 +427,8 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>: V
                     .onPreferenceChange(ColumnWidthKey.self) { if let width = $0 { contentWidth = width } }
                 _SplitDivider()
             }
-            detail
+            // The column stays when its content is empty.
+            ZStack { detail }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .transformPreference(NavigationTitleKey.self) { if content != nil { $0 = nil } }
         }
@@ -401,6 +446,24 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>: V
     }
 }
 
+/// The way back from a pushed column of a collapsed split view: `dismiss`, and the toolbar's Back button unless a stack
+/// in the column has one of its own.
+struct _CompactColumnBack: ViewModifier {
+    let back: @MainActor () -> Void
+
+    func body(content: Content) -> some View {
+        let back = self.back
+        content
+            .environment(\.dismiss, DismissAction { back() })
+            .environment(\.isPresented, true)
+            .transformPreference(ToolbarItemsKey.self) { items in
+                guard !items.contains(where: { $0.id == "navigation.back" }) else { return }
+                let button = ToolbarButton(systemImage: "chevron.backward", help: "Back", action: { back() })
+                items.insert(ToolbarEntry(id: "navigation.back", placement: .navigation, content: AnyView(EmptyView()), environment: EnvironmentValues(), button: button), at: 0)
+            }
+    }
+}
+
 /// NSSplitView's thin divider (black in dark mode).
 struct _SplitDivider: View {
     var body: some View {
@@ -410,26 +473,19 @@ struct _SplitDivider: View {
 
 extension NavigationSplitView where Content == EmptyView {
     public init(@ViewBuilder sidebar: () -> Sidebar, @ViewBuilder detail: () -> Detail) {
-        self.sidebar = sidebar()
-        self.content = nil
-        self.detail = detail()
-        self.columnVisibility = nil
+        self.init(columns: nil, compact: nil, sidebar: sidebar(), content: nil, detail: detail())
     }
 
     public init(columnVisibility: Binding<NavigationSplitViewVisibility>, @ViewBuilder sidebar: () -> Sidebar, @ViewBuilder detail: () -> Detail) {
-        self.sidebar = sidebar()
-        self.content = nil
-        self.detail = detail()
-        self.columnVisibility = columnVisibility
+        self.init(columns: columnVisibility, compact: nil, sidebar: sidebar(), content: nil, detail: detail())
     }
 
-    /// The compact column only matters when the split view collapses into a stack (never on the Mac).
     public init(columnVisibility: Binding<NavigationSplitViewVisibility>, preferredCompactColumn: Binding<NavigationSplitViewColumn>, @ViewBuilder sidebar: () -> Sidebar, @ViewBuilder detail: () -> Detail) {
-        self.init(columnVisibility: columnVisibility, sidebar: sidebar, detail: detail)
+        self.init(columns: columnVisibility, compact: preferredCompactColumn, sidebar: sidebar(), content: nil, detail: detail())
     }
 
     public init(preferredCompactColumn: Binding<NavigationSplitViewColumn>, @ViewBuilder sidebar: () -> Sidebar, @ViewBuilder detail: () -> Detail) {
-        self.init(sidebar: sidebar, detail: detail)
+        self.init(columns: nil, compact: preferredCompactColumn, sidebar: sidebar(), content: nil, detail: detail())
     }
 }
 

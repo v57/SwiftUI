@@ -18,6 +18,7 @@ struct ScrollConfiguration: Equatable, Sendable {
     var contentMargins = EdgeInsets()
     var defaultAnchor: UnitPoint?
     var targetBehavior = ScrollTargetKind.none
+    var dismissesKeyboard = false
     var flashCount = 0
 }
 

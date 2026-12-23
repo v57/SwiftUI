@@ -168,7 +168,7 @@ extension GeometryEffect {
             // Geometry may be unbound while the graph is built.
             .effect(.projection(effect.value.effectValue(size: geometry.valueIfPresent?.size ?? .zero)))
         }
-        let render = inputs.makePlatformNode(content: content, actions: RenderActions())
+        let render = inputs.makePlatformNode(content: content)
         var childInputs = inputs
         childInputs.render = render
         return body(childInputs)

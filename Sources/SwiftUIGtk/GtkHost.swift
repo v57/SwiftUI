@@ -371,7 +371,7 @@ public final class GtkHost {
         GtkDebug.log("press \(event.button) at \(point): \(path.map { "\($0.node.kindName)@\($0.point)" }.joined(separator: " > "))")
         if event.button == 3 {
             if let target = geometricPath(point).last(where: { $0.node.actions.secondaryClick != nil }) {
-                target.node.actions.secondaryClick?()
+                target.node.actions.secondaryClick?(target.point)
                 flushNow()
             }
             return true

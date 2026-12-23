@@ -3,6 +3,7 @@
 #include <android/log.h>
 #include <android/looper.h>
 #include <dlfcn.h>
+#include <malloc.h>
 #include <sys/system_properties.h>
 #include "jni_support.h"
 #include <stdio.h>
@@ -166,12 +167,12 @@ void _swift_stdlib_overrideUnsafeArgvArgc(char **argv, int argc);
 /// Foundation finds the main bundle beside the process's executable, which on Android is the system's app_process64,
 /// and only macOS's build reads CFProcessPath. CoreFoundation's accessors for the path and the name return where it
 /// keeps them: the path AppBundle.kt chose goes there, before anything asks for Bundle.main.
+extern char **_CFGetProcessPath(void), **_CFGetProgname(void);
+
 static void use_process_path(void) {
     const char *path = getenv("CFProcessPath");
-    char **(*path_accessor)(void) = dlsym(RTLD_DEFAULT, "_CFGetProcessPath");
-    char **(*name_accessor)(void) = dlsym(RTLD_DEFAULT, "_CFGetProgname");
-    if (!path || !path_accessor || !name_accessor) return;
-    char **stored_path = path_accessor(), **stored_name = name_accessor();
+    if (!path) return;
+    char **stored_path = _CFGetProcessPath(), **stored_name = _CFGetProgname();
     const char *slash = strrchr(path, '/');
     *stored_path = strdup(path);
     *stored_name = strdup(slash ? slash + 1 : path);
@@ -222,6 +223,10 @@ static void event(JNIEnv *e, jclass cls, jlong host, jint node, jint type, jdoub
 }
 
 static void frame(JNIEnv *e, jclass cls, jlong host, jlong nanos) { swiftui_frame(host, (double)nanos / 1e9); }
+static void releaseFreedMemory(JNIEnv *e, jclass cls) {
+    // M_PURGE_ALL (Android 14) also takes what the threads keep; older systems refuse it and take M_PURGE.
+    if (!mallopt(-104, 0)) mallopt(-101, 0);
+}
 static jboolean back(JNIEnv *e, jclass cls, jlong host) { return swiftui_back(host); }
 static jboolean key(JNIEnv *e, jclass cls, jlong host, jint code, jstring characters, jint modifiers, jint phase) {
     char *chars = sui_jni_utf8(e, characters);
@@ -299,6 +304,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *javaVM, void *reserved) {
         {"event", "(JIIDDDLjava/lang/String;)V", (void *)event},
         {"frame", "(JJ)V", (void *)frame},
         {"back", "(J)Z", (void *)back},
+        {"releaseFreedMemory", "()V", (void *)releaseFreedMemory},
         {"key", "(JILjava/lang/String;II)Z", (void *)key},
         {"mediaEvent", "(IIDDLjava/lang/String;)V", (void *)mediaEvent},
         {"webEvent", "(IIILjava/lang/String;)V", (void *)webEvent},
@@ -327,6 +333,8 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *javaVM, void *reserved) {
     sui_web_load(e);
     sui_surface_load(e, native);
     sui_discovery_load(e, native);
+    sui_services_load(e, native);
+    sui_stalls_load(e, native);
     check(e);
     return JNI_VERSION_1_6;
 }

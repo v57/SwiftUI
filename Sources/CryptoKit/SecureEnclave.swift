@@ -44,6 +44,13 @@ public enum SecureEnclave {
                 }
 
                 public var dataRepresentation: Data { (try? DeviceSeal.seal(key.rawRepresentation)) ?? Data() }
+                #if os(Android)
+                /// `dataRepresentation` for the developer's other apps on the device too, sealed under a key they share
+                /// (`SharedStore`); any of them opens it.
+                public var sharedDataRepresentation: Data { (try? DeviceSeal.seal(key.rawRepresentation, shared: true)) ?? Data() }
+                /// Whether a key's representation is the shared one.
+                public func isShared(_ dataRepresentation: Data) -> Bool { dataRepresentation.first == DeviceSeal.sharedKeyVersion }
+                #endif
                 public var publicKey: Crypto.P256.Signing.PublicKey { key.publicKey }
 
                 public func signature<D: DataProtocol>(for data: D) throws -> Crypto.P256.Signing.ECDSASignature {
@@ -89,13 +96,13 @@ public struct SecAccessControl: Sendable {
 
 /// Seals bytes to this device's user.
 enum DeviceSeal {
-    static func seal(_ data: Data) throws -> Data {
+    static func seal(_ data: Data, shared: Bool = false) throws -> Data {
         #if os(Windows)
         return try crypt(data, protect: true)
         #elseif os(Linux) || os(Android)
-        guard let key = storedKey else { throw SecureEnclave.Error.unavailable }
+        guard let key = shared ? sharedKey : storedKey else { throw SecureEnclave.Error.unavailable }
         guard let sealed = try? AES.GCM.seal(data, using: key).combined else { throw SecureEnclave.Error.sealFailed }
-        return Data([storedKeyVersion]) + sealed
+        return Data([shared ? sharedKeyVersion : storedKeyVersion]) + sealed
         #else
         throw SecureEnclave.Error.unavailable
         #endif
@@ -105,8 +112,8 @@ enum DeviceSeal {
         #if os(Windows)
         return try crypt(data, protect: false)
         #elseif os(Linux) || os(Android)
-        guard let key = storedKey else { throw SecureEnclave.Error.unavailable }
-        guard data.first == storedKeyVersion, let box = try? AES.GCM.SealedBox(combined: data.dropFirst()),
+        guard let version = data.first, let key = version == sharedKeyVersion ? sharedKey : storedKey else { throw SecureEnclave.Error.unavailable }
+        guard version == storedKeyVersion || version == sharedKeyVersion, let box = try? AES.GCM.SealedBox(combined: data.dropFirst()),
               let opened = try? AES.GCM.open(box, using: key)
         else { throw SecureEnclave.Error.unsealFailed }
         return opened
@@ -134,29 +141,35 @@ enum DeviceSeal {
     #if os(Linux) || os(Android)
     /// The first byte of a seal on Linux and Android: AES-GCM (nonce, ciphertext, tag) under `storedKey`.
     private static let storedKeyVersion: UInt8 = 1
+    /// The same under `sharedKey` (Android).
+    static let sharedKeyVersion: UInt8 = 2
     private static let lock = NSLock()
-    nonisolated(unsafe) private static var cachedKey: SymmetricKey?
+    nonisolated(unsafe) private static var cachedKeys: [String: SymmetricKey] = [:]
 
     /// This user's sealing key: 256 random bits kept in the Secret Service's login collection, made on first use;
     /// nil when no Secret Service answers.
-    static var storedKey: SymmetricKey? {
+    static var storedKey: SymmetricKey? { key("key") }
+    /// The one the developer's apps on an Android device share.
+    static var sharedKey: SymmetricKey? { key("shared") }
+
+    private static func key(_ account: String) -> SymmetricKey? {
         lock.lock()
         defer { lock.unlock() }
-        if let cachedKey { return cachedKey }
-        let service = "dev.v57.device-seal", account = "key"
+        if let cached = cachedKeys[account] { return cached }
+        let service = "dev.v57.device-seal"
         do {
             if let stored = try SecretService.read(service: service, account: account), stored.count == 32 {
-                cachedKey = SymmetricKey(data: stored)
+                cachedKeys[account] = SymmetricKey(data: stored)
             } else {
                 let key = SymmetricKey(size: .bits256)
                 let bytes = key.withUnsafeBytes { Data($0) }
                 try SecretService.write(bytes, service: service, account: account, label: "v57 device key")
-                cachedKey = key
+                cachedKeys[account] = key
             }
         } catch {
             return nil
         }
-        return cachedKey
+        return cachedKeys[account]
     }
     #endif
 }

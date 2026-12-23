@@ -447,6 +447,8 @@ final class GtkNode {
         let inside = bounds.contains(local)
         if scrollModel != nil, !inside { return [] }
         if case .clip(let path) = effect, !GtkDrawing.contains(path, local) { return [] }
+        // `allowsHitTesting(false)`.
+        if case .contentShape(let path) = effect, path.isEmpty { return [] }
         let shift = childOffset
         let childPoint = CGPoint(x: local.x - shift.x, y: local.y - shift.y)
         for child in children.reversed() {

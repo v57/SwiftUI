@@ -29,7 +29,7 @@ extension PlatformEffectModifier {
         let content = Attribute<RenderContent>(inputs.subgraph, isEqual: { $0 == $1 }) {
             .effect(modifier.value.effect(size: geometry.value.size))
         }
-        let actions = Self.hasActions ? AnyAttribute.withoutDependencies { modifier.attribute.value.actions(modifier: modifier.attribute) } : RenderActions()
+        let actions = Self.hasActions ? AnyAttribute.withoutDependencies { modifier.attribute.value.actions(modifier: modifier.attribute) } : nil
         let render = inputs.makePlatformNode(content: content, actions: actions)
         var childInputs = inputs
         childInputs.render = render
@@ -47,6 +47,14 @@ public struct _OpacityEffect: PlatformEffectModifier, Equatable {
     let opacity: Double
     static var pathComponent: String { "opacity" }
     func effect(size: CGSize) -> DisplayEffect { .opacity(opacity) }
+}
+
+/// `allowsHitTesting`: turned off, a content shape nothing is inside of.
+struct _HitTestingEffect: PlatformEffectModifier, Equatable {
+    static var hasActions: Bool { false }
+    let isEnabled: Bool
+    static var pathComponent: String { "hitTesting" }
+    func effect(size: CGSize) -> DisplayEffect { isEnabled ? .group : .contentShape(Path()) }
 }
 
 public struct _ClipEffect<S: Shape>: PlatformEffectModifier {

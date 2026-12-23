@@ -110,6 +110,8 @@ sealed class EffectNode : NodeView
         Layout();
         // Pointer handlers need a hit-testable area; otherwise clicks pass through to what's behind.
         Element.Background = touchFlags != 0 ? transparent : null;
+        // An empty content shape: `allowsHitTesting(false)`.
+        Element.IsHitTestVisible = effect.Type != 14 || effect.Path is not { IsEmpty: true };
     }
 
     protected override void FrameSizeChanged() => Layout();

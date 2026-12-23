@@ -157,13 +157,21 @@ struct _OpenURLHandlerModifier: ViewModifier {
         token.action = action
         let token = self.token
         return content
-            .onAppear { AppRuntime.urlHandlers.append(token) }
-            .onDisappear { AppRuntime.urlHandlers.removeAll { $0 === token } }
+            .onAppear {
+                token.appearances += 1
+                if token.appearances == 1 { AppRuntime.urlHandlers.append(token) }
+            }
+            .onDisappear {
+                // Replaced content appears before what it replaces is gone.
+                token.appearances -= 1
+                if token.appearances <= 0 { AppRuntime.urlHandlers.removeAll { $0 === token } }
+            }
     }
 }
 
 @MainActor
 final class _OpenURLToken {
+    var appearances = 0
     var action: (@MainActor (URL) -> Void)?
 }
 
@@ -190,6 +198,11 @@ extension AppRuntime {
             guard FileManager.default.fileExists(atPath: argument) else { return nil }
             return URL(fileURLWithPath: argument).standardizedFileURL
         }
+        openWhenHandled(urls)
+    }
+
+    /// Delivers URLs that may come before a window is up (the one that started the app).
+    public static func openWhenHandled(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
         deliverWhenHandled(urls, attempts: 100)
     }
@@ -198,7 +211,8 @@ extension AppRuntime {
     private static func deliverWhenHandled(_ urls: [URL], attempts: Int) {
         DispatchQueue.main.asyncAfter(deadline: .now() + (attempts == 100 ? 0 : 0.05)) {
             MainActor.assumeIsolated {
-                if !handleOpenURLs(urls), attempts > 1 { deliverWhenHandled(urls, attempts: attempts - 1) }
+                if handleOpenURLs(urls) { return }
+                if attempts > 1 { deliverWhenHandled(urls, attempts: attempts - 1) } else { print("[SwiftUI] No view opens links: \(urls.count) dropped") }
             }
         }
     }

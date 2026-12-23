@@ -7,6 +7,35 @@ import SwiftUIHeadless
 @MainActor
 @Suite(.serialized)
 struct PresentationFeatureTests {
+    /// In a window of a compact width (a phone's) a split view shows one column at a time, with a way back.
+    @Test func splitViewCollapsesIntoAStackInACompactWidth() {
+        struct Detail: View {
+            @Environment(\.isPresented) private var isPresented
+            @Environment(\.dismiss) private var dismiss
+            var body: some View { Button(isPresented ? "back" : "detail") { dismiss() } }
+        }
+        struct Screen: View {
+            @State private var column = NavigationSplitViewColumn.sidebar
+            var body: some View {
+                NavigationSplitView(preferredCompactColumn: $column) {
+                    Button("open") { column = .detail }
+                } detail: { Detail() }
+            }
+        }
+        let wide = TestHost(Screen(), size: CGSize(width: 900, height: 600))
+        #expect(wide.texts.contains("open") && wide.texts.contains("detail"))
+
+        let phone = TestHost(Screen().environment(\.horizontalSizeClass, .compact), size: CGSize(width: 390, height: 700))
+        #expect(phone.texts.contains("open") && !phone.texts.contains("detail") && !phone.texts.contains("back"))
+        #expect(phone.view(withText: "open")!.absoluteFrame.midX == 195)
+        phone.tap("open")
+        phone.flush()
+        #expect(phone.texts.contains("back"))
+        phone.tap("back")
+        phone.advance(by: 1)
+        #expect(!phone.texts.contains("back"))
+    }
+
     @Test func fileDialogOptionsReachTheRequest() {
         var requests: [FileDialogRequest] = []
         struct Screen: View {
@@ -120,6 +149,37 @@ struct PresentationFeatureTests {
         host.tap("Password")
         host.finishAnimations()
         #expect(host.texts.contains("Connect Password"))
+    }
+
+    /// A popover of a view in a scrolled scroll view beside another column opens under it, where it is on screen.
+    @Test func popoverOpensAtItsViewInAScrollView() throws {
+        struct Screen: View {
+            @State var shown = false
+            var body: some View {
+                HStack(spacing: 0) {
+                    Color.red.frame(width: 200)
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            Color.blue.frame(height: 300)
+                            Button("Open") { shown = true }.frame(width: 100, height: 20)
+                                .popover(isPresented: $shown) {
+                                    Text("Card").frame(width: 100, height: 30).presentationBackground(.clear)
+                                }
+                            Color.blue.frame(height: 900)
+                        }
+                    }
+                }
+            }
+        }
+        let host = TestHost(Screen(), size: CGSize(width: 600, height: 400))
+        host.scroll(to: CGPoint(x: 0, y: 200))
+        let trigger = try #require(host.view(withText: "Open")).absoluteFrame
+        host.tap("Open")
+        host.finishAnimations()
+        let card = try #require(host.view(withText: "Card")).absoluteFrame
+        #expect(abs(card.midX - 400) < 1)
+        // The scroll view shows its content 200 pt up.
+        #expect(card.minY > trigger.maxY - 200 && card.minY < trigger.maxY - 200 + 40, "\(card) \(trigger)")
     }
 
     @Test func dialogIconSeverityAndSuppression() {

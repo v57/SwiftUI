@@ -12,6 +12,10 @@ object Native {
     @JvmStatic external fun event(host: Long, node: Int, type: Int, a: Double, b: Double, c: Double, text: String?)
     @JvmStatic external fun frame(host: Long, frameTimeNanos: Long)
     @JvmStatic external fun back(host: Long): Boolean
+    /** Gives the memory freed so far back to the system: the allocator keeps it, and making the first screen frees a lot. */
+    @JvmStatic external fun releaseFreedMemory()
+    /** Debug: logs the main thread's native stack (Stalls). */
+    @JvmStatic external fun mainStack()
     /** A key no text field takes: a code of [HostView.keyCode], Shift 1 | Ctrl 2 | Alt 4 | Meta 8; phase 0 down, 1 repeat, 2 up. */
     @JvmStatic external fun key(host: Long, code: Int, characters: String, modifiers: Int, phase: Int): Boolean
     /** What a [MediaSession]'s player reports. */
@@ -28,6 +32,8 @@ object Native {
     @JvmStatic external fun surfaceText(session: Int, kind: Int, text: String)
     /** The services a [ServiceDiscovery] browser sees now; any thread. */
     @JvmStatic external fun servicesChanged(browser: Int, services: String)
+    /** What a [SystemServices] listener hears: text and bytes (ByteArray, or a direct ByteBuffer read during the call). */
+    @JvmStatic external fun serviceEvent(listener: Int, fields: Array<String>, bytes: Any?)
 }
 
 /** Event types (AndroidHost.Event). */
@@ -54,10 +60,17 @@ object Events {
     const val HOVER_LOCATION = 25
     const val SET_SELECTION = 30
     const val FILE_DIALOG = 31
+    const val SCROLL_REST = 32
+    const val DRAG_STARTED = 33
+    const val DRAG_ENTERED = 34
+    const val DRAG_MOVED = 35
+    const val DROPPED = 36
+    const val DRAG_ENDED = 37
 }
 
 /** Environment keys (AndroidHost.setEnvironment). */
 object EnvironmentKeys {
     const val COLOR_SCHEME = 1
     const val SCENE_PHASE = 2
+    const val FONT_SCALE = 3
 }

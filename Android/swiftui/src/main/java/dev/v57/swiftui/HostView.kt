@@ -73,6 +73,7 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
         defaultFocusHighlightEnabled = false
         host = Native.createHost(this, density, scene)
         Native.setEnvironment(host, EnvironmentKeys.COLOR_SCHEME, if (isNight(resources.configuration)) 1 else 0)
+        Native.setEnvironment(host, EnvironmentKeys.FONT_SCALE, fontScale(resources.configuration))
         setOnApplyWindowInsetsListener { _, windowInsets ->
             val types = WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime()
             val i = windowInsets.getInsets(types)
@@ -84,6 +85,7 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
                 if (shrinks) revealField()
             }
             SurfaceSession.keyboardChanged(windowInsets.isVisible(WindowInsets.Type.ime()))
+            DeviceState.keyboardChanged(windowInsets.isVisible(WindowInsets.Type.ime()))
             WindowInsets.CONSUMED
         }
     }
@@ -91,9 +93,16 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
     private fun isNight(configuration: Configuration) =
         (configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
+    /** The system's font size in thousandths; SWIFTUI_FONT_SCALE tries another one out. */
+    private fun fontScale(configuration: Configuration) =
+        ((android.system.Os.getenv("SWIFTUI_FONT_SCALE")?.toFloatOrNull() ?: configuration.fontScale) * 1000).roundToInt()
+
     fun configurationChanged(configuration: Configuration) {
         updateWindowBackground(configuration)
-        if (host != 0L) Native.setEnvironment(host, EnvironmentKeys.COLOR_SCHEME, if (isNight(configuration)) 1 else 0)
+        if (host != 0L) {
+            Native.setEnvironment(host, EnvironmentKeys.COLOR_SCHEME, if (isNight(configuration)) 1 else 0)
+            Native.setEnvironment(host, EnvironmentKeys.FONT_SCALE, fontScale(configuration))
+        }
     }
 
     /** The activity became active, inactive or went to the background (SwiftUI's scene phase). */
@@ -228,9 +237,10 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
         if (on) {
             if (focus == null || focus is EditText) requestFocus()
             showTypingKeyboard()
-        } else if (changed && focus != null && focus !is EditText) {
+        } else if (changed && focus !is EditText) {
+            // Also with nothing focused: what had the keyboard may have gone, or been disabled, along with it.
             inputMethods.hideSoftInputFromWindow(windowToken, 0)
-            inputMethods.restartInput(focus)
+            focus?.let(inputMethods::restartInput)
         }
     }
 
@@ -332,17 +342,19 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
 
     // MARK: Hover
 
-    /** Nodes currently hovered, by the touch (or mouse/stylus) under them. */
+    /** Nodes currently hovered, by the mouse or stylus over them. */
     private var hovered = emptyList<EffectNode>()
     private var hoverSuppressed = false
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        // A touch platform has no hover: a finger down on views with hover handlers hovers them
-        // (like a pointer), so hover effects follow the touch. Touches are still dispatched as usual.
-        when (event.actionMasked) {
+        // Fingers don't hover, as on iOS: tooltips and hover effects are for a mouse, touchpad or stylus, which keep
+        // hovering while they press.
+        if (event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER) {
+            if (event.actionMasked == MotionEvent.ACTION_DOWN && hovered.isNotEmpty()) endHover()
+        } else when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> { hoverSuppressed = false; updateHover(event.x, event.y) }
             MotionEvent.ACTION_MOVE -> if (!hoverSuppressed) updateHover(event.x, event.y)
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> endHover()
+            MotionEvent.ACTION_CANCEL -> endHover()
         }
         return super.dispatchTouchEvent(event)
     }
@@ -397,13 +409,27 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
         }
     }
 
-    fun event(node: Int, type: Int, a: Double = 0.0, b: Double = 0.0, c: Double = 0.0, text: String? = null) {
+    private val drags = DragAndDrop(this)
+
+    override fun dispatchDragEvent(event: android.view.DragEvent) = drags.event(event)
+
+    fun event(node: Int, type: Int, a: Double = 0.0, b: Double = 0.0, c: Double = 0.0, text: String? = null) =
+        inOrder { if (host != 0L) Native.event(host, node, type, a, b, c, text) }
+
+    /** A scroll view moved. Where it is by the time Swift hears, as an event before this one may have moved it on. */
+    fun scrolled(node: ScrollNode) = inOrder {
+        if (host != 0L) Native.event(
+            host, node.nodeId, Events.SCROLLED, node.scrollX / density.toDouble(), node.scrollY / density.toDouble(), 0.0, null)
+    }
+
+    /** Sends an event after the ones held back while commands applied, or holds it back too. */
+    private fun inOrder(send: () -> Unit) {
         if (applying) {
-            eventsWhileApplying.addLast { event(node, type, a, b, c, text) }
+            eventsWhileApplying.addLast(send)
             return
         }
         sendDelayedEvents()
-        if (host != 0L) Native.event(host, node, type, a, b, c, text)
+        send()
     }
 
     // MARK: Platform services
@@ -470,6 +496,15 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
         }
         PLATFORM_TYPING -> {
             setTyping(argument == "1")
+            null
+        }
+        PLATFORM_START_DRAG -> {
+            val lines = (argument ?: "").split("\n")
+            (views[lines[0].toInt()] as? EffectNode)?.let { drags.start(it, lines.drop(1)) }
+        }
+        PLATFORM_SCROLL_TO -> {
+            val (id, x, y) = (argument ?: "").split(",")
+            (views[id.toInt()] as? ScrollNode)?.settle(x.toFloat(), y.toFloat())
             null
         }
         PLATFORM_FILE_DIALOG -> if (fileDialogs?.present(argument ?: "") == true) "" else null
@@ -603,6 +638,8 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
         const val PLATFORM_FILE_DIALOG = 15
         const val PLATFORM_REVEAL = 16
         const val PLATFORM_TYPING = 17
+        const val PLATFORM_SCROLL_TO = 18
+        const val PLATFORM_START_DRAG = 19
 
         const val PHASE_ACTIVE = 0
         const val PHASE_INACTIVE = 1

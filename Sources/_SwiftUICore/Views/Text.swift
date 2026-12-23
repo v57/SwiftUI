@@ -480,6 +480,7 @@ public struct Text: Equatable {
                 if intent.contains(.code) { part = part.fontDesign(.monospaced) }
                 if intent.contains(.strikethrough) { part = part.strikethrough() }
             }
+            if let link = run.link { part.modifiers.append(.link(link)) }
             #if !canImport(AppKit) && !canImport(UIKit)
             if let tracking = run[TextAttributes.TrackingAttribute.self] ?? run[TextAttributes.KerningAttribute.self] {
                 part = part.tracking(tracking)

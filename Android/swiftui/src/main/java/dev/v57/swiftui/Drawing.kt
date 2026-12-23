@@ -17,6 +17,7 @@ import android.graphics.drawable.Drawable
 import android.text.TextPaint
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /** Stroke attributes (ByteWriter.strokeStyle). */
 class StrokeStyle(val cap: Int, val join: Int, val miter: Float, val dash: FloatArray, val phase: Float) {
@@ -120,26 +121,55 @@ class ImageNode(host: HostView, id: Int) : NodeView(host, id, KIND_IMAGE) {
     private val glyphPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
 
+    /** A picture that moves, and the id it's from */
+    private var film: android.graphics.drawable.AnimatedImageDrawable? = null
+    private var playing = 0
+
     init { setWillNotDraw(false) }
+
+    private fun play(id: Int) {
+        if (id == playing) return
+        playing = id
+        film?.stop()
+        film = null
+        val data = Images.animated[id] ?: return
+        kotlin.concurrent.thread(name = "SwiftUI animated image") {
+            val decoded = runCatching {
+                android.graphics.ImageDecoder.decodeDrawable(android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(data)))
+            }.getOrNull() as? android.graphics.drawable.AnimatedImageDrawable ?: return@thread
+            post {
+                if (playing != id) return@post
+                film = decoded
+                decoded.callback = this
+                if (isAttachedToWindow) decoded.start()
+                invalidate()
+            }
+        }
+    }
+
+    override fun verifyDrawable(who: Drawable) = who === film || super.verifyDrawable(who)
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); film?.start() }
+    override fun onDetachedFromWindow() { super.onDetachedFromWindow(); film?.stop() }
 
     override fun applyContent(r: Reader) {
         glyph = null; drawable = null; bitmap = null
+        var moving = 0
         when (r.u8()) {
             0 -> {
                 glyph = r.string()
                 val filled = r.bool()
                 glyphSizePx = r.f32() * host.density
                 val weight = r.i32()
-                glyphPaint.typeface = Fonts.symbols
-                glyphPaint.fontVariationSettings = "'FILL' ${if (filled) 1 else 0}, 'wght' ${weight.coerceIn(100, 700)}"
+                glyphPaint.typeface = Fonts.symbols(filled, weight.coerceIn(100, 700))
             }
             1 -> {
                 val name = r.string() ?: ""
                 val loaded = Images.load(context, name)
                 if (loaded is Drawable) drawable = loaded else bitmap = loaded as? Bitmap
             }
-            else -> bitmap = Images.decoded[r.i32()]
+            else -> r.i32().let { id -> bitmap = Images.decoded[id]; moving = id }
         }
+        play(moving)
         resizable = r.bool()
         tint = r.optColor()
         redacted = r.optColor()
@@ -167,7 +197,7 @@ class ImageNode(host: HostView, id: Int) : NodeView(host, id, KIND_IMAGE) {
             canvas.drawText(name, (width - textWidth) / 2, baseline, glyphPaint)
             return
         }
-        drawable?.let {
+        (film ?: drawable)?.let {
             it.setBounds(0, 0, width, height)
             it.colorFilter = tint?.let { color -> PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN) }
             it.draw(canvas)
@@ -182,21 +212,49 @@ class ImageNode(host: HostView, id: Int) : NodeView(host, id, KIND_IMAGE) {
 
 /** Named images: drawables (res/drawable-*: name), then `assets/images/<name>.png|jpg|webp`. */
 object Images {
-    val decoded = HashMap<Int, Bitmap>()
-    private var nextId = 1
+    val decoded = java.util.concurrent.ConcurrentHashMap<Int, Bitmap>()
+    private val nextId = java.util.concurrent.atomic.AtomicInteger(1)
+
+    /** Keeps a bitmap for Swift until it releases the id. Any thread. */
+    fun keep(bitmap: Bitmap): Int = nextId.getAndIncrement().also { decoded[it] = bitmap }
 
     /** Decodes image data for Swift's `decodeImage`; out = pixel size. Returns the id or -1. */
     @JvmStatic
     fun decode(data: java.nio.ByteBuffer, out: IntArray): Int {
         val bytes = ByteArray(data.remaining())
         data.get(bytes)
-        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return -1
-        val id = nextId++
-        decoded[id] = bitmap
-        out[0] = bitmap.width
-        out[1] = bitmap.height
-        return id
+        if (Svg.isSvg(bytes)) {
+            val picture = Svg.parse(bytes.inputStream()) ?: return -1
+            // In points, as other pictures' pixels are here, and sharp on the screen it's for.
+            val screen = android.content.res.Resources.getSystem().displayMetrics
+            out[0] = maxOf(1, picture.width.roundToInt())
+            out[1] = maxOf(1, picture.height.roundToInt())
+            val drawn = runCatching { picture.bitmap(maxOf(2f, screen.density), 2048) }.getOrNull() ?: return -1
+            return keep(drawn)
+        }
+        // Unlike BitmapFactory it turns a photo upright.
+        val source = android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes))
+        var moves = false
+        val bitmap = runCatching {
+            android.graphics.ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                moves = info.isAnimated
+                decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                out[0] = info.size.width
+                out[1] = info.size.height
+                // More pixels than the screen shows only take memory (a 48-megapixel photo: 190 MB).
+                val screen = android.content.res.Resources.getSystem().displayMetrics
+                val most = maxOf(screen.widthPixels, screen.heightPixels, 1440) * 3 / 2
+                val longest = maxOf(out[0], out[1])
+                if (longest > most) {
+                    decoder.setTargetSize(maxOf(1, (out[0].toLong() * most / longest).toInt()), maxOf(1, (out[1].toLong() * most / longest).toInt()))
+                }
+            }
+        }.getOrNull() ?: return -1
+        return keep(bitmap).also { if (moves) animated[it] = bytes }
     }
+
+    /** The data of pictures that move (GIF, WebP), by id: each view plays its own. */
+    val animated = java.util.concurrent.ConcurrentHashMap<Int, ByteArray>()
 
     /** A bitmap of premultiplied BGRA pixels (a `CGImage`'s, a video frame's). */
     @JvmStatic
@@ -217,13 +275,11 @@ object Images {
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         bitmap.copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(pixels))
         bitmap.setHasAlpha(!opaque)
-        val id = nextId++
-        decoded[id] = bitmap
-        return id
+        return keep(bitmap)
     }
 
     @JvmStatic
-    fun release(id: Int) { decoded.remove(id) }
+    fun release(id: Int) { decoded.remove(id); animated.remove(id) }
     private val cache = HashMap<String, Any?>()
 
     fun load(context: Context, name: String): Any? {
@@ -324,9 +380,8 @@ fun shadowPaint(shadow: Shadow, density: Float) = Paint(Paint.ANTI_ALIAS_FLAG).a
 /** A Material Symbols glyph as a drawable (app bar actions), tinted by the theme. */
 class SymbolDrawable(private val glyph: String, filled: Boolean, density: Float) : Drawable() {
     private val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Fonts.symbols
+        typeface = Fonts.symbols(filled, 400)
         textSize = 24 * density
-        fontVariationSettings = "'FILL' ${if (filled) 1 else 0}"
         color = 0xFF000000.toInt()
     }
     private val size = (24 * density).toInt()

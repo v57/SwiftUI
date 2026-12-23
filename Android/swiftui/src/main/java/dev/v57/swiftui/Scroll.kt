@@ -44,6 +44,9 @@ class ScrollNode(host: HostView, id: Int) : NodeView(host, id, KIND_SCROLL) {
     private val edgeLeft = EdgeEffect(context)
     private val edgeRight = EdgeEffect(context)
     private var phase = PHASE_IDLE
+    private var snaps = false
+    private var dismissesKeyboard = false
+    private var settles = false
 
     init {
         isScrollContainer = true
@@ -76,7 +79,9 @@ class ScrollNode(host: HostView, id: Int) : NodeView(host, id, KIND_SCROLL) {
         val hasAnchor = r.bool()
         val anchorX = r.f32(); val anchorY = r.f32()
         r.u8(); r.u8() // bounce behaviors: Android overscroll follows the content size
-        r.bool() // snapping (not yet)
+        val behavior = r.u8()
+        snaps = behavior and 1 != 0
+        dismissesKeyboard = behavior and 2 != 0
         if (request != requestID && hasRequest) {
             requestID = request
             scroller.forceFinished(true)
@@ -84,7 +89,7 @@ class ScrollNode(host: HostView, id: Int) : NodeView(host, id, KIND_SCROLL) {
             scrollToClamped(x, y)
             // Swift takes a request as done: the content that got shorter since cut it short, and a lazy stack left its
             // first rows out as scrolled past.
-            if (scrollX != x || scrollY != y) host.event(nodeId, Events.SCROLLED, scrollX / d.toDouble(), scrollY / d.toDouble())
+            if (scrollX != x || scrollY != y) host.scrolled(this)
         } else if (!appliedAnchor && hasAnchor && width > 0 && height > 0 && documentWidth > 0 && documentHeight > 0) {
             appliedAnchor = true
             scrollToClamped((maxX * anchorX).roundToInt(), (maxY * anchorY).roundToInt())
@@ -102,15 +107,21 @@ class ScrollNode(host: HostView, id: Int) : NodeView(host, id, KIND_SCROLL) {
 
     private fun scrollToClamped(x: Int, y: Int) = scrollTo(x.coerceIn(0, maxX), y.coerceIn(0, maxY))
 
+    /** A drag held near an edge; whether there was further to go. */
+    fun scrollForDrag(dx: Int, dy: Int): Boolean {
+        val x = scrollX; val y = scrollY
+        if (scrollEnabled) scrollToClamped(x + dx, y + dy)
+        return scrollX != x || scrollY != y
+    }
+
     override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
         super.onScrollChanged(l, t, oldl, oldt)
-        val d = host.density
-        host.event(nodeId, Events.SCROLLED, l / d.toDouble(), t / d.toDouble())
+        host.scrolled(this)
     }
 
     private fun setPhase(value: Int) {
         // A touch that becomes a scroll no longer hovers what's under it.
-        if (value == PHASE_INTERACTING) host.endHover()
+        if (value == PHASE_INTERACTING) { host.endHover(); dismissKeyboard() }
         if (value == phase) return
         phase = value
         host.event(nodeId, Events.SCROLL_PHASE, value.toDouble())
@@ -267,7 +278,36 @@ class ScrollNode(host: HostView, id: Int) : NodeView(host, id, KIND_SCROLL) {
         }
         velocity?.recycle()
         velocity = null
+        if (snaps) {
+            val x = if (flung) scroller.finalX else scrollX
+            val y = if (flung) scroller.finalY else scrollY
+            settles = false
+            host.event(nodeId, Events.SCROLL_REST, x / host.density.toDouble(), y / host.density.toDouble())
+            if (settles) return
+        }
         if (!flung) setPhase(PHASE_IDLE)
+    }
+
+    /** Glides to where Swift lets the scroll view rest (`scrollTargetBehavior`), in dp. */
+    fun settle(x: Float, y: Float) {
+        val toX = (x * host.density).roundToInt().coerceIn(0, maxX)
+        val toY = (y * host.density).roundToInt().coerceIn(0, maxY)
+        if (toX == scrollX && toY == scrollY) return
+        settles = true
+        scroller.forceFinished(true)
+        scroller.startScroll(scrollX, scrollY, toX - scrollX, toY - scrollY, SETTLE_MILLISECONDS)
+        setPhase(PHASE_DECELERATING)
+        postInvalidateOnAnimation()
+    }
+
+    /** A drag puts the keyboard away with the field's focus, as `scrollDismissesKeyboard` asks. */
+    private fun dismissKeyboard() {
+        if (!dismissesKeyboard) return
+        val field = host.findFocus() as? android.widget.EditText ?: return
+        // A long text scrolls under its own keyboard.
+        if (generateSequence(field.parent) { it.parent }.any { it === this } && field.isInputMethodTarget && field.lineCount > 1) return
+        field.clearFocus()
+        context.getSystemService(android.view.inputmethod.InputMethodManager::class.java).hideSoftInputFromWindow(field.windowToken, 0)
     }
 
     override fun computeScroll() {
@@ -313,6 +353,7 @@ class ScrollNode(host: HostView, id: Int) : NodeView(host, id, KIND_SCROLL) {
         const val PHASE_IDLE = 0
         const val PHASE_INTERACTING = 2
         const val PHASE_DECELERATING = 3
+        const val SETTLE_MILLISECONDS = 300
         /** Space kept around a field scrolled into view, in points. */
         const val REVEAL_MARGIN = 16f
     }

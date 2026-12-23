@@ -4,6 +4,8 @@
 // through one exported CoreFoundation call, and the dynamic linker looks in the app's library before Foundation's, so
 // this definition gets Foundation's own calls too. It moves that one folder into the app's private storage ($HOME) and
 // passes everything else on.
+// In a release Foundation is in the app's library itself: the linker turns Foundation's calls into ones to
+// __wrap_CFURL… (--wrap, Android/scripts/build-app).
 #include <dlfcn.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,7 +21,13 @@ extern void CFRelease(CFTypeRef value);
 static const unsigned int utf8 = 0x08000100;
 static const char broken[] = "/Apple/Library/Preferences";
 
+#ifdef SWIFTUI_STATIC_RUNTIME
+extern CFTypeRef __real_CFURLCreateWithFileSystemPathRelativeToBase(CFTypeRef, CFTypeRef, signed long, unsigned char, CFTypeRef);
+#define create_url_function __wrap_CFURLCreateWithFileSystemPathRelativeToBase
+#else
 typedef CFTypeRef (*create_url)(CFTypeRef, CFTypeRef, signed long, unsigned char, CFTypeRef);
+#define create_url_function CFURLCreateWithFileSystemPathRelativeToBase
+#endif
 
 static void make_folders(char *path) {
     for (char *slash = strchr(path + 1, '/'); slash; slash = strchr(slash + 1, '/')) {
@@ -31,9 +39,13 @@ static void make_folders(char *path) {
 }
 
 __attribute__((visibility("default")))
-CFTypeRef CFURLCreateWithFileSystemPathRelativeToBase(CFTypeRef allocator, CFTypeRef path, signed long style, unsigned char directory, CFTypeRef base) {
+CFTypeRef create_url_function(CFTypeRef allocator, CFTypeRef path, signed long style, unsigned char directory, CFTypeRef base) {
+#ifdef SWIFTUI_STATIC_RUNTIME
+#define original __real_CFURLCreateWithFileSystemPathRelativeToBase
+#else
     static create_url original;
     if (!original) original = (create_url)dlsym(RTLD_NEXT, "CFURLCreateWithFileSystemPathRelativeToBase");
+#endif
     char buffer[1024];
     const char *home = getenv("HOME");
     signed long length = path ? CFStringGetLength(path) : 0;

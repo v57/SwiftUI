@@ -82,7 +82,9 @@ let package = Package(
             name: "CSwiftUIAndroid",
             linkerSettings: [.linkedLibrary("android", .when(platforms: [.android])), .linkedLibrary("log", .when(platforms: [.android]))]
         ),
-        .target(name: "SwiftUIAndroid", dependencies: ["_SwiftUICore", "CSwiftUIAndroid"]),
+        .target(
+            name: "SwiftUIAndroid",
+            dependencies: ["_SwiftUICore", "CSwiftUIAndroid", .target(name: "SwiftUIPortability", condition: .when(platforms: nonApple))]),
         // Windows backend: Swift renderer + C exports; the C# WinUI 3 host lives in Windows/.
         .target(name: "CSwiftUIWinUI"),
         .target(name: "SwiftUIWinUI", dependencies: ["_SwiftUICore", "CSwiftUIWinUI"]),

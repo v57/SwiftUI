@@ -772,17 +772,47 @@ struct _TextInput: View {
         return runs
     }
 
+    /// The colors of `runs` (by UTF-16 offsets, in any order), by Unicode scalar offsets.
+    static func foregroundRuns(of runs: [TextEditorRun], in text: String, environment: EnvironmentValues) -> [ResolvedTextField.ForegroundRun] {
+        let colored = runs.filter { $0.color != nil }
+        guard !colored.isEmpty else { return [] }
+        // Most texts have no scalar of two UTF-16 units.
+        var pairs: [Int] = []
+        var offset = 0
+        for unit in text.utf16 {
+            if UTF16.isTrailSurrogate(unit) { pairs.append(offset) }
+            offset += 1
+        }
+        func scalars(_ offset: Int) -> Int {
+            var low = 0, high = pairs.count
+            while low < high {
+                let middle = (low + high) / 2
+                if pairs[middle] < offset { low = middle + 1 } else { high = middle }
+            }
+            return offset - low
+        }
+        var colors: [Color: Color.Resolved] = [:]
+        return colored.map { run in
+            let color = run.color!
+            let resolved = colors[color] ?? color.resolve(in: environment)
+            colors[color] = resolved
+            return ResolvedTextField.ForegroundRun(range: scalars(run.range.lowerBound)..<scalars(run.range.upperBound), color: resolved)
+        }
+    }
+
     static func _makeView(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs {
         let kind = AnyAttribute.withoutDependencies { view.attribute.value.kind }
         let inputs = inputs.with(path: kind == .editor ? "TextEditor" : kind == .secure ? "SecureField" : "TextField")
         let environment = inputs.environment
+        let focus = FocusRequest.Memory()
+        let highlighted = TextEditorHighlighting.Memory()
         let content = makeObservedAttribute(inputs.subgraph, of: RenderContent.self, isEqual: { $0 == $1 }) {
             let env = environment.value
             let field = view.attribute.value
             var resolved = ResolvedTextField(
                 text: field.text.wrappedValue, placeholder: field.prompt, isEnabled: env.isEnabled,
                 font: (env.font ?? .body).resolve(env.dynamicTypeSize), isSecure: field.kind == .secure, isMultiline: field.kind == .editor,
-                style: field.kind == .editor ? (env.textEditorStyle == .plain ? .plain : .automatic) : env.textFieldStyle, wantsFocus: env.focusRequest?.isFocused() ?? false,
+                style: field.kind == .editor ? (env.textEditorStyle == .plain ? .plain : .automatic) : env.textFieldStyle, wantsFocus: env.focusRequest?.isWanted(focus) ?? false,
                 color: ForegroundStyle()._resolveColor(in: env), wraps: field.kind == .verticalField,
                 isFindEnabled: !env.findDisabled, showsFindNavigator: env.findNavigatorPresented?.wrappedValue ?? false,
                 isAutocorrectionDisabled: env.autocorrectionDisabled, contentType: env._textContentType,
@@ -799,7 +829,20 @@ struct _TextInput: View {
             case nil: break
             }
             #endif
-            if let styled = field.styledText { resolved.foregroundRuns = foregroundRuns(of: styled.wrappedValue, in: env) }
+            if let styled = field.styledText {
+                resolved.foregroundRuns = foregroundRuns(of: styled.wrappedValue, in: env)
+            } else if field.kind == .editor, let highlighting = env.textEditorHighlighting {
+                let runs = highlighted.runs(of: resolved.text, by: highlighting)
+                resolved.foregroundRuns = foregroundRuns(of: runs.filter { $0.preview == nil }, in: resolved.text, environment: env)
+                resolved.styleRuns = runs.filter(\.isStyled).map { run in
+                    ResolvedTextField.StyleRun(
+                        range: run.range, background: run.background?.resolve(in: env), isBold: run.isBold, isItalic: run.isItalic,
+                        isStruckThrough: run.isStruckThrough, isMonospaced: run.isMonospaced, scale: run.scale,
+                        preview: run.preview, color: run.preview == nil ? nil : run.color?.resolve(in: env), shows: run.shows,
+                        block: run.shows == .always ? nil : run.block ?? resolved.text.utf16Lines(run.range))
+                }
+            }
+            if field.kind == .editor { resolved.lineSpacing = env.lineSpacing }
             resolved.showsLineNumbers = field.kind == .editor && env.textEditorLineNumbers == .visible
             resolved.tracksSelection = field.selection != nil || field.styledSelection != nil
             if let styled = field.styledText, let selection = field.styledSelection {
@@ -843,7 +886,7 @@ struct _TextInput: View {
             }
         }
         actions.focusChanged = { focused in
-            AnyAttribute.withoutDependencies { environment.value.focusRequest?.setFocused(focused) }
+            AnyAttribute.withoutDependencies { environment.value.focusRequest?.setFocused(focused, focus) }
         }
         inputs.makePlatformNode(content: content, actions: actions)
         let services = inputs.services
@@ -1340,5 +1383,25 @@ extension View {
     /// Whether sliders show their thumb (a hidden thumb leaves a progress-like track).
     public func sliderThumbVisibility(_ visibility: Visibility) -> some View {
         environment(\._sliderThumbVisibility, visibility)
+    }
+}
+
+extension String {
+    /// The lines `range` (UTF-16 offsets) is on, without the last one's end.
+    fileprivate func utf16Lines(_ range: Range<Int>) -> Range<Int> {
+        let units = utf16
+        var lower = units.index(units.startIndex, offsetBy: range.lowerBound), start = range.lowerBound
+        while start > 0 {
+            let before = units.index(before: lower)
+            if units[before] == 0x0A { break }
+            lower = before
+            start -= 1
+        }
+        var upper = units.index(lower, offsetBy: max(range.upperBound - 1 - start, 0)), end = max(range.upperBound - 1, start)
+        while upper < units.endIndex, units[upper] != 0x0A {
+            upper = units.index(after: upper)
+            end += 1
+        }
+        return start..<end
     }
 }

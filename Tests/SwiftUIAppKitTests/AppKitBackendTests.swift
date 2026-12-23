@@ -30,6 +30,7 @@ struct AppKitBackendTests {
     }
 
     @Test func buildsNativeViewsAndHandlesClicks() throws {
+        UpdateTracer.recordsByDefault = true
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: true)
         let host = NSHostingView(rootView: CounterView())
         window.contentView = host

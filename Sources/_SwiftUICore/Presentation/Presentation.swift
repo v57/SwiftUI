@@ -22,7 +22,7 @@ final class PresentationEntry {
     let make: @MainActor (_ViewInputs) -> _ViewOutputs
     let environment: Attribute<EnvironmentValues>
     /// Presenter frame in host coordinates (anchored presentations).
-    let anchor: Attribute<ViewGeometry>?
+    let anchor: Attribute<CGRect>?
     /// For a presenter inside another presentation (a picker's menu in a sheet), its frame as of the last update:
     /// the presentation layer lays out both, so reading `anchor` while placing the menu would be a cycle. Nil until
     /// the first update has measured it.
@@ -44,7 +44,7 @@ final class PresentationEntry {
         dismiss()
     }
 
-    init(id: Int, kind: Kind, subgraph: Subgraph, environment: Attribute<EnvironmentValues>, anchor: Attribute<ViewGeometry>?, dismiss: @escaping @MainActor () -> Void, make: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) {
+    init(id: Int, kind: Kind, subgraph: Subgraph, environment: Attribute<EnvironmentValues>, anchor: Attribute<CGRect>?, dismiss: @escaping @MainActor () -> Void, make: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) {
         toolbar = Attribute(subgraph, value: [], isEqual: { $0 == $1 })
         self.id = id
         self.kind = kind
@@ -109,12 +109,16 @@ extension _ViewInputs {
             }
             return env
         }
-        let entry = PresentationEntry(id: id, kind: kind, subgraph: subgraph, environment: contentEnvironment, anchor: geometry, dismiss: dismiss, make: make)
+        // A view's geometry is its place in its scroll view's content, if it is in one.
+        let geometry = self.geometry, spaces = coordinateSpaces
+        let frame = Attribute<CGRect>(subgraph, isEqual: { $0 == $1 }) {
+            let offset = spaces?.globalOffset() ?? .zero
+            return geometry.value.frame.offsetBy(dx: offset.x, dy: offset.y)
+        }
+        let entry = PresentationEntry(id: id, kind: kind, subgraph: subgraph, environment: contentEnvironment, anchor: frame, dismiss: dismiss, make: make)
         if kind == .popover || kind == .menu, AnyAttribute.withoutDependencies({ presenterEnvironment.value.isPresented }) {
             let deferred = Attribute<CGRect?>(subgraph, value: nil, isEqual: { $0 == $1 })
             entry.deferredAnchor = deferred
-            let geometry = self.geometry
-            let frame = Attribute<CGRect>(subgraph, isEqual: { $0 == $1 }) { geometry.value.frame }
             frame.order = depth
             frame.onChange = { value in host.enqueueAfterUpdate { deferred.setValue(value) } }
             frame.isEager = true
@@ -173,7 +177,7 @@ struct _PresentationLayer: View {
                         _PresentationChrome(
                             entry: entry,
                             anchor: entry.kind == .popover || entry.kind == .menu
-                                ? entry.deferredAnchor.map { $0.value } ?? entry.anchor?.value.frame : nil)
+                                ? entry.deferredAnchor.map { $0.value } ?? entry.anchor?.value : nil)
                     }
                     return _PresentationChrome._makeView(view: _GraphValue(chrome), inputs: inputs)
                 }))
@@ -268,13 +272,15 @@ struct _PresentationChrome: View {
         case .popover, .menu:
             // A deferred anchor not measured yet: shown once it is (the next update), not at the corner.
             let measuring = anchor == nil && entry.deferredAnchor != nil
+            // Content with a background of its own (`presentationBackground(.clear)`) draws the whole card.
+            let isCard = appearance.background == nil
             _AnchoredLayout(anchor: anchor ?? .zero, gap: entry.kind == .menu ? 2 : 8) {
                 Color.clear.contentShape(Rectangle()).onTapGesture { entry.interactiveDismiss() }
                 _PresentationContent(entry: entry)
-                    .padding(entry.kind == .menu ? 4 : 12)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.controlBackground))
-                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.separator))
-                    .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
+                    .padding(!isCard ? 0 : entry.kind == .menu ? 4 : 12)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(appearance.background ?? AnyShapeStyle(Color.controlBackground)))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(isCard ? Color.separator : .clear))
+                    .shadow(color: .black.opacity(isCard ? 0.25 : 0), radius: 10, y: 4)
                     .opacity(measuring ? 0 : 1)
             }
         }
@@ -324,12 +330,17 @@ struct _AnchoredLayout: Layout, Equatable {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) {
         guard subviews.count == 2 else { return }
         subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
-        let size = subviews[1].sizeThatFits(ProposedViewSize(width: min(bounds.width - 16, 420), height: nil))
+        var size = subviews[1].sizeThatFits(ProposedViewSize(width: min(bounds.width - 16, 420), height: nil))
+        // Taller than the window: it gets the window's height, to scroll in.
+        if size.height > bounds.height - 16 {
+            size = subviews[1].sizeThatFits(ProposedViewSize(width: min(bounds.width - 16, 420), height: bounds.height - 16))
+        }
         var x = anchor.midX - size.width / 2
         if size.width < anchor.width + 40 { x = anchor.minX }
         x = min(max(bounds.minX + 8, x), bounds.maxX - size.width - 8)
         var y = anchor.maxY + gap
         if y + size.height > bounds.maxY - 8, anchor.minY - gap - size.height > bounds.minY { y = anchor.minY - gap - size.height }
+        y = max(bounds.minY + 8, min(y, bounds.maxY - size.height - 8))
         subviews[1].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
     }
 }
@@ -633,21 +644,21 @@ public struct _ContextMenuModifier<MenuContent: View>: ViewModifier {
 
     public func body(content: Content) -> some View {
         content
-            .modifier(_SecondaryClickModifier { isPresented = true })
+            .modifier(_SecondaryClickModifier { _ in isPresented = true })
             .modifier(_SheetModifier(isPresented: $isPresented, onDismiss: nil, content: { _MenuItems(content: menu()) }, kind: .menu))
     }
 }
 
 struct _SecondaryClickModifier: PlatformEffectModifier {
     static var hasActions: Bool { true }
-    let action: @MainActor () -> Void
+    let action: @MainActor (CGPoint?) -> Void
     static var pathComponent: String { "contextMenu" }
     func effect(size: CGSize) -> DisplayEffect { .opacity(1) }
     func actions(modifier: Attribute<Self>) -> RenderActions {
         var actions = RenderActions()
-        actions.secondaryClick = { [weak modifier] in
+        actions.secondaryClick = { [weak modifier] point in
             guard let modifier else { return }
-            AnyAttribute.withoutDependencies { modifier.value.action() }
+            AnyAttribute.withoutDependencies { modifier.value.action(point) }
         }
         return actions
     }
@@ -656,6 +667,12 @@ struct _SecondaryClickModifier: PlatformEffectModifier {
 extension View {
     public func contextMenu<M: View>(@ViewBuilder menuItems: @escaping () -> M) -> some View {
         modifier(_ContextMenuModifier(menu: menuItems))
+    }
+
+    /// What opens a context menu (a secondary click, a long press where there is only touch), for a menu the app draws
+    /// itself. The point is in the view's coordinates; nil when the backend doesn't know it.
+    public func _onSecondaryClick(perform action: @escaping @MainActor (CGPoint?) -> Void) -> some View {
+        modifier(_SecondaryClickModifier(action: action))
     }
 }
 

@@ -26,9 +26,17 @@ import java.io.FileNotFoundException
  * file it was handed, for as long as it shows it. The provider isn't exported, so nothing else reaches it.
  */
 class SharedFiles : ContentProvider() {
-    override fun onCreate() = true
+    override fun onCreate(): Boolean {
+        // Every process of the app starts with its providers, one that a service or a job started too.
+        SecretStore.context = context!!.applicationContext
+        return true
+    }
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+        // Only a photo another app takes for this one is written ([Pickers]).
+        if (mode != "r" && file(uri).parentFile == File(context!!.cacheDir, "Captured")) {
+            return ParcelFileDescriptor.open(file(uri), ParcelFileDescriptor.parseMode(mode))
+        }
         if (mode != "r") throw SecurityException("Shared files are read-only")
         return ParcelFileDescriptor.open(file(uri), ParcelFileDescriptor.MODE_READ_ONLY)
     }
@@ -49,7 +57,7 @@ class SharedFiles : ContentProvider() {
     override fun delete(uri: Uri, selection: String?, args: Array<out String>?) = 0
 
     companion object {
-        private fun uri(context: Context, file: File): Uri =
+        fun uri(context: Context, file: File): Uri =
             Uri.Builder().scheme("content").authority(context.packageName + ".swiftui.files").path(file.absolutePath).build()
 
         private fun file(uri: Uri): File =
@@ -72,9 +80,13 @@ class SharedFiles : ContentProvider() {
             }
         }
 
-        /** Shows a file's folder in Files when it is in the user's Downloads; the app's own files can only be sent on. */
+        /**
+         * Shows a file's folder in Files when it is in the user's Downloads or in the Documents an app shows there
+         * ([AppDocuments]); the app's other files can only be sent on.
+         */
         fun reveal(context: Context, file: File) {
             val folder = (if (file.isDirectory) file else file.parentFile)?.canonicalFile ?: return
+            if (AppDocuments.uri(context, folder)?.let { AppDocuments.show(context, it) } == true) return
             val downloads = downloads.canonicalFile
             if (!folder.startsWith(downloads)) return share(context, listOf(file))
             val id = "primary:" + Environment.DIRECTORY_DOWNLOADS + folder.path.removePrefix(downloads.path)

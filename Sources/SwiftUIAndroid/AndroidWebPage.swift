@@ -23,6 +23,9 @@ public final class AndroidWebPage {
     /// tapped.
     public var decide: ((_ url: String, _ isMainFrame: Bool, _ isLink: Bool) -> Bool)?
 
+    /// What a script gave `prompt("dev.v57.bridge", message)`, and the address of its frame.
+    public var onMessage: ((_ url: String, _ message: String) -> Void)?
+
     fileprivate let view: AndroidPlatformView
     private var id: Int32 { view.id }
     private var requests: [Int32: (String) -> Void] = [:]
@@ -72,6 +75,9 @@ public final class AndroidWebPage {
                 url: lines.first.map(String.init) ?? "", title: lines.count > 1 ? String(lines[1]) : "",
                 progress: Double(value & 0xFF) / 100, isLoading: bits & 1 != 0, canGoBack: bits & 2 != 0, canGoForward: bits & 4 != 0))
         case 2: page.onFailure?(text)
+        case 4:
+            let parts = text.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+            page.onMessage?(String(parts[0]), parts.count > 1 ? String(parts[1]) : "")
         case 3: page.requests.removeValue(forKey: value)?(text)
         default: break
         }

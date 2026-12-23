@@ -26,4 +26,8 @@ void sui_web_load(JNIEnv *e);
 /// The same for drawing surfaces (surface.c) and DNS-SD (discovery.c), which also register their own callbacks.
 void sui_surface_load(JNIEnv *e, jclass native);
 void sui_discovery_load(JNIEnv *e, jclass native);
+/// The system services (services.c).
+void sui_services_load(JNIEnv *e, jclass native);
+/// The main thread's stack, for debug builds' watchdog (stalls.c).
+void sui_stalls_load(JNIEnv *e, jclass native);
 #endif
