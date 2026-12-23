@@ -39,6 +39,24 @@ struct LayoutTests {
         #expect(colors.map(\.frame.width) == [100, 50, 100])
     }
 
+    /// A slider and a text field take the width a row has left, whatever is beside them.
+    @Test func slidersAndFieldsTakeWhatIsLeft() throws {
+        let host = TestHost(
+            VStack(spacing: 0) {
+                HStack(spacing: 10) { Color.red.frame(width: 50, height: 10); Slider(value: .constant(0.5)) }
+                HStack(spacing: 10) { Color.red.frame(width: 50, height: 10); TextField("", text: .constant("")) }
+            }.frame(width: 260),
+            size: CGSize(width: 300, height: 100)
+        )
+        let widths = host.allViews.compactMap { view -> CGFloat? in
+            switch view.content {
+            case .slider, .textField: return view.frame.width
+            default: return nil
+            }
+        }
+        #expect(widths == [200, 200])
+    }
+
     @Test func spacerPushesContent() throws {
         let host = TestHost(
             HStack {

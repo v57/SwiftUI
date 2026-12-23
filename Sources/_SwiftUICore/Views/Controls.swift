@@ -703,8 +703,8 @@ final class ControlLayoutComputer: LayoutComputer {
         super.init(path: path, tracer: tracer)
     }
     override func computeSize(_ proposal: ProposedViewSize) -> CGSize {
-        var width = max(metrics.minSize.width, proposal.width ?? metrics.idealWidth)
-        if !width.isFinite { width = metrics.idealWidth }
+        // Without bound too: a stack that asks for its largest width learns that it takes what is left over.
+        let width = max(metrics.minSize.width, proposal.width ?? metrics.idealWidth)
         // An editor takes any height it is offered, one line's too (`minSize` is its ideal height), as Apple's does.
         var height = flexibleHeight ? max(0, proposal.height ?? metrics.minSize.height) : metrics.minSize.height
         // An editor grows without bound, as a color does: a stack that asks for its largest height (an infinite
@@ -944,8 +944,8 @@ final class VerticalTextFieldLayoutComputer: LayoutComputer {
         super.init(path: path, tracer: tracer)
     }
     override func computeSize(_ proposal: ProposedViewSize) -> CGSize {
-        var width = max(metrics.minSize.width, proposal.width ?? metrics.idealWidth)
-        if !width.isFinite { width = metrics.idealWidth }
+        // Without bound too: a stack that asks for its largest width learns that it takes what is left over.
+        let width = max(metrics.minSize.width, proposal.width ?? metrics.idealWidth)
         // The bezel adds the same insets as for a single-line field.
         let insets = CGSize(width: metrics.contentInsets.horizontal, height: metrics.contentInsets.vertical)
         let measured = services.measureText(text, proposal: ProposedViewSize(width: max(0, width - insets.width), height: nil)).height
