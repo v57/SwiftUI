@@ -74,5 +74,6 @@ JSON
   # The SDK keeps the static runtime in a resource folder of its own, which this flag picks.
   set -- "$@" --static-swift-stdlib --toolset "$SCRATCH/release-toolset.json"
 fi
+# SQLite knows a result column's table, as Apple's does (Sources/SQLite3): Database edits a query's rows with it.
 exec "$SWIFT_ANDROID_TOOLCHAIN/usr/bin/swift" "$cmd" --swift-sdks-path "$SWIFT_ANDROID_SDKS" --swift-sdk "$SWIFT_ANDROID_TRIPLE" \
-  -Xbuild-tools-swiftc -DV57_ANDROID "$@"
+  -Xbuild-tools-swiftc -DV57_ANDROID -Xcc -DSQLITE_ENABLE_COLUMN_METADATA "$@"

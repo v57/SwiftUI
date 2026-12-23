@@ -3,6 +3,9 @@
 // unchanged.
 #if os(Linux)
 @_exported import CSQLite3System
+#elseif os(Android)
+// Android/scripts/swift-android builds it with SQLITE_ENABLE_COLUMN_METADATA, so it knows a result column's table.
+@_exported import SwiftToolchainCSQLite
 #else
 @_exported import SwiftToolchainCSQLite
 
