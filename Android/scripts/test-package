@@ -1,0 +1,46 @@
+#!/bin/bash
+# Builds a package's tests for Android and runs every test bundle on the connected device, outside an app.
+# Usage: Android/scripts/test-package <package> <scratch path> [NAME=value ...]
+# ONLY=<regex> picks bundles, LIMIT=<seconds> (120) ends one that hangs; other NAME=value pairs reach the tests.
+# Tests that need git, a server on this Mac (`adb reverse`) or an app's context fail or skip there; output is kept in
+# <scratch path>/tests/<bundle>.txt.
+set -e
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+. "$ROOT/Android/scripts/env.sh"
+[ $# -ge 2 ] || { sed -n 2,6p "$0"; exit 2; }
+PACKAGE="$(cd "$1" && pwd)"; SCRATCH="$2"; shift 2
+SERIAL="${ANDROID_SERIAL:-$($ADB devices | awk 'NR>1 && $2=="device" && $1 !~ /^emulator-/ {print $1; exit}')}"
+[ -n "$SERIAL" ] || { echo "No physical Android device connected (adb devices)." >&2; exit 1; }
+SETTINGS=(); for pair in "$@"; do case "$pair" in ONLY=*|LIMIT=*) export "${pair?}";; *) SETTINGS+=("$pair");; esac; done
+
+# A test bundle has no Kotlin host: what only it provides stays unresolved, and is preloaded empty.
+mkdir -p "$SCRATCH/tests"
+echo '{"schemaVersion":"1.0","linker":{"extraCLIOptions":["--unresolved-symbols=ignore-all"]}}' > "$SCRATCH/tests/toolset.json"
+"$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/darwin-x86_64/bin/aarch64-linux-android28-clang -shared \
+  -o "$SCRATCH/tests/libstubs.so" "$ROOT/Android/scripts/host-stubs.c"
+"$ROOT/Android/scripts/swift-android" build --build-tests --package-path "$PACKAGE" --scratch-path "$SCRATCH" \
+  --toolset "$SCRATCH/tests/toolset.json"
+
+PRODUCTS="$SCRATCH/out/Products/Debug-android-aarch64"
+SHARED=/data/local/tmp/v57test; DIR="$SHARED/$(basename "$PACKAGE")"
+adb() { "$ADB" -s "$SERIAL" "$@" </dev/null; }
+# Says only what went wrong: adb lists every file on its error output.
+push() { local said; said="$(adb push --sync "$@" 2>&1)" || { echo "$said" >&2; exit 1; }; }
+adb shell mkdir -p $SHARED/lib "$DIR"
+push "$SWIFT_ANDROID_RUNTIME_LIBS"/*.so "$SCRATCH/tests/libstubs.so" \
+  "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/darwin-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" $SHARED/lib/
+for resources in "$PRODUCTS"/*.resources "$PRODUCTS"/*.bundle; do [ -d "$resources" ] && push "$resources" "$DIR/"; done
+FAILED=0
+for runner in "$PRODUCTS"/*-test-runner; do
+  name="$(basename "$runner" -test-runner)"
+  [ -n "$ONLY" ] && [[ ! $name =~ $ONLY ]] && continue
+  push "$runner" "$PRODUCTS/$name.so" "$DIR/"
+  adb shell "cd $DIR && chmod +x $name-test-runner && timeout ${LIMIT:-120} env LD_PRELOAD=$SHARED/lib/libstubs.so \
+    LD_LIBRARY_PATH=$SHARED/lib:$DIR HOME=$DIR TMPDIR=$DIR ${SETTINGS[*]} \
+    ./$name-test-runner --testing-library swift-testing --test-bundle-path $DIR/$name.so" > "$SCRATCH/tests/$name.txt" 2>&1 \
+    && result=passed || { result=FAILED; FAILED=1; }
+  echo "$name: $result ($(grep -a 'Test run with' "$SCRATCH/tests/$name.txt" | tail -1 | sed 's/^[^T]*//'))"
+  grep -aE "✘ Test |CANNOT LINK" "$SCRATCH/tests/$name.txt" | grep -v "Test run" | sort -u | cut -c1-200 | head -${LINES_PER_BUNDLE:-12} || true
+done
+echo "On the device: $SHARED (remove it with: adb -s $SERIAL shell rm -rf $SHARED)"
+exit $FAILED
