@@ -17,6 +17,7 @@ public final class TestHost {
     public init<Root: View>(_ root: Root, size: CGSize = CGSize(width: 400, height: 600)) {
         let clock = ManualClock()
         self.clock = clock
+        UpdateTracer.recordsByDefault = true
         graph = ViewGraph(rootView: root, backend: backend, proposedSize: ProposedViewSize(size))
         graph.clock = { clock.time }
         graph.onNeedsUpdate = { [weak self] in self?.needsFlush = true }
@@ -208,13 +209,36 @@ public final class TestHost {
         flush()
     }
 
+    /// Puts two fingers on the view showing `text`, spreads and turns them, and lifts one, then (after `then`) the other.
+    public func pinch(_ text: String, magnification: CGFloat, degrees: Double = 0, then: () -> Void = {}) {
+        guard let label = view(withText: text) else { fatalError("No view with text \(text)") }
+        var current: HeadlessView? = label
+        while let view = current, view.node?.actions.pointer == nil { current = view.superview }
+        guard let target = current, let pointer = target.node?.actions.pointer else { fatalError("No gesture target for \(text)") }
+        let center = CGPoint(x: target.frame.width / 2, y: target.frame.height / 2)
+        pointer(PointerEvent(phase: .began, location: center, timestamp: time))
+        for step in 0...4 {
+            let fraction = CGFloat(step) / 4
+            let pinch = PointerEvent.Pinch(magnification: 1 + (magnification - 1) * fraction, degrees: degrees * fraction, startLocation: center)
+            pointer(PointerEvent(phase: .moved, location: center, timestamp: time + Double(step) * 0.016, pinch: pinch))
+            flush()
+        }
+        pointer(PointerEvent(phase: .moved, location: center, timestamp: time + 0.1))
+        flush()
+        then()
+        pointer(PointerEvent(phase: .moved, location: CGPoint(x: center.x + 30, y: center.y), timestamp: time + 0.12))
+        flush()
+        pointer(PointerEvent(phase: .ended, location: CGPoint(x: center.x + 30, y: center.y), timestamp: time + 0.14))
+        flush()
+    }
+
     /// Right-clicks (context menu) the view showing `text`.
     public func secondaryClick(_ text: String) {
         guard let label = view(withText: text) else { fatalError("No view with text \(text)") }
         var current: HeadlessView? = label
         while let view = current {
             if let action = view.node?.actions.secondaryClick {
-                action()
+                action(nil)
                 flush()
                 return
             }

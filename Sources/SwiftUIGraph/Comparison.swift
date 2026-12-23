@@ -64,8 +64,11 @@ public enum GraphComparison {
         return made
     }
 
+    private static let comparable = ConformanceIndex((any _GraphComparable).self)
+    private static let equatable = ConformanceIndex((any Equatable).self)
+
     private static func makeComparator(for type: Any.Type) -> RawComparator {
-        if let custom = type as? any _GraphComparable.Type {
+        if comparable.mayContain(type), let custom = type as? any _GraphComparable.Type {
             return customComparator(custom)
         }
         if _isPOD(type) {
@@ -73,10 +76,13 @@ public enum GraphComparison {
             if size == 0 { return { _, _ in true } }
             return { memcmp($0, $1, size) == 0 }
         }
-        if let equatable = type as? any Equatable.Type {
+        let kind = RuntimeReflection.kind(of: type)
+        // An optional is as equatable as what it wraps.
+        if equatable.mayContain(kind == .optional ? RuntimeReflection.optionalWrappedType(type) : type),
+           let equatable = type as? any Equatable.Type {
             return equatableComparator(equatable)
         }
-        switch RuntimeReflection.kind(of: type) {
+        switch kind {
         case .struct, .tuple:
             let fields = RuntimeReflection.fields(of: type)
             if fields.isEmpty { return { _, _ in true } }

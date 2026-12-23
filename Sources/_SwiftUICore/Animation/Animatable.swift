@@ -134,11 +134,13 @@ private final class AnimatorState<Data: VectorArithmetic> {
     var isRunning: Bool { !layers.isEmpty }
 }
 
+private let animatables = ConformanceIndex((any Animatable).self)
+
 /// If `V` is `Animatable` with non-empty data, returns an attribute that interpolates the value's
 /// `animatableData` whenever it changes in an animated transaction.
 @MainActor
 func animatedIfNeeded<V>(_ value: Attribute<V>, host: ViewGraph, scope: AnimationScope?, subgraph: Subgraph) -> Attribute<V> {
-    guard let animatable = V.self as? any Animatable.Type else { return value }
+    guard animatables.mayContain(V.self), let animatable = V.self as? any Animatable.Type else { return value }
     func open<A: Animatable>(_: A.Type) -> Attribute<V> {
         guard A.AnimatableData.self != EmptyAnimatableData.self else { return value }
         let typed = unsafeBitCast(value, to: Attribute<A>.self)

@@ -220,7 +220,14 @@ public class AnyAttribute {
             }
         }
         let old = inputs
-        inputs = ContiguousArray(graph.readStack[base...])
+        // Copied, never taken over: an array made of the whole stack would share the stack's buffer, which the next
+        // line then leaves to this attribute (with room for the longest list of reads so far) and makes anew.
+        inputs = graph.readStack.withUnsafeBufferPointer { stack in
+            ContiguousArray(unsafeUninitializedCapacity: count) { buffer, initialized in
+                _ = buffer.initialize(fromContentsOf: stack[base...])
+                initialized = count
+            }
+        }
         graph.readStack.removeLast(count)
         // New inputs that were not inputs before gain this output (once, even when read twice). A destroyed
         // input gains none: this attribute's own destruction skips destroyed inputs, so the output would

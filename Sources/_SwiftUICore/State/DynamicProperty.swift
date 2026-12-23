@@ -76,14 +76,17 @@ final class DynamicPropertyBuffer {
 
     var isEmpty: Bool { entries.isEmpty }
 
+    private static let installables = ConformanceIndex((any _DynamicPropertyInstallable).self)
+    private static let dynamicProperties = ConformanceIndex((any DynamicProperty).self)
+
     private static func collect(_ type: Any.Type, base: Int, into entries: inout [Entry], slotCount: inout Int) {
         guard RuntimeReflection.kind(of: type) == .struct else { return }
         for field in RuntimeReflection.fields(of: type) {
             let offset = base + field.offset
-            if let installable = field.type as? any _DynamicPropertyInstallable.Type {
+            if installables.mayContain(field.type), let installable = field.type as? any _DynamicPropertyInstallable.Type {
                 entries.append(.install(installable, offset: offset, slot: slotCount))
                 slotCount += 1
-            } else if let dynamic = field.type as? any DynamicProperty.Type {
+            } else if dynamicProperties.mayContain(field.type), let dynamic = field.type as? any DynamicProperty.Type {
                 collect(field.type, base: offset, into: &entries, slotCount: &slotCount)
                 entries.append(.update(dynamic, offset: offset))
             }

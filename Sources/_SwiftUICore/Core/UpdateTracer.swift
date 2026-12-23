@@ -62,7 +62,10 @@ public final class UpdateTracer {
         public var description: String { "\(kind.rawValue) \(path)" }
     }
 
-    public var isRecording = true
+    /// Whether events are kept, with their views' paths. Off in apps: everything a window ever did would pile up.
+    public var isRecording = UpdateTracer.recordsByDefault
+    /// What a tracer made from now on starts with (tests, whose hosts turn it on).
+    public static var recordsByDefault = false
     public private(set) var events: [Event] = []
 
     /// Work counted even while not recording (no paths built): totals per kind since the last
