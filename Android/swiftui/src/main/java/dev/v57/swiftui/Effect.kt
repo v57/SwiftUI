@@ -57,7 +57,8 @@ class EffectNode(host: HostView, id: Int) : NodeView(host, id, KIND_EFFECT) {
             2 -> clip(effect.path!!)
             4 -> transform = v
             5 -> projection = v
-            6 -> shadow = Shadow(effect.flags, v[1], v[2], v[3])
+            // A shadow nobody sees (a card's in dark mode) isn't drawn.
+            6 -> if (effect.flags ushr 24 != 0) shadow = Shadow(effect.flags, v[1], v[2], v[3])
             7 -> isMask = true
             10 -> {
                 isFocusable = true
@@ -155,20 +156,40 @@ class EffectNode(host: HostView, id: Int) : NodeView(host, id, KIND_EFFECT) {
     /**
      * A soft shadow of the content: its alpha, blurred, in the shadow color, at the offset. Blurring leaves no detail, so
      * the alpha is drawn smaller the further it's blurred, and nothing of it stays but the bitmap the frame draws.
+     *
+     * A card's middle is the same all along, however long the card is: it's drawn without it and stretched, so the card
+     * around a thousand rows costs what a small one does (each frame drew and blurred 60 MB before).
      */
     private fun drawShadow(canvas: Canvas, shadow: Shadow) {
         if (width <= 0 || height <= 0) return
         val d = host.density
-        val shrink = (shadow.radius * d / 4).toInt().coerceIn(1, 8)
+        val blurred = shadow.radius * d
+        // Without a middle to leave out, a long view's shadow loses detail instead.
+        var shrink = (blurred / 4).toInt().coerceIn(1, 8)
+        val kept = ceil((CORNER * d + 2 * blurred) / shrink).toInt() * shrink
+        var skipX = 0
+        var skipY = 0
+        if ((width > 3 * kept || height > 3 * kept) && drawsOnlyShapes(this)) {
+            if (height > 3 * kept && isSame(kept, height - kept, rows = true)) skipY = (height - 2 * kept) / shrink * shrink
+            if (width > 3 * kept && isSame(kept, width - kept, rows = false)) skipX = (width - 2 * kept) / shrink * shrink
+        }
+        shrink = maxOf(shrink, (maxOf(width - skipX, height - skipY) + MAX_SHADOW - 1) / MAX_SHADOW)
         val scale = 1f / shrink
-        val content = Bitmap.createBitmap((width + shrink - 1) / shrink, (height + shrink - 1) / shrink, Bitmap.Config.ALPHA_8)
+        val content = Bitmap.createBitmap((width - skipX + shrink - 1) / shrink, (height - skipY + shrink - 1) / shrink, Bitmap.Config.ALPHA_8)
         val drawing = Canvas(content).apply { scale(scale, scale) }
-        super.dispatchDraw(drawing)
+        for (bottom in if (skipY > 0) 0..1 else 0..0) for (right in if (skipX > 0) 0..1 else 0..0) {
+            drawing.save()
+            if (skipY > 0) drawing.clipRect(0, if (bottom == 0) 0 else kept, width, if (bottom == 0) kept else height - skipY)
+            if (skipX > 0) drawing.clipRect(if (right == 0) 0 else kept, 0, if (right == 0) kept else width - skipX, height)
+            drawing.translate(-skipX * right.toFloat(), -skipY * bottom.toFloat())
+            super.dispatchDraw(drawing)
+            drawing.restore()
+        }
         // The canvas would keep the bitmap until it's collected.
         drawing.setBitmap(null)
         val offset = IntArray(2)
         val alpha = if (shadow.radius > 0) {
-            val blur = Paint(Paint.ANTI_ALIAS_FLAG).apply { maskFilter = BlurMaskFilter(shadow.radius * d * scale, BlurMaskFilter.Blur.NORMAL) }
+            val blur = Paint(Paint.ANTI_ALIAS_FLAG).apply { maskFilter = BlurMaskFilter(blurred * scale, BlurMaskFilter.Blur.NORMAL) }
             content.extractAlpha(blur, offset).also { content.recycle() }
         } else {
             content
@@ -176,8 +197,41 @@ class EffectNode(host: HostView, id: Int) : NodeView(host, id, KIND_EFFECT) {
         canvas.save()
         canvas.translate(shadow.dx * d, shadow.dy * d)
         canvas.scale(shrink.toFloat(), shrink.toFloat())
-        StretchedAlpha(alpha).draw(canvas, offset[0].toFloat(), offset[1].toFloat(), Paint(Paint.FILTER_BITMAP_FLAG).apply { color = shadow.color })
+        StretchedAlpha(alpha, skipX / shrink, skipY / shrink, kept / shrink - offset[0], kept / shrink - offset[1])
+            .draw(canvas, offset[0].toFloat(), offset[1].toFloat(), Paint(Paint.FILTER_BITMAP_FLAG).apply { color = shadow.color })
         canvas.restore()
+    }
+
+    /** Whether it's a few shapes and nothing else that draws. */
+    private fun drawsOnlyShapes(view: View): Boolean {
+        var left = 24
+        fun check(view: View): Boolean {
+            left -= 1
+            if (left < 0 || !(view is ShapeNode || view is EffectNode || view is ContainerNode)) return false
+            for (i in 0 until (view as NodeView).childCount) if (!check(view.getChildAt(i))) return false
+            return true
+        }
+        return check(view)
+    }
+
+    /** Whether the content's rows (or columns) between two lines look the same, by a few of them. */
+    private fun isSame(from: Int, to: Int, rows: Boolean): Boolean {
+        val line = Bitmap.createBitmap(if (rows) width else 1, if (rows) 1 else minOf(height, MAX_SHADOW), Bitmap.Config.ALPHA_8)
+        val drawing = Canvas(line)
+        fun line(at: Int): java.nio.ByteBuffer {
+            line.eraseColor(0)
+            drawing.save()
+            drawing.translate(if (rows) 0f else -at.toFloat(), if (rows) -at.toFloat() else 0f)
+            super.dispatchDraw(drawing)
+            drawing.restore()
+            return java.nio.ByteBuffer.allocate(line.byteCount).also { line.copyPixelsToBuffer(it); it.rewind() }
+        }
+        val first = line(from)
+        // At uneven distances, so a dashed edge doesn't look plain.
+        val same = floatArrayOf(0.083f, 0.29f, 0.47f, 0.71f, 1f).all { line(from + ((to - 1 - from) * it).toInt()) == first }
+        drawing.setBitmap(null)
+        line.recycle()
+        return same
     }
 
     // MARK: Touches
@@ -428,30 +482,39 @@ class EffectNode(host: HostView, id: Int) : NodeView(host, id, KIND_EFFECT) {
     }
 }
 
+/** The part of a card's edge that a shadow draws at each end (in points): the largest corners and some. */
+private const val CORNER = 64f
+/** The most pixels of a shadow's bitmap along a side. */
+private const val MAX_SHADOW = 4096
+
 /**
  * A shadow's alpha without the rows and columns that repeat in its middle: a card's keeps its corners and edges (a few KB
- * instead of the card's size), and the middle is stretched back when drawn.
+ * instead of the card's size), and the middle is stretched back when drawn. `skippedColumns` and `skippedRows` were left out
+ * of the alpha already, at `column` and `row`, and come back with it.
  */
-private class StretchedAlpha(alpha: Bitmap) {
+private class StretchedAlpha(alpha: Bitmap, private val skippedColumns: Int, private val skippedRows: Int, column: Int, row: Int) {
     private val width = alpha.width
     private val height = alpha.height
     private val columns: IntRange
     private val rows: IntRange
     private val kept: Bitmap
+    private val isWhole: Boolean
 
     init {
         val stride = alpha.rowBytes
         val bytes = ByteArray(stride * height)
         alpha.copyPixelsToBuffer(java.nio.ByteBuffer.wrap(bytes))
         fun row(y: Int) = java.nio.ByteBuffer.wrap(bytes, y * stride, width)
-        rows = longestRun(height) { y -> row(y) == row(y - 1) }
+        rows = if (skippedRows > 0) run(row, height) { y -> row(y) == row(y - 1) } else longestRun(height) { y -> row(y) == row(y - 1) }
         // The rows of the run are the same: one of them is enough.
         val distinct = IntArray(height - (rows.last - rows.first)) { source(it, rows) * stride }
-        columns = longestRun(width) { x -> distinct.all { bytes[it + x] == bytes[it + x - 1] } }
+        val sameColumn = { x: Int -> distinct.all { bytes[it + x] == bytes[it + x - 1] } }
+        columns = if (skippedColumns > 0) run(column, width, sameColumn) else longestRun(width, sameColumn)
         // One row and one column stand for each run.
         val keptWidth = width - (columns.last - columns.first)
         val keptHeight = height - (rows.last - rows.first)
-        if (keptWidth.toLong() * keptHeight * 2 > width.toLong() * height) {
+        isWhole = skippedColumns == 0 && skippedRows == 0 && keptWidth.toLong() * keptHeight * 2 > width.toLong() * height
+        if (isWhole) {
             kept = alpha
         } else {
             kept = Bitmap.createBitmap(keptWidth, keptHeight, Bitmap.Config.ALPHA_8)
@@ -466,6 +529,15 @@ private class StretchedAlpha(alpha: Bitmap) {
 
     private fun source(index: Int, run: IntRange) = if (index <= run.first) index else index + run.last - run.first
 
+    /** The lines around one that are equal to it. */
+    private inline fun run(line: Int, count: Int, sameAsPrevious: (Int) -> Boolean): IntRange {
+        var first = line
+        var last = line
+        while (first > 0 && sameAsPrevious(first)) first -= 1
+        while (last + 1 < count && sameAsPrevious(last + 1)) last += 1
+        return first..last
+    }
+
     /** The longest range of lines each equal to the one before it (a single line when none is). */
     private inline fun longestRun(count: Int, sameAsPrevious: (Int) -> Boolean): IntRange {
         var best = 0..0
@@ -479,19 +551,19 @@ private class StretchedAlpha(alpha: Bitmap) {
     }
 
     fun draw(canvas: Canvas, left: Float, top: Float, paint: Paint) {
-        if (kept.width == width && kept.height == height) {
+        if (isWhole) {
             canvas.drawBitmap(kept, left, top, paint)
             return
         }
         // From and to, before the run, the run, and after it.
-        fun parts(run: IntRange, full: Int) = listOf(
+        fun parts(run: IntRange, full: Int, skipped: Int) = listOf(
             (0 to run.first) to (0 to run.first),
-            (run.first to run.first + 1) to (run.first to run.last + 1),
-            (run.first + 1 to full - (run.last - run.first)) to (run.last + 1 to full),
+            (run.first to run.first + 1) to (run.first to run.last + 1 + skipped),
+            (run.first + 1 to full - (run.last - run.first)) to (run.last + 1 + skipped to full + skipped),
         ).filter { it.first.first < it.first.second }
         val from = Rect()
         val to = RectF()
-        for ((fromY, toY) in parts(rows, height)) for ((fromX, toX) in parts(columns, width)) {
+        for ((fromY, toY) in parts(rows, height, skippedRows)) for ((fromX, toX) in parts(columns, width, skippedColumns)) {
             from.set(fromX.first, fromY.first, fromX.second, fromY.second)
             to.set(left + toX.first, top + toY.first, left + toX.second, top + toY.second)
             canvas.drawBitmap(kept, from, to, paint)
