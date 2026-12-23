@@ -452,7 +452,8 @@ class TextFieldNode(host: HostView, id: Int) : NodeView(host, id, KIND_TEXT_FIEL
                 // and the rest of the text's styles stay.
                 current.replace(head, current.length - tail, text, head, text.length - tail)
             } else {
-                val selection = field.selectionEnd
+                // A caret at the end stays at the end: a field that writes 12/30 for the typed 1230 grows under it.
+                val selection = if (field.selectionEnd >= current.length) text.length else field.selectionEnd
                 field.setText(text)
                 field.setSelection(min(selection.coerceAtLeast(0), text.length))
                 styles = null
