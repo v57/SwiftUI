@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""perfetto-report <trace> [filter [depth]]: where the live memory (heapprofd) or the CPU samples (linux.perf) of a
+trace went, by the function that asked and by everything on the stack. With a filter, the callers of the functions whose
+name contains it. TID=<thread> counts one thread's samples only. Reads the protobuf itself: no perfetto tools needed."""
+import collections, os, subprocess, sys
+
+def fields(data):
+    at, end, out = 0, len(data), []
+    def varint():
+        nonlocal at
+        result = shift = 0
+        while True:
+            byte = data[at]; at += 1; result |= (byte & 127) << shift; shift += 7
+            if byte < 128: return result
+    while at < end:
+        key = varint(); field, wire = key >> 3, key & 7
+        if wire == 0: out.append((field, varint()))
+        elif wire == 2:
+            size = varint(); out.append((field, data[at:at + size])); at += size
+        else:
+            size = 8 if wire == 1 else 4
+            out.append((field, int.from_bytes(data[at:at + size], "little"))); at += size
+    return out
+
+def one(message, field, default=0):
+    return next((value for key, value in message if key == field), default)
+
+def numbers(message, field):
+    for key, value in message:
+        if key != field: continue
+        if isinstance(value, int): yield value; continue
+        number = shift = 0
+        for byte in value:
+            number |= (byte & 127) << shift; shift += 7
+            if byte < 128: yield number; number = shift = 0
+
+thread = int(os.environ.get("TID", "0"))
+strings, frames, stacks, mappings, samples, unit = {}, {}, {}, {}, collections.Counter(), "MB"
+with open(sys.argv[1], "rb") as file: trace = file.read()
+for field, packet in fields(trace):
+    if field != 1: continue
+    for kind, body in fields(packet):
+        if kind == 12:  # InternedData
+            for key, value in fields(body):
+                if key not in (5, 17, 6, 7, 19): continue
+                entry = fields(value)
+                if key in (5, 17): strings[key, one(entry, 1)] = one(entry, 2, b"").decode("utf8", "replace")
+                elif key == 6: frames[one(entry, 1)] = one(entry, 2), one(entry, 3), one(entry, 4)
+                elif key == 7: stacks[one(entry, 1)] = list(numbers(entry, 2))
+                else: mappings[one(entry, 1)] = list(numbers(entry, 7))
+        elif kind == 66:  # PerfSample
+            sample = fields(body)
+            if one(sample, 4) and thread in (0, one(sample, 3)): samples[one(sample, 4)] += 1; unit = "samples"
+        elif kind == 37:  # ProfilePacket
+            # Heap samples, and in older formats the names beside them.
+            for key, value in fields(body):
+                if key == 1: strings[5, one(fields(value), 1)] = strings[17, one(fields(value), 1)] = one(fields(value), 2, b"").decode("utf8", "replace")
+                elif key == 2: entry = fields(value); frames[one(entry, 1)] = one(entry, 2), one(entry, 3), one(entry, 4)
+                elif key == 3: entry = fields(value); stacks[one(entry, 1)] = list(numbers(entry, 2))
+                elif key == 4: entry = fields(value); mappings[one(entry, 1)] = list(numbers(entry, 7))
+                elif key == 5:
+                    for part, sample in fields(value):
+                        if part != 2: continue
+                        sample = fields(sample); samples[one(sample, 1)] += one(sample, 2) - one(sample, 3)
+
+def name(frame):
+    function, mapping, offset = frames[frame]
+    if text := strings.get((5, function)): return text
+    library = [strings.get((17, part), "") for part in mappings.get(mapping, [])]
+    return f"{library[-1] if library else ''}+{offset:x}"
+
+def demangle(tool, names):
+    done = subprocess.run(tool, input="\n".join(names), capture_output=True, text=True).stdout.split("\n")
+    return done if len(done) >= len(names) else names
+
+names = {frame: name(frame) for frame in frames}
+known = sorted(set(names.values()))
+clean = dict(zip(known, demangle(["c++filt"], demangle(["xcrun", "swift-demangle", "--simplified", "--compact"], known))))
+allocators = ("malloc", "calloc", "realloc", "swift_", "swift::", "_swift", "posix_memalign", "operator new",
+              "aligned_alloc", "memalign", "scudo", "__", "UnsafeMutable", "static UnsafeMutable")
+scale = 1e6 if unit == "MB" else 1
+print(f"{sum(samples.values()) / scale:.1f} {unit}")
+asked, within, callers = collections.Counter(), collections.Counter(), collections.Counter()
+for stack, count in samples.items():
+    calls = [clean[names[frame]] for frame in stacks.get(stack, []) if frame in names]
+    if len(sys.argv) > 2:
+        hits = [index for index, call in enumerate(calls) if sys.argv[2] in call]
+        if hits:
+            depth = int(sys.argv[3]) if len(sys.argv) > 3 else 8
+            above = [c[:170] for c in reversed(calls[:hits[-1]]) if not c.startswith(("partial apply", "thunk"))]
+            callers["\n          ".join(above[:depth])] += count
+        continue
+    within.update({call: count for call in set(calls)})
+    asked[next((c for c in reversed(calls) if not c.startswith(allocators)), "?")] += count
+for title, counter, most in ("asked for it", asked, 45), ("on the stack", within, 90), ("callers", callers, 12):
+    if counter: print("--", title)
+    for call, count in counter.most_common(most): print(f"{count / scale:8.2f}  {call[:190]}")

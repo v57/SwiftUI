@@ -1,0 +1,32 @@
+#!/bin/bash
+# Where an app's memory or CPU time goes, by function:
+#   Android/scripts/profile memory|cpu <package> [seconds] [--running]
+# Starts the app and samples it (memory: heapprofd, live native allocations; cpu: linux.perf, the main thread);
+# --running samples the app as it is, so use it meanwhile. Debuggable and profileable builds both work on a stock device,
+# only debug ones have the app's function names. Judge speed on a release build, not on this.
+# The trace stays in $TMPDIR; Android/tools/perfetto-report <trace> <function> [depth] shows who called a function.
+set -e
+HERE="$(cd "$(dirname "$0")" && pwd)"; D="$HERE/device"
+KIND="$1"; APP="$2"; shift 2 || { sed -n '2,8p' "$0"; exit 1; }
+SECONDS_LONG=20; RUNNING=; for a in "$@"; do case "$a" in --running) RUNNING=1;; *) SECONDS_LONG="$a";; esac; done
+case "$KIND" in
+  memory) SOURCE="name: \"android.heapprofd\" heapprofd_config { sampling_interval_bytes: 4096 process_cmdline: \"$APP\" shmem_size_bytes: 67108864 block_client: true }";;
+  cpu) SOURCE="name: \"linux.perf\" perf_event_config { timebase { frequency: 500 counter: SW_CPU_CLOCK } ring_buffer_pages: 2048 callstack_sampling { scope { target_cmdline: \"$APP\" } } }";;
+  *) sed -n '2,8p' "$0"; exit 1;;
+esac
+CONFIG="buffers { size_kb: 131072 fill_policy: DISCARD }
+data_sources { config { $SOURCE } }
+duration_ms: $((SECONDS_LONG * 1000))
+flush_timeout_ms: 30000"
+REMOTE=/data/misc/perfetto-traces/swiftui-profile; OUT="${TMPDIR:-/tmp}/$APP-$KIND.pb"
+RECORD="echo $(printf %s "$CONFIG" | base64 | tr -d '\n') | base64 -d | perfetto -c - --txt -o $REMOTE"
+START="am start -n $APP/dev.v57.swiftui.SwiftUIActivity >/dev/null"
+[ -n "$RUNNING" ] || "$D" shell am force-stop "$APP"
+if [ -n "$RUNNING" ]; then "$D" shell "$RECORD" >/dev/null 2>&1
+elif [ "$KIND" = memory ]; then # the profiler has to be there first
+  "$D" shell "$RECORD" >/dev/null 2>&1 & sleep 3; "$D" shell "$START"; wait
+else "$D" shell "$START; while ! pidof $APP; do :; done; sleep 0.1; $RECORD" >/dev/null 2>&1; fi
+"$D" exec-out cat $REMOTE > "$OUT"; "$D" shell rm -f $REMOTE
+echo "$OUT"
+[ "$KIND" = cpu ] && export TID="$("$D" shell pidof "$APP" | tr -d '\r')"
+exec "$HERE/../tools/perfetto-report" "$OUT"
