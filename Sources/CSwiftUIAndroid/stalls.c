@@ -8,28 +8,51 @@
 #include <stdatomic.h>
 #include <string.h>
 #include <time.h>
+#include <stdio.h>
+#include <ucontext.h>
 #include <unistd.h>
-#include <unwind.h>
 
 #define FRAMES 48
 static void *frames[FRAMES];
 static int count;
 static atomic_int done;
 
-static _Unwind_Reason_Code add(struct _Unwind_Context *context, void *unused) {
-    uintptr_t pc = _Unwind_GetIP(context);
-    if (pc) frames[count++] = (void *)pc;
-    return count < FRAMES ? _URC_NO_REASON : _URC_END_OF_STACK;
-}
+/// Where the main thread's stack ends.
+static uintptr_t top;
 
-static void interrupted(int signal) {
+/// Follows the frame pointers: an unwinder reads through whatever register it takes for the frame, and one interrupted at
+/// a function's start (`malloc`) took the app down.
+static void interrupted(int signal, siginfo_t *info, void *context) {
     count = 0;
-    _Unwind_Backtrace(add, NULL);
+#ifdef __aarch64__
+    mcontext_t *at = &((ucontext_t *)context)->uc_mcontext;
+    frames[count++] = (void *)at->pc;
+    frames[count++] = (void *)at->regs[30];
+    uintptr_t frame = at->regs[29], below = at->sp;
+    while (count < FRAMES && frame >= below && frame % 8 == 0 && frame + 16 <= top) {
+        uintptr_t caller = ((uintptr_t *)frame)[1];
+        if (caller && (void *)caller != frames[count - 1]) frames[count++] = (void *)caller;
+        below = frame + 16;
+        frame = *(uintptr_t *)frame;
+    }
+#endif
     atomic_store(&done, 1);
 }
 
+static void findTop(void) {
+    FILE *maps = fopen("/proc/self/maps", "r");
+    if (!maps) return;
+    char line[512];
+    while (fgets(line, sizeof(line), maps)) {
+        unsigned long start, end;
+        if (strstr(line, "[stack]") && sscanf(line, "%lx-%lx", &start, &end) == 2) top = end;
+    }
+    fclose(maps);
+}
+
 static void mainStack(JNIEnv *e, jclass c) {
-    struct sigaction action = {.sa_handler = interrupted, .sa_flags = SA_RESTART | SA_ONSTACK}, before;
+    struct sigaction action = {.sa_sigaction = interrupted, .sa_flags = SA_RESTART | SA_ONSTACK | SA_SIGINFO}, before;
+    if (!top) findTop();
     sigaction(SIGPROF, &action, &before);
     atomic_store(&done, 0);
     tgkill(getpid(), getpid(), SIGPROF);
