@@ -1,0 +1,20 @@
+#!/bin/bash
+# What a screen reader finds in the app in front, and does there:
+#   Android/scripts/access <package>                    every element that says or does something
+#   Android/scripts/access <package> <action> <name>    acts on the first element whose name starts so: click, long,
+#                                                       forward, backward, dismiss, set:<text>, show (its actions),
+#                                                       or a custom action by its name
+# Works on release builds too. Needs no TalkBack, and touches no settings.
+set -e
+. "$(dirname "$0")/env.sh"
+HERE="$(cd "$(dirname "$0")" && pwd)"; DEX="$HOME/Library/Caches/dev.v57.swiftui/access.dex"
+if [ "$HERE/access.java" -nt "$DEX" ]; then
+  WORK="$(mktemp -d)"; cp "$HERE/access.java" "$WORK/Access.java"
+  JAR="$(ls "$ANDROID_HOME"/platforms/android-*/android.jar | tail -1)"
+  "$JAVA_HOME/bin/javac" --release 11 -Xlint:none -cp "$JAR" -d "$WORK" "$WORK/Access.java" 2>&1 | grep error || true
+  PATH="$JAVA_HOME/bin:$PATH" "$(ls "$ANDROID_HOME"/build-tools/*/d8 | tail -1)" --release --min-api 28 --output "$WORK" --lib "$JAR" "$WORK"/Access*.class
+  mkdir -p "$(dirname "$DEX")"; mv "$WORK/classes.dex" "$DEX"; rm -r "$WORK"
+fi
+quote() { printf "'%s' " "${1//\'/\'\\\'\'}"; }
+"$HERE/device" push "$DEX" /data/local/tmp/access.dex >/dev/null 2>&1
+"$HERE/device" shell "CLASSPATH=/data/local/tmp/access.dex app_process /system/bin Access $(for a in "$@"; do quote "$a"; done); rm /data/local/tmp/access.dex"
