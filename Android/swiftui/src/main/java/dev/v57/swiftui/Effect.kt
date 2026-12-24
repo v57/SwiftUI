@@ -401,7 +401,7 @@ class EffectNode(host: HostView, id: Int) : NodeView(host, id, KIND_EFFECT) {
         return true
     }
 
-    override val accessibilityClicks get() = touchFlags and FLAG_PRIMARY != 0
+    override val accessibilityClicks get() = touchFlags and (FLAG_PRIMARY or FLAG_TAP) != 0
     override val accessibilityMenu get() = touchFlags and FLAG_SECONDARY != 0
 
     /** As a tap in the middle. */
@@ -489,6 +489,8 @@ class EffectNode(host: HostView, id: Int) : NodeView(host, id, KIND_EFFECT) {
         const val FLAG_HOVER = 16
         const val FLAG_DRAG = 32
         const val FLAG_DROP = 64
+        /** A pointer handler that answers a tap (not only drags). */
+        const val FLAG_TAP = 128
         private const val HOLD_FOR_MENU = 300L
 
         /** Reads ByteWriter.effect. Values: opacity [o]; transform [dx, dy, sx, sy, deg, ax, ay];

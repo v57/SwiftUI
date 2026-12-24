@@ -296,10 +296,21 @@ abstract class NodeView(val host: HostView, val nodeId: Int, val kind: Int) : Vi
     }
 
     /** Whose menu a long press here opens: its own or the row's around it, which leaves it to the button inside. */
-    private fun menuOwner(): NodeView? = when {
+    private fun menuOwner(): NodeView? = innerMenu() ?: when {
         takesClicks || accessibilityMenu && !contains(this) { it.takesClicks } ->
             generateSequence(this as View?) { it.parent as? View }.firstOrNull { it is NodeView && it.accessibilityMenu } as NodeView?
         else -> null
+    }
+
+    /** The menu of a combined element, applied inside it: the first as large as this (a table's row). */
+    private fun innerMenu(): NodeView? {
+        if (access?.children != Access.COMBINE) return null
+        var view = this
+        while (true) {
+            view = (if (view.childCount == 1) view.getChildAt(0) as? NodeView else null) ?: return null
+            if (view.frameWidth != frameWidth || view.frameHeight != frameHeight) return null
+            if (view.accessibilityMenu) return view
+        }
     }
 
     private fun contains(view: ViewGroup, matches: (NodeView) -> Boolean): Boolean = (0 until view.childCount).any {

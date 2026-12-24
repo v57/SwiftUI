@@ -349,7 +349,7 @@ extension ByteWriter {
             // What the view must handle itself (touches are only claimed when someone listens).
             var flags: UInt8 = 0
             if actions.primary != nil { flags |= 1 }
-            if actions.pointer != nil { flags |= 2 }
+            if actions.pointer != nil { flags |= actions.pointerTakesTap ? 2 | 128 : 2 }
             if actions.pressed != nil { flags |= 4 }
             if actions.secondaryClick != nil { flags |= 8 }
             // Hover handlers (onHover, onContinuousHover): fed by mouse/stylus hover and by

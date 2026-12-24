@@ -423,6 +423,16 @@ struct InteractionTests {
         }
     }
 
+    /// What a screen reader can do in the finger's place: one tap, on its own or beside other gestures.
+    @Test func gesturesSayWhetherATapDoesSomething() {
+        #expect(TapGesture()._takesTap)
+        #expect(SpatialTapGesture().onEnded { _ in }._takesTap)
+        #expect(TapGesture().onEnded {}.simultaneously(with: DragGesture())._takesTap)
+        #expect(!TapGesture(count: 2).onEnded {}._takesTap)
+        #expect(!DragGesture().onChanged { _ in }._takesTap)
+        #expect(!LongPressGesture().sequenced(before: DragGesture())._takesTap)
+    }
+
     /// A row whose tap selects it hears the taps its own double tap and the buttons in it take, in its coordinates.
     @Test func simultaneousGesturesHearTheViewsInside() {
         struct Screen: View {

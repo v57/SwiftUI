@@ -41,6 +41,12 @@ public class _TypedRecognizer<Value>: _GestureRecognizer {
 public protocol Gesture<Value> {
     associatedtype Value
     func _makeRecognizer() -> _TypedRecognizer<Value>
+    /// Whether one tap does something: a screen reader offers to activate the view.
+    var _takesTap: Bool { get }
+}
+
+extension Gesture {
+    public var _takesTap: Bool { false }
 }
 
 // MARK: - Primitive gestures
@@ -51,6 +57,7 @@ public struct TapGesture: Gesture {
     public init(count: Int = 1) { self.count = count }
 
     public func _makeRecognizer() -> _TypedRecognizer<Void> { TapRecognizer(count: count) }
+    public var _takesTap: Bool { count == 1 }
 
     final class TapRecognizer: _TapRecognizer<Void> {
         override func value(_ event: PointerEvent) {}
@@ -106,6 +113,7 @@ public struct SpatialTapGesture: Gesture {
     }
 
     public func _makeRecognizer() -> _TypedRecognizer<Value> { SpatialRecognizer(count: count) }
+    public var _takesTap: Bool { count == 1 }
 
     final class SpatialRecognizer: _TapRecognizer<Value> {
         override func value(_ event: PointerEvent) -> Value { Value(location: event.location) }
@@ -324,6 +332,7 @@ private func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat {
 // MARK: - Combinators
 
 public struct _ChangedGesture<Base: Gesture>: Gesture {
+    public var _takesTap: Bool { base._takesTap }
     let base: Base
     let action: @MainActor (Base.Value) -> Void
     public func _makeRecognizer() -> _TypedRecognizer<Base.Value> {
@@ -334,6 +343,7 @@ public struct _ChangedGesture<Base: Gesture>: Gesture {
 }
 
 public struct _EndedGesture<Base: Gesture>: Gesture {
+    public var _takesTap: Bool { base._takesTap }
     let base: Base
     let action: @MainActor (Base.Value) -> Void
     public func _makeRecognizer() -> _TypedRecognizer<Base.Value> {
@@ -344,6 +354,7 @@ public struct _EndedGesture<Base: Gesture>: Gesture {
 }
 
 public struct _MapGesture<Base: Gesture, Value>: Gesture {
+    public var _takesTap: Bool { base._takesTap }
     let base: Base
     let transform: @MainActor (Base.Value) -> Value
     public func _makeRecognizer() -> _TypedRecognizer<Value> {
@@ -370,6 +381,7 @@ final class _ForwardingRecognizer<Value>: _TypedRecognizer<Value> {
 }
 
 public struct _UpdatingGesture<Base: Gesture, State>: Gesture {
+    public var _takesTap: Bool { base._takesTap }
     let base: Base
     let state: GestureState<State>
     let body: @MainActor (Base.Value, inout State, inout Transaction) -> Void
@@ -393,6 +405,7 @@ public struct SimultaneousGesture<First: Gesture, Second: Gesture>: Gesture {
     public struct Value { public var first: First.Value?; public var second: Second.Value? }
     let first: First
     let second: Second
+    public var _takesTap: Bool { first._takesTap || second._takesTap }
 
     public func _makeRecognizer() -> _TypedRecognizer<Value> {
         let a = first._makeRecognizer()
@@ -428,6 +441,7 @@ public struct ExclusiveGesture<First: Gesture, Second: Gesture>: Gesture {
     public enum Value { case first(First.Value), second(Second.Value) }
     let first: First
     let second: Second
+    public var _takesTap: Bool { first._takesTap || second._takesTap }
 
     public func _makeRecognizer() -> _TypedRecognizer<Value> {
         let a = first._makeRecognizer()
@@ -570,6 +584,10 @@ public struct _GestureModifier<G: Gesture>: PlatformEffectModifier {
     func actions(modifier: Attribute<Self>) -> RenderActions {
         let session = GestureSession()
         var actions = RenderActions()
+        // One beside the view's own (a tooltip that hides, a list that takes the focus) isn't what the view is for.
+        actions.pointerTakesTap = AnyAttribute.withoutDependencies {
+            !modifier.value.isSimultaneousGesture && modifier.value.gesture._takesTap
+        }
         actions.pointer = { [weak modifier] event in
             guard let modifier else { return }
             AnyAttribute.withoutDependencies {
