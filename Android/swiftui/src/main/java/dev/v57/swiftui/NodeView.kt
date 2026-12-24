@@ -255,6 +255,14 @@ abstract class NodeView(val host: HostView, val nodeId: Int, val kind: Int) : Vi
     /** What the view itself shows as words. */
     protected open val accessibilityWords: CharSequence? get() = null
 
+    /** For the dump: how the view stands for screen readers, where it isn't as any other. */
+    fun describeAccess(): String {
+        val access = access
+        return (if (alpha == 0f && this !is EffectNode) " alpha:0" else "") +
+            (if (importantForAccessibility == IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS) " hidden" else "") +
+            (if (access == null) "" else " access:${listOf("", "ignore", "contain", "combine").getOrNull(access.children)}/${access.traits}" + (access.label?.let { " '$it'" } ?: ""))
+    }
+
     /** What a screen reader calls the view: the app's name for it, else its words; a value goes after what it is of. */
     private fun accessibilityName(): CharSequence? {
         val name = access?.label ?: accessibilityWords ?: if (!access?.value.isNullOrEmpty() && accessibilityWidget == null) childrenWords() else null
@@ -440,8 +448,20 @@ abstract class NodeView(val host: HostView, val nodeId: Int, val kind: Int) : Vi
         /** What a screen reader finds: not what is hidden from it, nor what lies under a sheet or a menu. */
         fun leaveOutHidden(children: ArrayList<View>) {
             children.removeAll { it is NodeView && it.importantForAccessibility == IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS }
-            val modal = children.indexOfLast { it is NodeView && it.isAccessibilityModal }
-            if (modal > 0) children.subList(0, modal).clear()
+            // The topmost, by how they are drawn: Android has put them in reading order. An empty one hides nothing.
+            val modals = children.filter { it is NodeView && it.isAccessibilityModal && it.width > 0 && it.height > 0 }
+            val modal = modals.reduceOrNull { top, other -> if (isUnder(top, other)) other else top } ?: return
+            // One modifier over several views makes each of them modal.
+            children.removeAll { it !== modal && isUnder(it, modal) && !(it in modals && it.parent === modal.parent) }
+        }
+
+        private fun isUnder(view: View, other: View): Boolean {
+            val path = generateSequence(view) { it.parent as? View }.toList().asReversed()
+            val otherPath = generateSequence(other) { it.parent as? View }.toList().asReversed()
+            val split = path.zip(otherPath).indexOfFirst { (a, b) -> a !== b }
+            if (split < 1) return false
+            val parent = path[split - 1] as ViewGroup
+            return parent.indexOfChild(path[split]) < parent.indexOfChild(otherPath[split])
         }
 
         /** The app's own actions go by resource ids: these are as good as any and always there. */

@@ -577,7 +577,7 @@ class HostView(context: Context, scene: Int = -1) : ViewGroup(context), Choreogr
             val y = oy + view.top + view.translationY
             if (node != null && node !== root) {
                 val name = node.javaClass.simpleName.removeSuffix("Node")
-                lines += "  ".repeat(depth) + "$name #${node.nodeId} (${fmt(x / density)}, ${fmt(y / density)}, ${fmt(view.width / density)}, ${fmt(view.height / density)})" + node.describe()
+                lines += "  ".repeat(depth) + "$name #${node.nodeId} (${fmt(x / density)}, ${fmt(y / density)}, ${fmt(view.width / density)}, ${fmt(view.height / density)})" + node.describe() + node.describeAccess()
             }
             if (view is ViewGroup && (node != null)) {
                 for (i in 0 until view.childCount) {
