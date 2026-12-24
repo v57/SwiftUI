@@ -19,6 +19,8 @@ internal class WebSession private constructor(context: Context) {
     private val view = WebView(MutableContextWrapper(context))
     private val id = NativeViews.add(view)
     private var isLoading = false
+    /** The view shows its own page about an error, whose title isn't the page's. */
+    private var hasFailed = false
     /** The web view's own process never answered: some makers' systems stop it for apps not from the store. */
     private val silent = Runnable {
         Native.webEvent(id, FAILED, 0, "This device didn’t start the app’s web view. Its settings for apps that start on their own may be stopping it.")
@@ -42,13 +44,16 @@ internal class WebSession private constructor(context: Context) {
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 view.removeCallbacks(silent)
                 isLoading = true
+                hasFailed = false
                 state()
             }
             override fun onPageFinished(view: WebView, url: String) { isLoading = false; state() }
             override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) = state()
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 view.removeCallbacks(silent)
-                if (request.isForMainFrame) Native.webEvent(id, FAILED, 0, error.description.toString())
+                if (!request.isForMainFrame) return
+                hasFailed = true
+                Native.webEvent(id, FAILED, 0, describe(error))
             }
         }
         view.webChromeClient = object : WebChromeClient() {
@@ -67,12 +72,22 @@ internal class WebSession private constructor(context: Context) {
         }
     }
 
+    /** The view's own words are Chromium's names ("net::ERR_CONNECTION_REFUSED"). */
+    private fun describe(error: WebResourceError): String = when (error.errorCode) {
+        WebViewClient.ERROR_HOST_LOOKUP -> "A server with this name can’t be found."
+        WebViewClient.ERROR_CONNECT -> "Couldn’t connect to the server."
+        WebViewClient.ERROR_TIMEOUT -> "The server didn’t answer in time."
+        WebViewClient.ERROR_FAILED_SSL_HANDSHAKE -> "A secure connection to the server couldn’t be made."
+        WebViewClient.ERROR_REDIRECT_LOOP -> "The page sends back to itself without end."
+        else -> error.description.toString().removePrefix("net::")
+    }
+
     /** Address and title on a line each; loading, back and forward as bits over the progress (0...100). */
     private fun state() {
         if (view.progress > 10) view.removeCallbacks(silent)
         val url = view.url.orEmpty()
         // Without a title the view gives the address.
-        val title = view.title.orEmpty().takeIf { it != url && !url.endsWith("//$it") }.orEmpty().replace('\n', ' ')
+        val title = view.title.orEmpty().takeIf { !hasFailed && it != url && !url.removeSuffix("/").endsWith("//$it") }.orEmpty().replace('\n', ' ')
         val bits = (if (isLoading) 1 else 0) or (if (view.canGoBack()) 2 else 0) or (if (view.canGoForward()) 4 else 0)
         Native.webEvent(id, STATE, view.progress or (bits shl 8), "$url\n$title")
     }
@@ -102,7 +117,7 @@ internal class WebSession private constructor(context: Context) {
             val session = sessions[id] ?: return
             val view = session.view
             // Only a first page waits for the process.
-            if (view.url == null) { view.removeCallbacks(session.silent); view.postDelayed(session.silent, 20_000) }
+            if (view.url == null) { view.removeCallbacks(session.silent); view.postDelayed(session.silent, 10_000) }
             if (html == null) view.loadUrl(address)
             else view.loadDataWithBaseURL(address.ifEmpty { null }, html, "text/html", "utf-8", address.ifEmpty { null })
         }

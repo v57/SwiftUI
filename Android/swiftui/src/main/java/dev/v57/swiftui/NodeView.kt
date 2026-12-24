@@ -257,8 +257,8 @@ abstract class NodeView(val host: HostView, val nodeId: Int, val kind: Int) : Vi
 
     /** What a screen reader calls the view: the app's name for it, else its words; a value goes after what it is of. */
     private fun accessibilityName(): CharSequence? {
-        val name = access?.label ?: accessibilityWords ?: if (access?.value != null && accessibilityWidget == null) childrenWords() else null
-        val value = access?.value ?: return name
+        val name = access?.label ?: accessibilityWords ?: if (!access?.value.isNullOrEmpty() && accessibilityWidget == null) childrenWords() else null
+        val value = access?.value?.ifEmpty { null } ?: return name
         return if (name.isNullOrEmpty()) value else "$name, $value"
     }
 
@@ -373,7 +373,8 @@ abstract class NodeView(val host: HostView, val nodeId: Int, val kind: Int) : Vi
         for ((index, control) in (if (main != null) controls.drop(1) else controls).withIndex()) {
             if (index < 16) info.addAction(AccessibilityAction(actionIDs[16 + index], control.spokenName().ifEmpty { "Action" }))
         }
-        if (access?.isDisabled == true || main?.access?.isDisabled == true) info.isEnabled = false
+        // One button off among several doesn't switch the others off.
+        if (access?.isDisabled == true || main?.access?.isDisabled == true && controls.size == 1) info.isEnabled = false
         else if (takesClicks) {
             info.isClickable = true
             info.addAction(AccessibilityAction.ACTION_CLICK)
