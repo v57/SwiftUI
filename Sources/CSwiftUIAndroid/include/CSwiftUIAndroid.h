@@ -75,6 +75,9 @@ bool swiftui_back(int64_t host);
 bool swiftui_key(int64_t host, int32_t code, const char *characters, int32_t modifiers, int32_t phase);
 void swiftui_timer_fired(void);
 void swiftui_media_event(int32_t session, int32_t kind, double a, double b, const char *text);
+/// A source's bytes, on any thread (AndroidMediaPlayer.swift): how many there were, 0 at the end, -1 when they can't be read.
+int32_t swiftui_media_read(int64_t source, int64_t position, void *buffer, int32_t count);
+int64_t swiftui_media_size(int64_t source);
 void swiftui_web_event(int32_t session, int32_t kind, int32_t value, const char *text);
 bool swiftui_web_decide(int32_t session, const char *url, bool isMainFrame, bool isLink);
 /// `window` is an ANativeWindow, valid until the call with NULL returns.

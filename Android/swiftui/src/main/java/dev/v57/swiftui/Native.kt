@@ -20,6 +20,9 @@ object Native {
     @JvmStatic external fun key(host: Long, code: Int, characters: String, modifiers: Int, phase: Int): Boolean
     /** What a [MediaSession]'s player reports. */
     @JvmStatic external fun mediaEvent(session: Int, kind: Int, a: Double, b: Double, text: String)
+    /** The bytes of a file only the app can read ([SwiftSource]), on any thread: how many there were, 0 at the end, -1 when they can't be read. */
+    @JvmStatic external fun mediaRead(source: Long, position: Long, buffer: ByteArray, offset: Int, size: Int): Int
+    @JvmStatic external fun mediaSize(source: Long): Long
     /** What a [WebSession]'s page reports, and whether a navigation it starts goes ahead. */
     @JvmStatic external fun webEvent(session: Int, kind: Int, value: Int, text: String)
     @JvmStatic external fun webDecide(session: Int, url: String, isMainFrame: Boolean, isLink: Boolean): Boolean

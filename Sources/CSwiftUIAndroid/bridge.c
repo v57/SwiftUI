@@ -240,6 +240,16 @@ static void mediaEvent(JNIEnv *e, jclass cls, jint session, jint kind, jdouble a
     free(chars);
 }
 
+static jint mediaRead(JNIEnv *e, jclass cls, jlong source, jlong position, jbyteArray buffer, jint offset, jint size) {
+    void *bytes = malloc(size);
+    if (!bytes) return -1;
+    jint count = swiftui_media_read(source, position, bytes, size);
+    if (count > 0) (*e)->SetByteArrayRegion(e, buffer, offset, count, bytes);
+    free(bytes);
+    return count;
+}
+static jlong mediaSize(JNIEnv *e, jclass cls, jlong source) { return swiftui_media_size(source); }
+
 static void webEvent(JNIEnv *e, jclass cls, jint session, jint kind, jint value, jstring text) {
     char *chars = sui_jni_utf8(e, text);
     swiftui_web_event(session, kind, value, chars);
@@ -307,6 +317,8 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *javaVM, void *reserved) {
         {"releaseFreedMemory", "()V", (void *)releaseFreedMemory},
         {"key", "(JILjava/lang/String;II)Z", (void *)key},
         {"mediaEvent", "(IIDDLjava/lang/String;)V", (void *)mediaEvent},
+        {"mediaRead", "(JJ[BII)I", (void *)mediaRead},
+        {"mediaSize", "(J)J", (void *)mediaSize},
         {"webEvent", "(IIILjava/lang/String;)V", (void *)webEvent},
         {"webDecide", "(ILjava/lang/String;ZZ)Z", (void *)webDecide},
     };

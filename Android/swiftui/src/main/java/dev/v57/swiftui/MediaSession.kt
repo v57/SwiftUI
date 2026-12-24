@@ -8,6 +8,7 @@ import android.graphics.SurfaceTexture
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.MediaDataSource
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaPlayer
@@ -18,6 +19,7 @@ import android.util.SparseArray
 import android.view.Surface
 import android.view.TextureView
 import android.view.View
+import kotlin.concurrent.thread
 
 /** Native views Swift embeds (AndroidPlatformView), by id: each outlives the nodes that show it. */
 internal object NativeViews {
@@ -27,6 +29,23 @@ internal object NativeViews {
     fun add(view: View): Int { views.put(++last, view); return last }
     fun remove(id: Int) = views.remove(id)
     operator fun get(id: Int): View? = views.get(id)
+}
+
+/** A file Swift reads (an `AndroidMediaSource`), under the address `AndroidMediaPlayer` gave it. */
+private class SwiftSource(private val id: Long) : MediaDataSource() {
+    override fun getSize() = Native.mediaSize(id)
+    override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+        if (size == 0) return 0
+        val count = Native.mediaRead(id, position, buffer, offset, size)
+        if (count < 0) throw java.io.IOException("The source can't be read.")
+        return if (count == 0) -1 else count
+    }
+    /** Swift lets go of the source itself. */
+    override fun close() {}
+
+    companion object {
+        fun of(address: String) = address.removePrefix("source:").takeIf { it.length < address.length }?.toLongOrNull()?.let(::SwiftSource)
+    }
 }
 
 /**
@@ -40,6 +59,8 @@ internal class MediaSession private constructor(private val context: Context) : 
     private var surface: Surface? = null
     private var isPrepared = false
     private var isPlaying = false
+    /** It plays from a [SwiftSource]: reads may wait for a network. */
+    private var isRemote = false
     private var rate = 1f
     private var volume = 1f
     /** The player's own numbers of the tracks reported, by kind. */
@@ -61,7 +82,11 @@ internal class MediaSession private constructor(private val context: Context) : 
         player.setOnErrorListener { _, what, extra -> stopped(); isPrepared = false; report(FAILED, text = message(what, extra)); true }
         surface?.let(player::setSurface)
         try {
-            if (address.startsWith("/")) {
+            val source = SwiftSource.of(address)
+            if (source != null) {
+                isRemote = true
+                player.setDataSource(source)
+            } else if (address.startsWith("/")) {
                 FragmentedMovie.open(address)?.let(player::setDataSource) ?: player.setDataSource(address)
             } else {
                 player.setDataSource(context, Uri.parse(address))
@@ -77,9 +102,18 @@ internal class MediaSession private constructor(private val context: Context) : 
 
     private fun prepared(address: String) {
         val player = player ?: return
+        val source = SwiftSource.of(address)
+        if (source == null) return ready(player, if (address.startsWith("/")) formats { setDataSource(address) } else emptyList())
+        thread(name = "SwiftUI media tracks") {
+            val formats = formats { setDataSource(source) }
+            Handler(Looper.getMainLooper()).post { if (this.player === player) ready(player, formats) }
+        }
+    }
+
+    private fun ready(player: MediaPlayer, formats: List<MediaFormat>) {
         isPrepared = true
         player.setVolume(volume, volume)
-        report(READY, maxOf(player.duration, 0) / 1000.0, text = tracks(player, address))
+        report(READY, maxOf(player.duration, 0) / 1000.0, text = tracks(player, formats))
         // A prepared player shows its first picture once it seeks.
         if (!isPlaying) player.seekTo(0)
     }
@@ -129,7 +163,11 @@ internal class MediaSession private constructor(private val context: Context) : 
     private fun close() {
         stopped()
         isPrepared = false
-        player?.release()
+        player?.let {
+            // Its reader may be waiting for the network, which the main thread doesn't.
+            if (isRemote) { it.setSurface(null); thread(name = "SwiftUI media release") { it.release() } } else it.release()
+        }
+        isRemote = false
         player = null
         audioTracks = emptyList()
         textTracks = emptyList()
@@ -140,13 +178,12 @@ internal class MediaSession private constructor(private val context: Context) : 
     // MARK: Tracks
 
     /** A line per track: kind, 1 when it plays, codec, language, channels, sample rate. */
-    private fun tracks(player: MediaPlayer, address: String): String {
+    private fun tracks(player: MediaPlayer, formats: List<MediaFormat>): String {
         val info = runCatching { player.trackInfo.toList() }.getOrDefault(emptyList())
         fun of(type: Int) = info.indices.filter { info[it].trackType == type }
         audioTracks = of(MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO)
         textTracks = of(MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_TIMEDTEXT)
-        // The player names no codecs: the file's tracks of a kind come in the same order.
-        val formats = if (address.startsWith("/")) formats(address) else emptyList()
+        // The player names no codecs: the file's tracks of a kind come in the same order in `formats`.
         fun lines(kind: String, type: Int, tracks: List<Int>, prefix: String): List<String> {
             val selected = runCatching { player.getSelectedTrack(type) }.getOrDefault(-1)
             val details = formats.filter { it.getString(MediaFormat.KEY_MIME).orEmpty().startsWith(prefix) }.takeIf { it.size == tracks.size }
@@ -164,10 +201,10 @@ internal class MediaSession private constructor(private val context: Context) : 
             + lines("subtitle", MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_TIMEDTEXT, textTracks, "text/")).joinToString("\n")
     }
 
-    private fun formats(path: String): List<MediaFormat> {
+    private fun formats(open: MediaExtractor.() -> Unit): List<MediaFormat> {
         val extractor = MediaExtractor()
         return try {
-            extractor.setDataSource(path)
+            extractor.open()
             List(extractor.trackCount) { extractor.getTrackFormat(it) }
         } catch (_: Exception) {
             emptyList()
