@@ -18,7 +18,8 @@ android {
         manifestPlaceholders["appLabel"] = appLabel
         minSdk = 28
         targetSdk = 35
-        versionCode = 1
+        // Has to rise with every release, or devices and stores take it for the same one (build-app --version-code).
+        versionCode = (findProperty("appVersionCode") as String?)?.toInt() ?: 1
         versionName = (findProperty("appVersion") as String?) ?: "0.1"
         ndk { abiFilters += "arm64-v8a" }
     }
