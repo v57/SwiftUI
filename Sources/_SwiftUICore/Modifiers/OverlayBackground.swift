@@ -128,9 +128,8 @@ extension View {
         modifier(_OverlayModifier(overlay: overlay, alignment: alignment))
     }
 
-    /// Safe areas are not modeled, so `ignoresSafeAreaEdges` has no effect.
     public func overlay<S: ShapeStyle>(_ style: S, ignoresSafeAreaEdges edges: Edge.Set = .all) -> some View {
-        modifier(_OverlayModifier(overlay: Rectangle().fill(style), alignment: .center))
+        modifier(_OverlayModifier(overlay: Rectangle().fill(style).ignoresSafeArea(edges: edges), alignment: .center))
     }
 
     public func overlay<S: ShapeStyle, T: Shape>(_ style: S, in shape: T, fillStyle: FillStyle = FillStyle()) -> some View {
@@ -146,7 +145,7 @@ extension View {
     }
 
     public func background<S: ShapeStyle>(_ style: S, ignoresSafeAreaEdges edges: Edge.Set = .all) -> some View {
-        modifier(_BackgroundModifier(background: Rectangle().fill(style), alignment: .center))
+        modifier(_BackgroundModifier(background: Rectangle().fill(style).ignoresSafeArea(edges: edges), alignment: .center))
     }
 
     /// The environment's background style (`backgroundStyle`, else the window background).

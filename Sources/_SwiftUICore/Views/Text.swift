@@ -584,7 +584,9 @@ public struct Text: Equatable {
     }
 
     private func resolveStyle(in environment: EnvironmentValues, modifiers: [Modifier]) -> ResolvedText {
-        var font = environment.font ?? .defaultFont
+        // The font first: a weight holds whichever side of `.font()` it is on.
+        var font = environment._fontOverrides.font(environment.font)
+        for case .font(let value) in modifiers { font = environment._fontOverrides.applied(to: value ?? environment.font ?? .defaultFont) }
         var color: Color.Resolved? = nil
         var strikethroughStyle = environment.textStrikethrough
         var underlineStyle = environment.textUnderline
@@ -595,7 +597,7 @@ public struct Text: Equatable {
         var link: URL?
         for modifier in modifiers {
             switch modifier {
-            case .font(let value): font = value ?? .defaultFont
+            case .font: break
             case .color(let value): color = value?.resolve(in: environment)
             case .style(let style):
                 color = style._resolveColor(in: environment)
@@ -621,7 +623,10 @@ public struct Text: Equatable {
         let strikethrough = strikethroughStyle != nil
         let underline = underlineStyle != nil
         var resolvedColor = color ?? ForegroundStyle()._resolveColor(in: environment)
+        // iOS dims disabled controls, not the text in them: a style of the app's own dims its label itself.
+        #if !os(iOS)
         if !environment.isEnabled { resolvedColor.opacity *= 0.5 }
+        #endif
         var string = plainString
         switch environment.textCase {
         case .uppercase?: string = string.uppercased(with: environment.locale)

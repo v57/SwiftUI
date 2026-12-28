@@ -43,10 +43,31 @@ public protocol Gesture<Value> {
     func _makeRecognizer() -> _TypedRecognizer<Value>
     /// Whether one tap does something: a screen reader offers to activate the view.
     var _takesTap: Bool { get }
+    /// Whether it follows a moving finger.
+    var _takesDrag: Bool { get }
 }
 
 extension Gesture {
     public var _takesTap: Bool { false }
+    public var _takesDrag: Bool { false }
+}
+
+/// Where the view a gesture is on lies: a recognizer keeps the one current as it is made.
+@MainActor
+enum _GestureSpace {
+    typealias Origin = @MainActor (CoordinateSpace) -> CGPoint
+    static var current: Origin?
+
+    static func converter(to space: CoordinateSpace) -> (@MainActor (PointerEvent) -> PointerEvent)? {
+        guard space != .local, let origin = current else { return nil }
+        return { event in
+            let origin = origin(space)
+            var event = event
+            event.location.x += origin.x
+            event.location.y += origin.y
+            return event
+        }
+    }
 }
 
 // MARK: - Primitive gestures
@@ -112,11 +133,16 @@ public struct SpatialTapGesture: Gesture {
         self.coordinateSpace = coordinateSpace
     }
 
-    public func _makeRecognizer() -> _TypedRecognizer<Value> { SpatialRecognizer(count: count) }
+    public func _makeRecognizer() -> _TypedRecognizer<Value> {
+        let recognizer = SpatialRecognizer(count: count)
+        recognizer.convert = _GestureSpace.converter(to: coordinateSpace)
+        return recognizer
+    }
     public var _takesTap: Bool { count == 1 }
 
     final class SpatialRecognizer: _TapRecognizer<Value> {
-        override func value(_ event: PointerEvent) -> Value { Value(location: event.location) }
+        var convert: (@MainActor (PointerEvent) -> PointerEvent)?
+        override func value(_ event: PointerEvent) -> Value { Value(location: (convert?(event) ?? event).location) }
     }
 }
 
@@ -200,10 +226,17 @@ public struct DragGesture: Gesture {
         self.coordinateSpace = coordinateSpace
     }
 
-    public func _makeRecognizer() -> _TypedRecognizer<Value> { DragRecognizer(minimumDistance: minimumDistance) }
+    public func _makeRecognizer() -> _TypedRecognizer<Value> {
+        let recognizer = DragRecognizer(minimumDistance: minimumDistance)
+        recognizer.convert = _GestureSpace.converter(to: coordinateSpace)
+        return recognizer
+    }
+    public var _takesDrag: Bool { true }
 
     final class DragRecognizer: _TypedRecognizer<Value> {
         let minimumDistance: CGFloat
+        /// Into the gesture's coordinate space: a view that moves along with the drag measures it in one that stays.
+        var convert: (@MainActor (PointerEvent) -> PointerEvent)?
         var start: PointerEvent?
         var last: PointerEvent?
         var velocity = CGSize.zero
@@ -215,6 +248,7 @@ public struct DragGesture: Gesture {
         }
 
         override func handle(_ event: PointerEvent) {
+            let event = convert?(event) ?? event
             switch event.phase {
             case .began:
                 start = event
@@ -267,6 +301,7 @@ public struct WindowDragGesture: Gesture {
 /// Two fingers spreading or closing. Needs a touch screen whose backend reports `PointerEvent.pinch` (Android); with a
 /// pointer it never fires.
 public struct MagnifyGesture: Gesture {
+    public var _takesDrag: Bool { true }
     public struct Value: Equatable, Sendable { public var magnification: CGFloat; public var startLocation: CGPoint }
     public var minimumScaleDelta: CGFloat
     public init(minimumScaleDelta: CGFloat = 0.01) { self.minimumScaleDelta = minimumScaleDelta }
@@ -280,6 +315,7 @@ public struct MagnifyGesture: Gesture {
 
 /// Two fingers turning around each other; like `MagnifyGesture`, only from a touch screen.
 public struct RotateGesture: Gesture {
+    public var _takesDrag: Bool { true }
     public struct Value: Equatable, Sendable { public var rotation: Angle; public var startLocation: CGPoint }
     public var minimumAngleDelta: Angle
     public init(minimumAngleDelta: Angle = .degrees(1)) { self.minimumAngleDelta = minimumAngleDelta }
@@ -333,6 +369,7 @@ private func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat {
 
 public struct _ChangedGesture<Base: Gesture>: Gesture {
     public var _takesTap: Bool { base._takesTap }
+    public var _takesDrag: Bool { base._takesDrag }
     let base: Base
     let action: @MainActor (Base.Value) -> Void
     public func _makeRecognizer() -> _TypedRecognizer<Base.Value> {
@@ -344,6 +381,7 @@ public struct _ChangedGesture<Base: Gesture>: Gesture {
 
 public struct _EndedGesture<Base: Gesture>: Gesture {
     public var _takesTap: Bool { base._takesTap }
+    public var _takesDrag: Bool { base._takesDrag }
     let base: Base
     let action: @MainActor (Base.Value) -> Void
     public func _makeRecognizer() -> _TypedRecognizer<Base.Value> {
@@ -355,6 +393,7 @@ public struct _EndedGesture<Base: Gesture>: Gesture {
 
 public struct _MapGesture<Base: Gesture, Value>: Gesture {
     public var _takesTap: Bool { base._takesTap }
+    public var _takesDrag: Bool { base._takesDrag }
     let base: Base
     let transform: @MainActor (Base.Value) -> Value
     public func _makeRecognizer() -> _TypedRecognizer<Value> {
@@ -382,6 +421,7 @@ final class _ForwardingRecognizer<Value>: _TypedRecognizer<Value> {
 
 public struct _UpdatingGesture<Base: Gesture, State>: Gesture {
     public var _takesTap: Bool { base._takesTap }
+    public var _takesDrag: Bool { base._takesDrag }
     let base: Base
     let state: GestureState<State>
     let body: @MainActor (Base.Value, inout State, inout Transaction) -> Void
@@ -406,6 +446,7 @@ public struct SimultaneousGesture<First: Gesture, Second: Gesture>: Gesture {
     let first: First
     let second: Second
     public var _takesTap: Bool { first._takesTap || second._takesTap }
+    public var _takesDrag: Bool { first._takesDrag || second._takesDrag }
 
     public func _makeRecognizer() -> _TypedRecognizer<Value> {
         let a = first._makeRecognizer()
@@ -442,6 +483,7 @@ public struct ExclusiveGesture<First: Gesture, Second: Gesture>: Gesture {
     let first: First
     let second: Second
     public var _takesTap: Bool { first._takesTap || second._takesTap }
+    public var _takesDrag: Bool { first._takesDrag || second._takesDrag }
 
     public func _makeRecognizer() -> _TypedRecognizer<Value> {
         let a = first._makeRecognizer()
@@ -581,9 +623,12 @@ public struct _GestureModifier<G: Gesture>: PlatformEffectModifier {
     static var pathComponent: String { "gesture" }
     func effect(size: CGSize) -> DisplayEffect { isEnabled ? .tapTarget : .group }
 
-    func actions(modifier: Attribute<Self>) -> RenderActions {
+    func actions(modifier: Attribute<Self>, inputs: _ViewInputs) -> RenderActions {
         let session = GestureSession()
         var actions = RenderActions()
+        let geometry = inputs.geometry, spaces = inputs.coordinateSpaces
+        let origin: _GestureSpace.Origin = { GeometryProxy(geometry: geometry.value, spaces: spaces).frame(in: $0).origin }
+        actions.pointerTakesDrag = AnyAttribute.withoutDependencies { modifier.value.gesture._takesDrag }
         // One beside the view's own (a tooltip that hides, a list that takes the focus) isn't what the view is for.
         actions.pointerTakesTap = AnyAttribute.withoutDependencies {
             !modifier.value.isSimultaneousGesture && modifier.value.gesture._takesTap
@@ -594,6 +639,8 @@ public struct _GestureModifier<G: Gesture>: PlatformEffectModifier {
                 guard modifier.value.isEnabled else { session.recognizer = nil; return }
                 if event.phase == .began || session.recognizer == nil || session.recognizer?.state == .ended || session.recognizer?.state == .failed {
                     if event.phase != .began { return }
+                    _GestureSpace.current = origin
+                    defer { _GestureSpace.current = nil }
                     let recognizer = modifier.value.gesture._makeRecognizer()
                     if let previous = session.recognizer { recognizer.resume(from: previous) }
                     session.recognizer = recognizer

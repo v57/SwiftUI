@@ -157,8 +157,13 @@ public struct Color: Hashable, Sendable, CustomStringConvertible {
     public static let purple = dynamic(rgb(0.796, 0.188, 0.878), rgb(0.859, 0.204, 0.949))
     public static let pink = dynamic(rgb(1, 0.176, 0.333), rgb(1, 0.216, 0.373))
     public static let brown = dynamic(rgb(0.675, 0.498, 0.369), rgb(0.718, 0.541, 0.4))
+    #if os(iOS)
+    public static let primary = dynamic(rgb(0, 0, 0), rgb(1, 1, 1))
+    public static let secondary = dynamic(rgb(0.235, 0.235, 0.263, 0.6), rgb(0.922, 0.922, 0.961, 0.6))
+    #else
     public static let primary = dynamic(rgb(0, 0, 0, 0.85), rgb(1, 1, 1, 0.85))
     public static let secondary = dynamic(rgb(0, 0, 0, 0.5), rgb(1, 1, 1, 0.55))
+    #endif
     public static let accentColor = Color(storage: .accent)
     /// The second of the alternating content background colors (striped rows).
     static let alternatingRow = dynamic(rgb(0, 0, 0, 0.03), rgb(1, 1, 1, 0.05))
@@ -171,7 +176,21 @@ public struct Color: Hashable, Sendable, CustomStringConvertible {
     /// The accent color of controls in inactive windows.
     static let inactiveAccent = dynamic(rgb(0.667, 0.667, 0.667), rgb(0.45, 0.45, 0.45))
     static let separator = dynamic(rgb(0, 0, 0, 0.1), rgb(1, 1, 1, 0.1))
+    #if os(iOS)
+    static let controlBackground = dynamic(rgb(1, 1, 1), rgb(0, 0, 0))
+    /// Raised over the page, so not black on black
+    static let sheetBackground = dynamic(rgb(1, 1, 1), rgb(0.11, 0.11, 0.118))
+    #else
     static let controlBackground = dynamic(rgb(1, 1, 1), rgb(0.118, 0.118, 0.118))
+    #endif
+    /// Dialogs, popovers and menus
+    static var dialogBackground: Color {
+        #if os(iOS)
+        sheetBackground
+        #else
+        controlBackground
+        #endif
+    }
     /// Split view sidebar column (the window background on macOS 26+).
     static let sidebarBackground = dynamic(rgb(0, 0, 0, 0), rgb(1, 1, 1, 0))
     static let listSelection = dynamic(rgb(0, 0, 0, 0.1), rgb(1, 1, 1, 0.12))
@@ -335,14 +354,23 @@ public struct HierarchicalShapeStyle: ShapeStyle, Hashable {
         // macOS label colors: primary .85, secondary .5 (.55 dark), tertiary .26 (.25 dark),
         // quaternary .1; a custom foreground style is scaled by the same ratios.
         let isDark = environment.colorScheme == .dark
+        #if os(iOS)
+        // iOS label colors
+        let alphas: [Float] = isDark ? [1, 0.6, 0.3, 0.16] : [1, 0.6, 0.3, 0.18]
+        #else
         let alphas: [Float] = isDark ? [0.85, 0.55, 0.25, 0.1] : [0.85, 0.5, 0.26, 0.1]
+        #endif
         let alpha = alphas[min(level, alphas.count - 1)]
         if let style = environment.foregroundStyle, !(style.base is HierarchicalShapeStyle) {
             var base = style._resolveColor(in: environment)
             base.opacity *= alpha / alphas[0]
             return .color(base)
         }
+        #if os(iOS)
+        var base = (level == 0 ? Color.primary : .secondary).resolve(in: environment)
+        #else
         var base = Color.primary.resolve(in: environment)
+        #endif
         base.opacity = alpha
         return .color(base)
     }
@@ -461,8 +489,13 @@ extension ShapeStyle {
 }
 
 extension Color {
+    #if os(iOS)
+    static let secondaryBackground = dynamic(rgb(0.949, 0.949, 0.969), rgb(0.11, 0.11, 0.118))
+    static let tertiaryBackground = dynamic(rgb(1, 1, 1), rgb(0.173, 0.173, 0.18))
+    #else
     static let secondaryBackground = dynamic(rgb(0.965, 0.965, 0.965), rgb(0.157, 0.157, 0.157))
     static let tertiaryBackground = dynamic(rgb(0.925, 0.925, 0.925), rgb(0.2, 0.2, 0.2))
+    #endif
 }
 
 extension Color {

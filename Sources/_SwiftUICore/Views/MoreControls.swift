@@ -238,7 +238,9 @@ extension View {
         }
     }
 
+    #if !os(iOS)
     public func submitLabel(_ label: SubmitLabel) -> some View { self }
+    #endif
 }
 
 public struct SubmitTriggers: OptionSet, Sendable {
@@ -1030,7 +1032,12 @@ struct _ColorWell: View {
         let tracer = inputs.tracer
         let path = inputs.path
         return _ViewOutputs(layout: inputs.makeLayoutAttribute {
-            FixedLayoutComputer(size: environment.value._controlDesign == ControlDesign.modern ? CGSize(width: 48, height: 24) : CGSize(width: 44, height: 23), path: path, tracer: tracer)
+            #if os(iOS)
+            // UIColorWell's ring
+            return FixedLayoutComputer(size: CGSize(width: 28, height: 28), path: path, tracer: tracer)
+            #else
+            return FixedLayoutComputer(size: environment.value._controlDesign == ControlDesign.modern ? CGSize(width: 48, height: 24) : CGSize(width: 44, height: 23), path: path, tracer: tracer)
+            #endif
         })
     }
 }

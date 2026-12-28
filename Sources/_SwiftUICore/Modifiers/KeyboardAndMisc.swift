@@ -318,11 +318,7 @@ extension View {
     public func datePickerStyle<S: DatePickerStyle>(_ style: S) -> some View { environment(\.datePickerStyle, style._kind) }
 
     public func fontDesign(_ design: Font.Design?) -> some View {
-        transformEnvironment(\.font) { font in
-            var resolved = font ?? .defaultFont
-            resolved.design = design ?? .default
-            font = resolved
-        }
+        transformEnvironment(\._fontOverrides) { $0.design = design }
     }
 
     /// macOS 26 bar-style safe area inset (laid out like `safeAreaInset`).
@@ -354,12 +350,24 @@ extension View {
         modifier(_ScrollPositionModifier(id: id, anchor: anchor))
     }
 
-    public func scrollTargetLayout(isEnabled: Bool = true) -> some View { self }
+    /// The children of this layout, not what is in them, are what `scrollPosition(id:)` follows and names.
+    public func scrollTargetLayout(isEnabled: Bool = true) -> some View { modifier(_ScrollTargetLayoutModifier(isEnabled: isEnabled)) }
 
     public func matchedTransitionSource<ID: Hashable>(id: ID, in namespace: Namespace.ID) -> some View { self }
 }
 
 /// Scrolls the enclosed scroll view to the bound id whenever it changes (programmatic only).
+struct _ScrollTargetLayoutModifier: ViewModifier {
+    let isEnabled: Bool
+    typealias Body = Never
+
+    static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
+        var inputs = inputs
+        inputs.isScrollTargetLayout = AnyAttribute.withoutDependencies { modifier.attribute.value.isEnabled }
+        return body(inputs)
+    }
+}
+
 struct _ScrollPositionModifier<ID: Hashable>: ViewModifier {
     @Binding var id: ID?
     let anchor: UnitPoint?
@@ -378,7 +386,7 @@ struct _ScrollPositionModifier<ID: Hashable>: ViewModifier {
                 // The binding follows scrolling: the first target whose frame reaches into view.
                 guard let targets = box.targets else { return }
                 let vertical = targets.axes.contains(.vertical)
-                let first = targets.allIDs.compactMap { key -> (ID, CGFloat)? in
+                let first = targets.positionIDs.compactMap { key -> (ID, CGFloat)? in
                     guard let typed = key.base as? ID, let frame = targets.frame(for: key) else { return nil }
                     let visibleEnd = vertical ? frame.maxY > visible.minY + 0.5 : frame.maxX > visible.minX + 0.5
                     return visibleEnd ? (typed, vertical ? frame.minY : frame.minX) : nil
@@ -468,7 +476,7 @@ struct _ScrollPositionBindingModifier: ViewModifier {
     private func firstVisibleID(in visible: CGRect) -> AnyHashable? {
         guard let targets = box.targets else { return nil }
         let vertical = targets.axes.contains(.vertical)
-        return targets.allIDs.compactMap { key -> (AnyHashable, CGFloat)? in
+        return targets.positionIDs.compactMap { key -> (AnyHashable, CGFloat)? in
             guard let frame = targets.frame(for: key) else { return nil }
             return (vertical ? frame.maxY > visible.minY + 0.5 : frame.maxX > visible.minX + 0.5) ? (key, vertical ? frame.minY : frame.minX) : nil
         }.min { $0.1 < $1.1 }?.0

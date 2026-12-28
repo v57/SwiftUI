@@ -37,6 +37,10 @@ final class PresentationEntry {
     /// A sheet's toolbar items (`.toolbar` in its content): shown along the sheet's bottom edge, as on macOS,
     /// rather than in the window's toolbar.
     let toolbar: Attribute<[ToolbarEntry]>
+    #if os(iOS)
+    /// Its content's title, along its top
+    let title: Attribute<Text?>
+    #endif
 
     /// Escape key / click outside: honors `interactiveDismissDisabled` and
     /// `dismissalConfirmationDialog`.
@@ -48,6 +52,9 @@ final class PresentationEntry {
 
     init(id: Int, kind: Kind, subgraph: Subgraph, environment: Attribute<EnvironmentValues>, anchor: Attribute<CGRect>?, dismiss: @escaping @MainActor () -> Void, make: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) {
         toolbar = Attribute(subgraph, value: [], isEqual: { $0 == $1 })
+        #if os(iOS)
+        title = Attribute(subgraph, value: nil, isEqual: { $0 == $1 })
+        #endif
         self.id = id
         self.kind = kind
         self.environment = environment
@@ -206,6 +213,9 @@ struct _PresentationContent: View {
         var contentInputs = inputs.requesting(PresentationAppearanceKey.self)
         let isSheet = entry.kind == .sheet || entry.kind == .fullScreenCover
         if isSheet { contentInputs = contentInputs.requesting(ToolbarItemsKey.self) }
+        #if os(iOS)
+        if isSheet { contentInputs = contentInputs.requesting(NavigationTitleKey.self) }
+        #endif
         var outputs = entry.make(contentInputs)
         let host = inputs.host
         if let appearance = outputs.preferences.attribute(for: PresentationAppearanceKey.self, in: inputs.subgraph) {
@@ -213,6 +223,18 @@ struct _PresentationContent: View {
             observer.onChange = { value in host.enqueueAfterUpdate { entry.appearanceBox.appearance = value } }
             observer.isEager = true
         }
+        #if os(iOS)
+        if isSheet {
+            if let title = outputs.preferences.attribute(for: NavigationTitleKey.self, in: inputs.subgraph) {
+                let observer = Attribute<Text?>(inputs.subgraph, isEqual: { $0 == $1 }) { title.value }
+                observer.onChange = { value in host.enqueueAfterUpdate { entry.title.setValue(value) } }
+                observer.isEager = true
+            }
+            if inputs.requests(NavigationTitleKey.self) {
+                outputs.preferences[NavigationTitleKey.self] = Attribute(inputs.subgraph, value: nil, isEqual: { $0 == $1 })
+            }
+        }
+        #endif
         if isSheet {
             // The sheet shows its own toolbar items (`_SheetActionBar`); the window's toolbar doesn't get them.
             if let items = outputs.preferences.attribute(for: ToolbarItemsKey.self, in: inputs.subgraph) {
@@ -249,6 +271,16 @@ struct _PresentationChrome: View {
         let appearance = entry.appearanceBox.appearance
         let radius = appearance.cornerRadius ?? 10
         switch entry.kind {
+        #if os(iOS)
+        case .sheet: _TouchSheet(entry: entry)
+        case .fullScreenCover:
+            VStack(spacing: 0) {
+                _SheetTopBar(entry: entry, showsGrabber: false)
+                _PresentationContent(entry: entry).frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .background { Rectangle().fill(appearance.background ?? AnyShapeStyle(BackgroundStyle())).ignoresSafeArea() }
+            .transition(.move(edge: .bottom))
+        #else
         case .sheet:
             let actions = entry.toolbar.value.filter { !$0.isSidebarItem && $0.search == nil && $0.placement != .principal }
             ZStack {
@@ -259,7 +291,7 @@ struct _PresentationChrome: View {
                 }
                     .frame(minWidth: appearance.sizing.minimumSize.width, idealWidth: appearance.sizing.idealSize?.width,
                            minHeight: appearance.sizing.minimumSize.height, idealHeight: appearance.sizing.idealSize?.height)
-                    .background(RoundedRectangle(cornerRadius: radius).fill(appearance.background ?? AnyShapeStyle(Color.controlBackground)))
+                    .background(RoundedRectangle(cornerRadius: radius).fill(appearance.background ?? AnyShapeStyle(Color.dialogBackground)))
                     .clipShape(RoundedRectangle(cornerRadius: radius))
                     .shadow(color: .black.opacity(0.3), radius: 16, y: 6)
                     .padding(40)
@@ -273,6 +305,7 @@ struct _PresentationChrome: View {
             }
             .background(Rectangle().fill(appearance.background ?? AnyShapeStyle(BackgroundStyle())))
             .transition(.move(edge: .bottom))
+        #endif
         case .windowCover:
             _PresentationContent(entry: entry)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -280,11 +313,11 @@ struct _PresentationChrome: View {
                 .transition(.identity)
         case .alert, .confirmationDialog:
             ZStack {
-                Color.black.opacity(0.2)
+                Color.black.opacity(0.2).ignoresSafeArea()
                 _PresentationContent(entry: entry)
                     .padding(20)
                     .frame(width: 280)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(Color.controlBackground))
+                    .background(RoundedRectangle(cornerRadius: 12).fill(Color.dialogBackground))
                     .shadow(color: .black.opacity(0.3), radius: 16, y: 6)
                     .transition(.scale(scale: 0.9).combined(with: .opacity))
             }
@@ -294,10 +327,10 @@ struct _PresentationChrome: View {
             // Content with a background of its own (`presentationBackground(.clear)`) draws the whole card.
             let isCard = appearance.background == nil
             _AnchoredLayout(anchor: anchor ?? .zero, gap: entry.kind == .menu ? 2 : 8) {
-                Color.clear.contentShape(Rectangle()).onTapGesture { entry.interactiveDismiss() }
+                Color.clear.contentShape(Rectangle()).onTapGesture { entry.interactiveDismiss() }.ignoresSafeArea()
                 _PresentationContent(entry: entry)
                     .padding(!isCard ? 0 : entry.kind == .menu ? 4 : 12)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(appearance.background ?? AnyShapeStyle(Color.controlBackground)))
+                    .background(RoundedRectangle(cornerRadius: 8).fill(appearance.background ?? AnyShapeStyle(Color.dialogBackground)))
                     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(isCard ? Color.separator : .clear))
                     .shadow(color: .black.opacity(isCard ? 0.25 : 0), radius: 10, y: 4)
                     .opacity(measuring ? 0 : 1)
@@ -459,17 +492,30 @@ extension View {
         alert(Text(title), isPresented: isPresented, actions: actions, message: message)
     }
 
+    #if os(iOS)
+    public func presentationDetents(_ detents: Set<PresentationDetent>) -> some View { _presentationAppearance { $0.detents = detents } }
+    public func presentationDetents(_ detents: Set<PresentationDetent>, selection: Binding<PresentationDetent>) -> some View {
+        _presentationAppearance {
+            $0.detents = detents
+            $0.selectedDetent = selection
+        }
+    }
+    public func presentationDragIndicator(_ visibility: Visibility) -> some View { _presentationAppearance { $0.dragIndicator = visibility } }
+    #else
     public func presentationDetents(_ detents: Set<PresentationDetent>) -> some View { self }
+    public func presentationDetents(_ detents: Set<PresentationDetent>, selection: Binding<PresentationDetent>) -> some View { self }
     public func presentationDragIndicator(_ visibility: Visibility) -> some View { self }
+    #endif
 }
 
 public enum Visibility: Hashable, Sendable { case automatic, visible, hidden }
 public struct PresentationDetent: Hashable, Sendable {
-    let id: String
-    public static let medium = PresentationDetent(id: "medium")
-    public static let large = PresentationDetent(id: "large")
-    public static func height(_ height: CGFloat) -> PresentationDetent { PresentationDetent(id: "h\(height)") }
-    public static func fraction(_ fraction: CGFloat) -> PresentationDetent { PresentationDetent(id: "f\(fraction)") }
+    enum Kind: Hashable, Sendable { case medium, large, height(CGFloat), fraction(CGFloat) }
+    let kind: Kind
+    public static let medium = PresentationDetent(kind: .medium)
+    public static let large = PresentationDetent(kind: .large)
+    public static func height(_ height: CGFloat) -> PresentationDetent { PresentationDetent(kind: .height(height)) }
+    public static func fraction(_ fraction: CGFloat) -> PresentationDetent { PresentationDetent(kind: .fraction(fraction)) }
 }
 
 public enum PopoverAttachmentAnchor: Sendable {
@@ -510,7 +556,11 @@ struct _DialogContent: View {
             if vertical {
                 VStack(spacing: 6) { actions }.buttonStyle(.bordered).frame(maxWidth: .infinity)
             } else {
+                #if os(iOS)
+                HStack(spacing: 8) { actions }.buttonStyle(.bordered).controlSize(.large).buttonSizing(.flexible)
+                #else
                 HStack(spacing: 8) { actions }
+                #endif
             }
         }
     }

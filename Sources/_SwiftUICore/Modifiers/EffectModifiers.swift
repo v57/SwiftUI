@@ -10,6 +10,8 @@ protocol PlatformEffectModifier: ViewModifier where Body == Never {
     static var pathComponent: String { get }
     func effect(size: CGSize) -> DisplayEffect
     func actions(modifier: Attribute<Self>) -> RenderActions
+    /// The same with where the view is, for actions that report positions in other coordinate spaces.
+    func actions(modifier: Attribute<Self>, inputs: _ViewInputs) -> RenderActions
     /// Whether `actions` makes any (they read the modifier's latest value when they fire). No
     /// default: an effect that has actions but says it hasn't would silently lose them.
     static var hasActions: Bool { get }
@@ -19,6 +21,7 @@ protocol PlatformEffectModifier: ViewModifier where Body == Never {
 
 extension PlatformEffectModifier {
     func actions(modifier: Attribute<Self>) -> RenderActions { RenderActions() }
+    func actions(modifier: Attribute<Self>, inputs: _ViewInputs) -> RenderActions { actions(modifier: modifier) }
     var isSimultaneousGesture: Bool { false }
 
     public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
@@ -29,7 +32,7 @@ extension PlatformEffectModifier {
         let content = Attribute<RenderContent>(inputs.subgraph, isEqual: { $0 == $1 }) {
             .effect(modifier.value.effect(size: geometry.value.size))
         }
-        let actions = Self.hasActions ? AnyAttribute.withoutDependencies { modifier.attribute.value.actions(modifier: modifier.attribute) } : nil
+        let actions = Self.hasActions ? AnyAttribute.withoutDependencies { modifier.attribute.value.actions(modifier: modifier.attribute, inputs: inputs) } : nil
         let render = inputs.makePlatformNode(content: content, actions: actions)
         var childInputs = inputs
         childInputs.render = render

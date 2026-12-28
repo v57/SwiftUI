@@ -27,6 +27,30 @@ struct ScrollFeatureTests {
         #expect(model.contentSize.height + model.contentOrigin.y == 70)
     }
 
+    /// The position names a pane, never an identified view in it: those are not the target layout's own.
+    @Test func scrollPositionNamesTheTargetLayoutsChildren() {
+        final class Box { var id: String?; var written: [String?] = [] }
+        struct Pages: View {
+            let box: Box
+            var body: some View {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 0) {
+                        ForEach(["first", "second"], id: \.self) { page in
+                            VStack(spacing: 0) { ForEach(["a-\(page)", "b-\(page)"], id: \.self) { Text($0) } }.frame(width: 100)
+                        }
+                    }
+                    .scrollTargetLayout()
+                }
+                .scrollPosition(id: Binding(get: { box.id }, set: { box.id = $0; box.written.append($0) }))
+            }
+        }
+        let box = Box()
+        let host = TestHost(Pages(box: box), size: CGSize(width: 100, height: 100))
+        host.scroll(to: CGPoint(x: 100, y: 0))
+        #expect(box.id == "second")
+        #expect(box.written.allSatisfy { $0 == "first" || $0 == "second" })
+    }
+
     @Test func scrollConfigurationReachesScrollView() {
         let host = TestHost(
             ScrollView { Text("x") }

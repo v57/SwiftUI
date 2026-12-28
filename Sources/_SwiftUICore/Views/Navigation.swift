@@ -375,8 +375,10 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>: V
         let shown = column.wrappedValue
         return ZStack {
             compactLevel(sidebar.environment(\.isSidebarColumn, true), isTop: shown == .sidebar)
+                .environment(\._showNextColumn) { [hasContent = content != nil] in column.wrappedValue = hasContent ? .content : .detail }
             if let content, shown != .sidebar {
                 compactLevel(content, isTop: shown == .content)
+                    .environment(\._showNextColumn) { column.wrappedValue = .detail }
                     .modifier(_CompactColumnBack { column.wrappedValue = .sidebar })
             }
             if shown == .detail {
@@ -443,6 +445,15 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>: V
                 }
             }
         }
+    }
+}
+
+private struct ShowNextColumnKey: EnvironmentKey { static let defaultValue: (@MainActor () -> Void)? = nil }
+extension EnvironmentValues {
+    /// Shows the column after this one of a collapsed split view.
+    var _showNextColumn: (@MainActor () -> Void)? {
+        get { self[ShowNextColumnKey.self] }
+        set { self[ShowNextColumnKey.self] = newValue }
     }
 }
 

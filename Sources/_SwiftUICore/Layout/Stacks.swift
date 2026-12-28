@@ -582,8 +582,15 @@ public struct Divider: View, Equatable {
         let axis = inputs.stackAxis ?? .vertical
         let tracer = inputs.tracer
         let path = inputs.path
-        let layout = inputs.makeLayoutAttribute { DividerComputer(stackAxis: axis, path: path, tracer: tracer) }
         let environment = inputs.environment
+        // One pixel on iOS, a point elsewhere.
+        #if os(iOS)
+        let scale = Attribute<CGFloat>(inputs.subgraph, isEqual: { $0 == $1 }) { environment.value.displayScale }
+        let thickness = { 1 / max(1, scale.value) }
+        #else
+        let thickness = { CGFloat(1) }
+        #endif
+        let layout = inputs.makeLayoutAttribute { DividerComputer(stackAxis: axis, thickness: thickness(), path: path, tracer: tracer) }
         let content = Attribute<RenderContent>(inputs.subgraph) {
             .color(Color.separator.resolve(in: environment.value))
         }
@@ -594,18 +601,21 @@ public struct Divider: View, Equatable {
 
 final class DividerComputer: LayoutComputer {
     let stackAxis: Axis
-    init(stackAxis: Axis, path: ViewPath, tracer: UpdateTracer) {
+    let thickness: CGFloat
+    init(stackAxis: Axis, thickness: CGFloat, path: ViewPath, tracer: UpdateTracer) {
         self.stackAxis = stackAxis
+        self.thickness = thickness
         super.init(path: path, tracer: tracer)
     }
 
     override func computeSize(_ proposal: ProposedViewSize) -> CGSize {
         stackAxis == .vertical
-            ? CGSize(width: proposal.width ?? 0, height: 1)
-            : CGSize(width: 1, height: proposal.height ?? 0)
+            ? CGSize(width: proposal.width ?? 0, height: thickness)
+            : CGSize(width: thickness, height: proposal.height ?? 0)
     }
 
     override func isEquivalent(to other: LayoutComputer) -> Bool {
-        (other as? DividerComputer)?.stackAxis == stackAxis
+        guard let other = other as? DividerComputer else { return false }
+        return other.stackAxis == stackAxis && other.thickness == thickness
     }
 }

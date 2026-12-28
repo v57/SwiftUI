@@ -343,24 +343,34 @@ extension View {
     public func safeAreaInset<V: View>(edge: VerticalEdge, alignment: HorizontalAlignment = .center, spacing: CGFloat? = nil, @ViewBuilder content: () -> V) -> some View {
         let inset = content()
         return VStack(alignment: alignment, spacing: spacing ?? 0) {
-            if edge == .top { inset }
-            self.frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Over what scrolls under it
+            if edge == .top { inset.zIndex(1) }
+            _safeAreaContent.frame(maxWidth: .infinity, maxHeight: .infinity)
             if edge == .bottom { inset }
-        }
+        }._safeAreaContainer
     }
 
     public func safeAreaInset<V: View>(edge: HorizontalEdge, alignment: VerticalAlignment = .center, spacing: CGFloat? = nil, @ViewBuilder content: () -> V) -> some View {
         let inset = content()
         return HStack(alignment: alignment, spacing: spacing ?? 0) {
-            if edge == .leading { inset }
-            self.frame(maxWidth: .infinity, maxHeight: .infinity)
+            if edge == .leading { inset.zIndex(1) }
+            _safeAreaContent.frame(maxWidth: .infinity, maxHeight: .infinity)
             if edge == .trailing { inset }
-        }
+        }._safeAreaContainer
     }
 
-    public func safeAreaPadding(_ edges: Edge.Set = .all, _ length: CGFloat? = nil) -> some View { padding(edges, length) }
-    public func safeAreaPadding(_ length: CGFloat) -> some View { padding(.all, length) }
-    public func safeAreaPadding(_ insets: EdgeInsets) -> some View { padding(insets) }
+    public func safeAreaPadding(_ edges: Edge.Set = .all, _ length: CGFloat? = nil) -> some View { _safeAreaContent.padding(edges, length)._safeAreaContainer }
+    public func safeAreaPadding(_ length: CGFloat) -> some View { safeAreaPadding(.all, length) }
+    public func safeAreaPadding(_ insets: EdgeInsets) -> some View { _safeAreaContent.padding(insets)._safeAreaContainer }
+
+    // Only hosts with safe areas need the view to know them: elsewhere its type stays what it was.
+    #if os(iOS)
+    private var _safeAreaContent: some View { modifier(_SafeAreaContent()) }
+    fileprivate var _safeAreaContainer: some View { modifier(_SafeAreaContainer()) }
+    #else
+    private var _safeAreaContent: Self { self }
+    fileprivate var _safeAreaContainer: Self { self }
+    #endif
 
     /// Masks with a shape (alpha masks of arbitrary views need compositing support and are ignored).
     public func mask<M: View>(alignment: Alignment = .center, @ViewBuilder _ mask: () -> M) -> some View {
@@ -387,10 +397,10 @@ extension View {
     public func blur(radius: CGFloat, opaque: Bool = false) -> some View { self }
     public func contentTransition(_ transition: ContentTransition) -> some View { environment(\.contentTransition, transition) }
     public func monospaced(_ isActive: Bool = true) -> some View {
-        transformEnvironment(\.font) { font in if isActive { font = (font ?? .body).monospaced() } }
+        transformEnvironment(\._fontOverrides) { $0.design = isActive ? .monospaced : nil }
     }
     public func monospacedDigit() -> some View {
-        transformEnvironment(\.font) { font in font = (font ?? .body).monospacedDigit() }
+        transformEnvironment(\._fontOverrides) { $0.monospacedDigits = true }
     }
 }
 

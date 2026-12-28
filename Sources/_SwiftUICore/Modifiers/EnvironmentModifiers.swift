@@ -93,6 +93,41 @@ struct _EnvironmentObjectModifier<Object: AnyObject>: ViewModifier, EnvironmentM
     }
 }
 
+/// What `fontWeight(_:)`, `bold()`, `italic()` and the like ask for. Beside the environment's font, not in it: they hold
+/// whatever font a view closer to the text sets.
+struct _FontOverrides: Equatable, Sendable {
+    var weight: Font.Weight?
+    var isItalic = false
+    var design: Font.Design?
+    var width: Font.Width?
+    var monospacedDigits = false
+
+    func applied(to font: Font) -> Font {
+        var font = font
+        if let weight { font = font.weight(weight) }
+        if isItalic { font = font.italic() }
+        if let design { font.design = design }
+        if let width { font = font.width(width) }
+        if monospacedDigits { font = font.monospacedDigit() }
+        return font
+    }
+
+    /// The font of text that names none.
+    func font(_ inherited: Font?) -> Font {
+        // A weight on the default font makes it an explicit `.body`, with that style's leading.
+        applied(to: inherited ?? (weight != nil || isItalic || width != nil || monospacedDigits ? .body : .defaultFont))
+    }
+}
+
+private struct FontOverridesKey: EnvironmentKey { static let defaultValue = _FontOverrides() }
+
+extension EnvironmentValues {
+    var _fontOverrides: _FontOverrides {
+        get { self[FontOverridesKey.self] }
+        set { self[FontOverridesKey.self] = newValue }
+    }
+}
+
 extension View {
     // Nonisolated as Apple's: views are built from nonisolated code too (a value type's helper).
     public nonisolated func environment<V>(_ keyPath: WritableKeyPath<EnvironmentValues, V>, _ value: V) -> some View {
@@ -118,15 +153,15 @@ extension View {
     }
 
     public func fontWeight(_ weight: Font.Weight?) -> some View {
-        transformEnvironment(\.font) { font in font = (font ?? .body).weight(weight ?? .regular) }
+        transformEnvironment(\._fontOverrides) { $0.weight = weight }
     }
 
     public func bold(_ isActive: Bool = true) -> some View {
-        transformEnvironment(\.font) { font in if isActive { font = (font ?? .body).bold() } }
+        transformEnvironment(\._fontOverrides) { $0.weight = isActive ? .bold : nil }
     }
 
     public func italic(_ isActive: Bool = true) -> some View {
-        transformEnvironment(\.font) { font in if isActive { font = (font ?? .body).italic() } }
+        transformEnvironment(\._fontOverrides) { $0.isItalic = isActive }
     }
 
     public func foregroundStyle<S: ShapeStyle>(_ style: S) -> some View {
@@ -256,8 +291,6 @@ extension View {
     }
     public func symbolRenderingMode(_ mode: SymbolRenderingMode?) -> some View { environment(\.symbolRenderingMode, mode) }
     public func symbolVariant(_ variant: SymbolVariants) -> some View { environment(\.symbolVariants, variant) }
-    public func ignoresSafeArea(_ regions: SafeAreaRegions = .all, edges: Edge.Set = .all) -> some View { self }
-    public func edgesIgnoringSafeArea(_ edges: Edge.Set) -> some View { self }
     /// Android: hides the system's bars, which come back for a moment with a swipe from the edge.
     public func statusBarHidden(_ hidden: Bool = true) -> some View { _windowConfiguration { $0.isStatusBarHidden = hidden } }
     public func persistentSystemOverlays(_ visibility: Visibility) -> some View {

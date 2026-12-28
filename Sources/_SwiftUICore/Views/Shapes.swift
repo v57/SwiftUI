@@ -23,8 +23,7 @@ public struct Path: Equatable, Sendable {
     }
 
     public init(roundedRect rect: CGRect, cornerRadius: CGFloat, style: RoundedCornerStyle = .continuous) {
-        // Corners are circular whatever the style (like RoundedRectangle here).
-        addRoundedRect(in: rect, cornerSize: CGSize(width: cornerRadius, height: cornerRadius))
+        addRoundedRect(in: rect, cornerSize: CGSize(width: cornerRadius, height: cornerRadius), style: style)
     }
 
     public init(ellipseIn rect: CGRect) {
@@ -60,8 +59,57 @@ public struct Path: Equatable, Sendable {
     }
 
     public mutating func addRoundedRect(in rect: CGRect, cornerSize: CGSize, style: RoundedCornerStyle, transform: CGAffineTransform = .identity) {
+        // Elsewhere corners are circular whatever the style.
+        #if os(iOS)
+        if style == .continuous, cornerSize.width == cornerSize.height, cornerSize.width > 0, rect.width > 0, rect.height > 0 {
+            let radius = min(cornerSize.width, rect.width / 2, rect.height / 2)
+            return addContinuousRect(in: rect, radii: RectangleCornerRadii(topLeading: radius, bottomLeading: radius, bottomTrailing: radius, topTrailing: radius))
+        }
+        #endif
         addRoundedRect(in: rect, cornerSize: cornerSize)
     }
+
+    #if os(iOS)
+    /// Corners as the system's continuous ones: each starts 1.53 radii from the corner and bends in slowly. Where a side
+    /// is too short for that, its ends go over to the circle's, so a capsule's are round.
+    mutating func addContinuousRect(in rect: CGRect, radii: RectangleCornerRadii) {
+        let reach: CGFloat = 1.52866483
+        /// How far from circular (0) to continuous (1) the end of a side `length` long is.
+        func smoothness(_ length: CGFloat, _ radius: CGFloat, _ other: CGFloat) -> CGFloat {
+            let total = radius + other
+            guard total > 0 else { return 1 }
+            return min(1, max(0, (length / total - 1) / (reach - 1)))
+        }
+        func mix(_ circular: CGFloat, _ continuous: CGFloat, _ t: CGFloat) -> CGFloat { circular + (continuous - circular) * t }
+        /// A corner at `corner`: `from` and `to` are the unit vectors along the sides it joins, away from it.
+        func add(_ corner: CGPoint, _ from: CGVector, _ to: CGVector, _ radius: CGFloat, _ first: CGFloat, _ second: CGFloat, starts: Bool = false) {
+            func point(_ along: CGFloat, _ across: CGFloat) -> CGPoint {
+                CGPoint(x: corner.x + (from.dx * along + to.dx * across) * radius, y: corner.y + (from.dy * along + to.dy * across) * radius)
+            }
+            guard radius > 0 else { return starts ? move(to: corner) : addLine(to: corner) }
+            let start = point(mix(1, reach, first), 0)
+            if starts { move(to: start) } else { addLine(to: start) }
+            addCurve(to: point(mix(0.6319, 0.63149399, first), mix(0.0702, 0.07491100, first)),
+                     control1: point(mix(0.8741, 1.08849323, first), 0),
+                     control2: point(mix(0.7490, 0.86840689, first), mix(0.0239, 0, first)))
+            addCurve(to: point(mix(0.0702, 0.07491100, second), mix(0.6319, 0.63149399, second)),
+                     control1: point(mix(0.3752, 0.37282392, first), mix(0.1718, 0.16905899, first)),
+                     control2: point(mix(0.1718, 0.16905899, second), mix(0.3752, 0.37282392, second)))
+            addCurve(to: point(0, mix(1, reach, second)),
+                     control1: point(mix(0.0239, 0, second), mix(0.7490, 0.86840689, second)),
+                     control2: point(0, mix(0.8741, 1.08849323, second)))
+        }
+        let left = CGVector(dx: -1, dy: 0), right = CGVector(dx: 1, dy: 0), up = CGVector(dx: 0, dy: -1), down = CGVector(dx: 0, dy: 1)
+        let r = radii
+        let top = smoothness(rect.width, r.topLeading, r.topTrailing), bottom = smoothness(rect.width, r.bottomLeading, r.bottomTrailing)
+        let leading = smoothness(rect.height, r.topLeading, r.bottomLeading), trailing = smoothness(rect.height, r.topTrailing, r.bottomTrailing)
+        add(CGPoint(x: rect.maxX, y: rect.minY), left, down, r.topTrailing, top, trailing, starts: true)
+        add(CGPoint(x: rect.maxX, y: rect.maxY), up, left, r.bottomTrailing, trailing, bottom)
+        add(CGPoint(x: rect.minX, y: rect.maxY), right, up, r.bottomLeading, bottom, leading)
+        add(CGPoint(x: rect.minX, y: rect.minY), down, right, r.topLeading, leading, top)
+        closeSubpath()
+    }
+    #endif
 
     public mutating func addRoundedRect(in rect: CGRect, cornerSize: CGSize) {
         var rx = min(cornerSize.width, rect.width / 2)
@@ -309,7 +357,7 @@ public struct _InsetShape<Base: Shape>: InsettableShape {
     let inset: CGFloat
     public func path(in rect: CGRect) -> Path {
         if let rounded = base as? RoundedRectangle {
-            return RoundedRectangle(cornerSize: CGSize(width: max(0, rounded.cornerSize.width - inset), height: max(0, rounded.cornerSize.height - inset))).path(in: rect.insetBy(dx: inset, dy: inset))
+            return RoundedRectangle(cornerSize: CGSize(width: max(0, rounded.cornerSize.width - inset), height: max(0, rounded.cornerSize.height - inset)), style: rounded.style).path(in: rect.insetBy(dx: inset, dy: inset))
         }
         return base.path(in: rect.insetBy(dx: inset, dy: inset))
     }
@@ -450,7 +498,7 @@ public struct RoundedRectangle: InsettableShape {
     }
     public func path(in rect: CGRect) -> Path {
         var path = Path()
-        path.addRoundedRect(in: rect, cornerSize: cornerSize)
+        path.addRoundedRect(in: rect, cornerSize: cornerSize, style: style)
         return path
     }
     public var animatableData: AnimatablePair<CGFloat, CGFloat> {
@@ -462,12 +510,29 @@ public struct RoundedRectangle: InsettableShape {
 
 public struct UnevenRoundedRectangle: Shape {
     public var cornerRadii: RectangleCornerRadii
-    public init(cornerRadii: RectangleCornerRadii, style: RoundedCornerStyle = .continuous) { self.cornerRadii = cornerRadii }
+    public var style: RoundedCornerStyle
+    public init(cornerRadii: RectangleCornerRadii, style: RoundedCornerStyle = .continuous) {
+        self.cornerRadii = cornerRadii
+        self.style = style
+    }
     public init(topLeadingRadius: CGFloat = 0, bottomLeadingRadius: CGFloat = 0, bottomTrailingRadius: CGFloat = 0, topTrailingRadius: CGFloat = 0, style: RoundedCornerStyle = .continuous) {
         cornerRadii = RectangleCornerRadii(topLeading: topLeadingRadius, bottomLeading: bottomLeadingRadius, bottomTrailing: bottomTrailingRadius, topTrailing: topTrailingRadius)
+        self.style = style
     }
     public func path(in rect: CGRect) -> Path {
         let r = cornerRadii
+        #if os(iOS)
+        if style == .continuous, rect.width > 0, rect.height > 0 {
+            var path = Path()
+            // Radii that don't fit their side share it.
+            let sides = [(rect.width, r.topLeading + r.topTrailing), (rect.width, r.bottomLeading + r.bottomTrailing),
+                         (rect.height, r.topLeading + r.bottomLeading), (rect.height, r.topTrailing + r.bottomTrailing)]
+            let scale = sides.reduce(1) { min($0, $1.1 > 0 ? $1.0 / $1.1 : 1) }
+            path.addContinuousRect(in: rect, radii: RectangleCornerRadii(
+                topLeading: r.topLeading * scale, bottomLeading: r.bottomLeading * scale, bottomTrailing: r.bottomTrailing * scale, topTrailing: r.topTrailing * scale))
+            return path
+        }
+        #endif
         let k: CGFloat = 0.5523
         var path = Path()
         path.move(to: CGPoint(x: rect.minX + r.topLeading, y: rect.minY))

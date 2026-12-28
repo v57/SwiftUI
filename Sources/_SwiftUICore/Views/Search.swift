@@ -115,7 +115,7 @@ public struct TextSelection: Hashable, Sendable {
 
     public init(range: Range<String.Index>) { indices = .selection(range) }
     public init(insertionPoint: String.Index) { indices = .selection(insertionPoint..<insertionPoint) }
-    @available(macOS 15.0, *)
+    @available(macOS 15.0, iOS 18.0, *)
     public init(ranges: RangeSet<String.Index>) { indices = .multiSelection(Array(ranges.ranges)) }
 }
 

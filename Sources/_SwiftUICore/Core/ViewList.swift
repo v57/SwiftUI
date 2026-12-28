@@ -449,6 +449,7 @@ final class ViewListContainer {
         childInputs.subgraph = subgraph
         childInputs.depth += 1
         childInputs.stackAxis = childAxis
+        childInputs.isScrollTargetLayout = false
         childInputs.render = _RenderInputs(parent: itemGroup, origin: inputs.render.origin)
         var geometry: Attribute<ViewGeometry>?
         var space: ItemSpace?
@@ -473,7 +474,7 @@ final class ViewListContainer {
         }
         if let targets = inputs.scrollTargets, let key = id.lastExplicit {
             let spaceOrigin = inputs.spaceOrigin
-            targets.register(key) { [weak geometry, weak space] in
+            targets.register(key, inTargetLayout: inputs.isScrollTargetLayout) { [weak geometry, weak space] in
                 guard let frame = space?.frame ?? geometry?.peekValue?.frame else { return nil }
                 let origin = spaceOrigin?.peekValue ?? .zero
                 return frame.offsetBy(dx: origin.x, dy: origin.y)
@@ -501,6 +502,7 @@ final class ViewListContainer {
         // Global and named coordinate spaces see the item's origin as a translation.
         childInputs.coordinateSpaces = CoordinateSpaces(scrollTransform: origin, parent: childInputs.coordinateSpaces)
         let outer = childInputs.spaceOrigin
+        childInputs.safeArea = nil
         childInputs.spaceOrigin = Attribute<CGPoint>(subgraph, isEqual: { $0 == $1 }) {
             let base = outer?.value ?? .zero
             let point = origin.value

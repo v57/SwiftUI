@@ -78,6 +78,8 @@ public struct ResolvedToggle: Equatable, Sendable {
     /// A checkbox showing the mixed state (`Toggle(sources:isOn:)`).
     public var isMixed = false
     public var controlSize: ControlSize = .regular
+    /// A switch's color while on (`tint(_:)`, iOS); nil for the system's.
+    public var tint: Color.Resolved?
 }
 
 public struct ResolvedTextField: Equatable, Sendable {
@@ -110,6 +112,8 @@ public struct ResolvedTextField: Equatable, Sendable {
     public var keyboardType = 0
     /// `textInputAutocapitalization`: nil default, 0 never, 1 words, 2 sentences, 3 characters.
     public var autocapitalization: Int?
+    /// `submitLabel` (UIReturnKeyType raw value, 0 = default). Only UIKit's backend shows it.
+    public var returnKey = 0
     /// A `TextEditor(text:selection:)`: the backend reports selection changes (`setSelection`).
     public var tracksSelection = false
     /// The selection the binding holds, in UTF-16 offsets (nil: none set).
@@ -245,6 +249,9 @@ public struct RenderActions {
     public var pointer: (@MainActor (PointerEvent) -> Void)?
     /// Whether a tap alone does something in `pointer` (a drag or a pinch doesn't): what a screen reader can do too.
     public var pointerTakesTap = false
+    /// Whether `pointer` follows a moving finger (a drag, a pinch): a touch on a button or a tap target inside the view
+    /// goes over to it once it moves (UIKit).
+    public var pointerTakesDrag = false
     /// The button's `.keyboardShortcut` now; nil without one or while the button is disabled.
     public var keyboardShortcut: (@MainActor () -> KeyboardShortcut?)?
     /// Right click / long press (context menus).
@@ -280,6 +287,8 @@ public struct RenderActions {
     /// The backend's raw input over the view (`_onPlatformInput`; GTK: `GtkInputEvent`): every button, the wheel, and
     /// keys while it has focus. Returns whether the view took it.
     public var platformInput: (@MainActor (Any) -> Bool)?
+    /// Called once with the node's platform view when the backend has made it (UIKit: a gesture recognizer is added).
+    public var attached: (@MainActor (AnyObject) -> Void)?
     public init() {}
 }
 
@@ -388,6 +397,8 @@ public struct ControlMetrics: Hashable, Sendable {
 /// A rendering backend: creates/updates platform views for render nodes.
 @MainActor
 public protocol RenderBackend: PlatformServices {
+    /// Whether the host's window goes on past the root's space, under bars (`ViewGraph.setSafeArea`).
+    var tracksSafeArea: Bool { get }
     /// The view that hosts the root of the tree.
     var rootHandle: AnyObject { get }
     /// Creates a view for a platform node, configured with its current content, frame and actions.
@@ -432,6 +443,7 @@ public protocol RenderBackend: PlatformServices {
 }
 
 extension RenderBackend {
+    public var tracksSafeArea: Bool { false }
     public func replaceChildren(of view: AnyObject, node: RenderNode, range: Range<Int>, with children: [AnyObject], all: [AnyObject]) {
         setChildren(of: view, node: node, to: all)
     }

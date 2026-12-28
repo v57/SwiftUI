@@ -37,7 +37,7 @@ public struct TypesettingLanguage: Sendable {
 extension View {
     /// The width of the environment font (condensed / expanded faces).
     public func fontWidth(_ width: Font.Width?) -> some View {
-        transformEnvironment(\.font) { font in font = (font ?? .body).width(width ?? .standard) }
+        transformEnvironment(\._fontOverrides) { $0.width = width }
     }
 
     public func typesettingLanguage(_ language: TypesettingLanguage, isEnabled: Bool = true) -> some View { self }

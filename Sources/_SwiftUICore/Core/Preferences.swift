@@ -345,10 +345,11 @@ public struct _GeometryActionModifier<Value: Equatable>: ViewModifier {
         let host = inputs.host
         let geometry = inputs.geometry
         let spaces = inputs.coordinateSpaces
+        let safeArea = inputs.safeArea
         let source = modifier.attribute
         let previous = LastValue<Value>()
         let observer = Attribute<Value>(inputs.subgraph, isEqual: { $0 == $1 }) {
-            source.value.transform(GeometryProxy(geometry: geometry.value, spaces: spaces))
+            source.value.transform(GeometryProxy(geometry: geometry.value, spaces: spaces, safeArea: safeArea?.value))
         }
         observer.order = inputs.depth
         observer.onChange = { [weak source] value in

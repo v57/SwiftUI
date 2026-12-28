@@ -1,0 +1,454 @@
+#if os(iOS)
+import UIKit
+import _SwiftUICore
+
+/// The content of `.mask { … }`: its container's mask, never shown itself.
+final class MaskSourceNodeView: NodeView {
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? { nil }
+}
+
+/// A container with a display effect, and the touch target of gestures: tap targets, pointer handlers, press states,
+/// menus, drags and drops.
+final class EffectNodeView: NodeView {
+    private var isTapTarget = false
+    private var filter: ColorFilter?
+    private lazy var clipLayer = CAShapeLayer()
+    /// `contentShape`: the area that takes touches
+    private var hitShape: CGPath?
+    private var isFocusable = false
+    private var wantsFocus = false
+
+    private var actions: RenderActions? { node?.actions }
+    private var takesPointer: Bool { isTapTarget || actions?.pointer != nil || actions?.pressed != nil || actions?.primary != nil }
+
+    override func apply(_ content: RenderContent, backend: UIKitBackend) {
+        guard case .effect(let effect) = content else {
+            updateInteractions()
+            return
+        }
+        var alpha: CGFloat = 1, geometry = EffectGeometry.identity, filter: ColorFilter?, shadow: ResolvedShadow?
+        var clip: CGPath?, blend: BlendMode = .normal, focusable = false
+        isTapTarget = false
+        hitShape = nil
+        switch effect {
+        case .opacity(let value): alpha = CGFloat(value)
+        case .clip(let path): clip = path.cgPath
+        case .tapTarget: isTapTarget = true
+        case .mask, .maskSource, .group, .pointer: break
+        case let .transform(offset, scale, rotation, anchor):
+            geometry = .anchored(offset: offset, scale: scale, rotationDegrees: rotation, anchor: anchor)
+        case .projection(let matrix): geometry = .projection(matrix)
+        case .shadow(let value): shadow = value
+        case let .focusable(wants, _):
+            focusable = true
+            updateFocus(wants)
+        case .colorFilter(let value): filter = value
+        case .blendMode(let mode): blend = mode
+        case .contentShape(let path): hitShape = path.cgPath
+        }
+        baseAlpha = alpha
+        effectGeometry = geometry
+        isFocusable = focusable
+        applyClip(clip)
+        layer.shadowOpacity = shadow == nil ? 0 : 1
+        if let shadow {
+            layer.shadowColor = UIColor(colorFilter?.apply(shadow.color) ?? shadow.color).cgColor
+            layer.shadowRadius = shadow.radius
+            layer.shadowOffset = shadow.offset
+        }
+        let compositing = Self.compositingFilter(blend)
+        if (layer.compositingFilter as? String) != compositing { layer.compositingFilter = compositing }
+        if filter != self.filter {
+            self.filter = filter
+            Self.usesColorFilters = true
+            passColorFilterOn()
+        }
+        if case .effect(.mask) = content {} else if mask != nil { mask = nil }
+        updateInteractions()
+    }
+
+    private func applyClip(_ path: CGPath?) {
+        guard let path else {
+            if clipsToBounds { clipsToBounds = false }
+            if layer.mask != nil, mask == nil { layer.mask = nil }
+            return
+        }
+        // A plain rectangle needs no mask, which would be drawn off screen on every frame.
+        var rect = CGRect.zero
+        if path.isRect(&rect), rect.equalTo(bounds) {
+            clipsToBounds = true
+            layer.mask = nil
+        } else {
+            clipsToBounds = false
+            clipLayer.path = path
+            if layer.mask !== clipLayer { layer.mask = clipLayer }
+        }
+    }
+
+    override var childColorFilter: ColorFilterChain? {
+        guard let filter else { return colorFilter }
+        return ColorFilterChain(filters: [filter] + (colorFilter?.filters ?? []))
+    }
+
+    private static func compositingFilter(_ mode: BlendMode) -> String? {
+        switch mode {
+        case .normal: nil
+        case .multiply: "multiplyBlendMode"
+        case .screen: "screenBlendMode"
+        case .overlay: "overlayBlendMode"
+        case .darken: "darkenBlendMode"
+        case .lighten: "lightenBlendMode"
+        case .colorDodge: "colorDodgeBlendMode"
+        case .colorBurn: "colorBurnBlendMode"
+        case .softLight: "softLightBlendMode"
+        case .hardLight: "hardLightBlendMode"
+        case .difference: "differenceBlendMode"
+        case .exclusion: "exclusionBlendMode"
+        case .hue: "hueBlendMode"
+        case .saturation: "saturationBlendMode"
+        case .color: "colorBlendMode"
+        case .luminosity: "luminosityBlendMode"
+        case .sourceAtop: "sourceAtop"
+        case .destinationOver: "destOver"
+        case .destinationOut: "destOut"
+        case .plusDarker: "plusD"
+        case .plusLighter: "plusL"
+        }
+    }
+
+    // MARK: Focus
+
+    override var canBecomeFirstResponder: Bool { isFocusable }
+
+    override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+        if let node { firstAncestor(GraphHostingView.self)?.graph.setFocusedNode(node) }
+        actions?.focusChanged?(true)
+        return true
+    }
+
+    override func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
+        if isFocusable { actions?.focusChanged?(false) }
+        return true
+    }
+
+    private func updateFocus(_ wants: Bool) {
+        guard wants != wantsFocus else { return }
+        wantsFocus = wants
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.wantsFocus == wants, self.window != nil else { return }
+            if wants, !self.isFirstResponder { _ = self.becomeFirstResponder() } else if !wants, self.isFirstResponder { _ = self.resignFirstResponder() }
+        }
+    }
+
+    // MARK: Hit testing
+
+    /// Whether the content shape of this view, or of one directly inside, holds the point (nil: none has one).
+    private func contentShapeContains(_ point: CGPoint) -> Bool? {
+        if let hitShape { return hitShape.contains(point) }
+        var current: UIView = self
+        while current.subviews.count == 1, let child = current.subviews.first as? EffectNodeView {
+            if let shape = child.hitShape { return shape.contains(child.convert(point, from: self)) }
+            current = child
+        }
+        return nil
+    }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard canTakeTouches else { return nil }
+        let inside = contentShapeContains(point)
+        if inside == false { return nil }
+        if let hit = childHit(point, with: event) { return hit }
+        let takes = takesPointer || isFocusable || actions?.secondaryClick != nil || actions?.dragItem != nil || actions?.drop != nil
+        return takes && (inside ?? bounds.contains(point)) ? self : nil
+    }
+
+    // MARK: Touches
+
+    /// The first finger leads; when it lifts before the second, the touch goes on from where it was.
+    private var fingers: [UITouch] = []
+    var hasOneFinger: Bool { fingers.count == 1 && fingers[0].phase != .ended && fingers[0].phase != .cancelled }
+    private var lead = CGPoint.zero
+    private var touchStart = CGPoint.zero
+    private var pinch: Pinch?
+    private var isPressed = false
+
+    /// Two fingers since the second came down.
+    private struct Pinch {
+        let start: CGPoint
+        let spread: CGFloat
+        var angle: Double
+        var turned = 0.0
+
+        init(_ a: CGPoint, _ b: CGPoint) {
+            start = CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
+            spread = max(1, hypot(b.x - a.x, b.y - a.y))
+            angle = Self.angle(a, b)
+        }
+
+        private static func angle(_ a: CGPoint, _ b: CGPoint) -> Double { atan2(b.y - a.y, b.x - a.x) * 180 / .pi }
+
+        mutating func read(_ a: CGPoint, _ b: CGPoint) -> PointerEvent.Pinch {
+            let now = Self.angle(a, b)
+            // The short way round, added up, so more than half a turn counts on.
+            turned += (now - angle + 540).truncatingRemainder(dividingBy: 360) - 180
+            angle = now
+            return .init(magnification: hypot(b.x - a.x, b.y - a.y) / spread, degrees: turned, startLocation: start)
+        }
+    }
+
+    private func location(_ touch: UITouch) -> CGPoint {
+        let point = touch.location(in: self)
+        return CGPoint(x: point.x + lead.x, y: point.y + lead.y)
+    }
+
+    private func send(_ phase: PointerEvent.Phase, _ touch: UITouch, pinch: PointerEvent.Pinch? = nil) {
+        actions?.pointer?(PointerEvent(phase: phase, location: location(touch), timestamp: touch.timestamp, pinch: pinch))
+    }
+
+    /// A finger that went down on a button or a tap target inside and then moved: this view's drag takes it over.
+    func adopt(_ touch: UITouch, from start: CGPoint) {
+        fingers = [touch]
+        lead = .zero
+        actions?.pointer?(PointerEvent(phase: .began, location: convert(start, from: nil), timestamp: touch.timestamp))
+        send(.moved, touch)
+    }
+
+    private func setPressed(_ pressed: Bool) {
+        guard pressed != isPressed else { return }
+        isPressed = pressed
+        actions?.pressed?(pressed)
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if isFocusable, !isFirstResponder { _ = becomeFirstResponder() }
+        guard takesPointer else { return super.touchesBegan(touches, with: event) }
+        for touch in touches where fingers.count < 2 {
+            fingers.append(touch)
+            if fingers.count == 1 {
+                lead = .zero
+                touchStart = touch.location(in: nil)
+                firstAncestor(GraphHostingView.self)?.pinchTarget = actions?.pointer == nil ? nil : self
+                setPressed(true)
+                send(.began, touch)
+            } else if actions?.pointer != nil {
+                pinch = Pinch(fingers[0].location(in: self), fingers[1].location(in: self))
+            }
+        }
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if let adopter { return adopter.touchesMoved(touches, with: event) }
+        guard let first = fingers.first else { return super.touchesMoved(touches, with: event) }
+        if actions?.pointerTakesDrag != true, handOver(first, from: touchStart) {
+            fingers = []
+            pinch = nil
+            send(.cancelled, first)
+            setPressed(false)
+            return
+        }
+        let read = fingers.count == 2 ? pinch?.read(fingers[0].location(in: self), fingers[1].location(in: self)) : nil
+        send(.moved, first, pinch: read)
+        setPressed(isInside(first))
+    }
+
+    /// A finger may leave the view a little and still press it, as UIKit's buttons.
+    private func isInside(_ touch: UITouch) -> Bool {
+        let slop: CGFloat = touch.type == .indirectPointer ? 0 : 40
+        return bounds.insetBy(dx: -slop, dy: -slop).contains(location(touch))
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if let adopter {
+            self.adopter = nil
+            return adopter.touchesEnded(touches, with: event)
+        }
+        guard !fingers.isEmpty else { return super.touchesEnded(touches, with: event) }
+        for touch in touches {
+            guard let index = fingers.firstIndex(of: touch) else { continue }
+            if fingers.count == 2 {
+                if index == 0 {
+                    let from = fingers[0].location(in: self), to = fingers[1].location(in: self)
+                    lead = CGPoint(x: lead.x + from.x - to.x, y: lead.y + from.y - to.y)
+                }
+                fingers.remove(at: index)
+                pinch = nil
+                // One finger again: this ends the pinch.
+                send(.moved, fingers[0])
+            } else {
+                let pressed = isInside(touch)
+                fingers = []
+                send(.ended, touch)
+                setPressed(false)
+                if pressed { actions?.primary?() }
+            }
+        }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if let adopter {
+            self.adopter = nil
+            return adopter.touchesCancelled(touches, with: event)
+        }
+        guard let first = fingers.first else { return super.touchesCancelled(touches, with: event) }
+        guard touches.contains(first) || fingers.count == 1 else { return }
+        fingers = []
+        pinch = nil
+        send(.cancelled, first)
+        setPressed(false)
+    }
+
+    /// Does what a tap in the middle does.
+    override func activate() -> Bool {
+        guard let actions else { return false }
+        if let primary = actions.primary {
+            primary()
+            return true
+        }
+        guard actions.pointerTakesTap, let pointer = actions.pointer else { return false }
+        let point = CGPoint(x: bounds.midX, y: bounds.midY), time = CACurrentMediaTime()
+        actions.pressed?(true)
+        pointer(PointerEvent(phase: .began, location: point, timestamp: time))
+        pointer(PointerEvent(phase: .ended, location: point, timestamp: time + 0.05))
+        actions.pressed?(false)
+        return true
+    }
+
+    override func setDefaultAccessibility() {
+        let taps = actions?.primary != nil || actions?.pointerTakesTap == true
+        // A tap target around other elements leaves them to be found.
+        isAccessibilityElement = false
+        accessibilityTraits = taps ? .button : .none
+    }
+
+    // MARK: Menus, drags and drops
+
+    private var holdRecognizer: UILongPressGestureRecognizer?
+    private var clickRecognizer: UITapGestureRecognizer?
+    private var dragInteraction: UIDragInteraction?
+    private var dropInteraction: UIDropInteraction?
+    private var openedMenu = false
+
+    private func updateInteractions() {
+        isMultipleTouchEnabled = actions?.pointer != nil
+        let drags = actions?.dragItem != nil
+        if (actions?.secondaryClick != nil) != (holdRecognizer != nil) {
+            if let holdRecognizer, let clickRecognizer {
+                removeGestureRecognizer(holdRecognizer)
+                removeGestureRecognizer(clickRecognizer)
+                self.holdRecognizer = nil
+                self.clickRecognizer = nil
+            } else {
+                let hold = UILongPressGestureRecognizer(target: self, action: #selector(held))
+                hold.delegate = self
+                let click = UITapGestureRecognizer(target: self, action: #selector(secondaryClicked))
+                click.buttonMaskRequired = .secondary
+                click.allowedTouchTypes = [UITouch.TouchType.indirectPointer.rawValue as NSNumber]
+                addGestureRecognizer(hold)
+                addGestureRecognizer(click)
+                holdRecognizer = hold
+                clickRecognizer = click
+            }
+        }
+        // Where the view drags too, holding on opens the menu and moving drags.
+        holdRecognizer?.minimumPressDuration = drags ? 0.75 : 0.45
+        if drags != (dragInteraction != nil) {
+            if let dragInteraction {
+                removeInteraction(dragInteraction)
+                self.dragInteraction = nil
+            } else {
+                let interaction = UIDragInteraction(delegate: self)
+                interaction.isEnabled = true
+                addInteraction(interaction)
+                dragInteraction = interaction
+            }
+        }
+        if (actions?.drop != nil) != (dropInteraction != nil) {
+            if let dropInteraction {
+                removeInteraction(dropInteraction)
+                self.dropInteraction = nil
+            } else {
+                let interaction = UIDropInteraction(delegate: self)
+                addInteraction(interaction)
+                dropInteraction = interaction
+            }
+        }
+    }
+
+    @objc private func held(_ recognizer: UILongPressGestureRecognizer) {
+        guard recognizer.state == .began, let open = actions?.secondaryClick else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        openedMenu = true
+        open(recognizer.location(in: self))
+    }
+
+    @objc private func secondaryClicked(_ recognizer: UITapGestureRecognizer) {
+        actions?.secondaryClick?(recognizer.location(in: self))
+    }
+}
+
+extension EffectNodeView: UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        // The drag's own hold runs beside the menu's.
+        recognizer === holdRecognizer && dragInteraction != nil && other.view === self
+    }
+}
+
+extension EffectNodeView: UIDragInteractionDelegate {
+    func dragInteraction(_ interaction: UIDragInteraction, itemsForBeginning session: any UIDragSession) -> [UIDragItem] {
+        guard let provider = actions?.dragItem?() as? NSItemProvider else { return [] }
+        return [UIDragItem(itemProvider: provider)]
+    }
+
+    func dragInteraction(_ interaction: UIDragInteraction, sessionWillBegin session: any UIDragSession) {
+        // Moving on from an open menu closes it.
+        if openedMenu { firstAncestor(GraphHostingView.self)?.dismissTopPresentation() }
+        openedMenu = false
+        DragSessions.update(.active)
+    }
+
+    func dragInteraction(_ interaction: UIDragInteraction, session: any UIDragSession, didEndWith operation: UIDropOperation) {
+        DragSessions.update(.ended(operation == .move ? .move : operation == .copy ? .copy : .cancel))
+    }
+
+    func dragInteraction(_ interaction: UIDragInteraction, sessionAllowsMoveOperation session: any UIDragSession) -> Bool { true }
+}
+
+extension EffectNodeView: UIDropInteractionDelegate {
+    func dropInteraction(_ interaction: UIDropInteraction, canHandle session: any UIDropSession) -> Bool {
+        guard let actions, actions.drop != nil else { return false }
+        return session.hasItemsConforming(toTypeIdentifiers: actions.dropTypes)
+    }
+
+    private func note(_ session: any UIDropSession) {
+        DragSessions.items = session.items.map(\.itemProvider)
+        DragSessions.location = session.location(in: self)
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, sessionDidEnter session: any UIDropSession) {
+        note(session)
+        actions?.dropTargeted?(true)
+        actions?.dropUpdated?(session.location(in: self))
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, sessionDidUpdate session: any UIDropSession) -> UIDropProposal {
+        note(session)
+        actions?.dropUpdated?(session.location(in: self))
+        return UIDropProposal(operation: session.localDragSession != nil && session.allowsMoveOperation ? .move : .copy)
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, sessionDidExit session: any UIDropSession) {
+        note(session)
+        actions?.dropTargeted?(false)
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, performDrop session: any UIDropSession) {
+        note(session)
+        actions?.dropTargeted?(false)
+        _ = actions?.drop?(session.items.map(\.itemProvider), session.location(in: self))
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, sessionDidEnd session: any UIDropSession) { DragSessions.items = [] }
+}
+#endif

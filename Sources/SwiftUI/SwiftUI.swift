@@ -19,6 +19,10 @@
 @_exported import AppKit
 @_exported import SwiftUIAppKit
 #endif
+#if os(iOS)
+@_exported import UIKit
+@_exported import SwiftUIUIKit
+#endif
 #if os(Android)
 @_exported import SwiftUIAndroid
 #endif
@@ -49,6 +53,8 @@ extension App {
         #else
         #if canImport(AppKit)
         AppKitAppRunner.install()
+        #elseif os(iOS)
+        UIKitAppRunner.install()
         #elseif os(Linux)
         GtkAppRunner.install()
         #endif

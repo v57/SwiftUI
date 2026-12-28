@@ -15,6 +15,9 @@ public final class ViewGraph: AttributeGraphDelegate {
     public private(set) var hoverTracker: HoverTracker!
     let rootSubgraph: Subgraph
     private let proposal: Attribute<ProposedViewSize>
+    /// Set for a backend that tracks its window's safe area.
+    private var safeAreaInsets: Attribute<SafeAreaInsets>?
+    private var barHeight: Attribute<CGFloat>?
     private let environment: Attribute<EnvironmentValues>
     private var rootOutputs: _ViewOutputs!
     private(set) var presentations: PresentationRegistry!
@@ -100,7 +103,7 @@ public final class ViewGraph: AttributeGraphDelegate {
         let geometry = Attribute<ViewGeometry>(rootSubgraph, isEqual: { $0 == $1 })
         geometry.label = "root geometry"
         rootGeometry = geometry
-        let inputs = _ViewInputs(
+        var inputs = _ViewInputs(
             host: self,
             subgraph: rootSubgraph,
             environment: self.environment,
@@ -111,8 +114,31 @@ public final class ViewGraph: AttributeGraphDelegate {
             stackAxis: nil,
             modifierContent: nil
         )
+        if backend.tracksSafeArea {
+            let proposal = self.proposal
+            let insets = Attribute<SafeAreaInsets>(rootSubgraph, value: SafeAreaInsets(), isEqual: { $0 == $1 })
+            safeAreaInsets = insets
+            inputs.safeArea = Attribute<SafeArea>(rootSubgraph, isEqual: { $0 == $1 }) {
+                SafeArea(rect: CGRect(origin: .zero, size: proposal.value.replacingUnspecifiedDimensions(by: .zero)), insets: insets.value)
+            }
+        }
         presentations = PresentationRegistry(subgraph: rootSubgraph)
-        rootOutputs = Root._makeView(view: _GraphValue(root), inputs: inputs.requesting(NavigationTitleKey.self).requesting(NavigationSubtitleKey.self).requesting(ToolbarItemsKey.self).requesting(NavigationChromeKey.self).requesting(WindowConfigurationKey.self))
+        var contentInputs = inputs
+        if backend.tracksSafeArea, let safeArea = inputs.safeArea {
+            // The app's own bar lies over the root only: presentations cover it. The root's views get a node of their
+            // own, for the bar to go between them and the presentations.
+            let bar = Attribute<CGFloat>(rootSubgraph, value: 0, isEqual: { $0 == $1 })
+            barHeight = bar
+            contentInputs.render = inputs.makePlatformNode(content: inputs.constant(.effect(.group)))
+            contentInputs.safeArea = Attribute<SafeArea>(rootSubgraph, isEqual: { $0 == $1 }) {
+                var area = safeArea.value
+                area.rect.origin.y += bar.value
+                area.rect.size.height = max(0, area.rect.height - bar.value)
+                area.insets.container.top += bar.value
+                return area
+            }
+        }
+        rootOutputs = Root._makeView(view: _GraphValue(root), inputs: contentInputs.requesting(NavigationTitleKey.self).requesting(NavigationSubtitleKey.self).requesting(ToolbarItemsKey.self).requesting(NavigationChromeKey.self).requesting(WindowConfigurationKey.self))
         let titleAttribute = rootOutputs.preferences.attribute(for: NavigationTitleKey.self, in: rootSubgraph)
         let titleObserver = Attribute<String?>(rootSubgraph, isEqual: { $0 == $1 }) { titleAttribute?.value?.plainString }
         titleObserver.onChange = { [unowned self] title in
@@ -161,13 +187,16 @@ public final class ViewGraph: AttributeGraphDelegate {
             let size = proposed.replacingUnspecifiedDimensions(by: rootLayoutForLayer.value.sizeThatFits(proposed))
             return ViewGeometry(origin: .zero, size: size, proposal: ProposedViewSize(size))
         }
+        let barHeight = self.barHeight
         geometry.setRule {
-            let proposed = proposal.value
+            var proposed = proposal.value
+            let bar = barHeight?.value ?? 0
+            if bar > 0 { proposed.height = proposed.height.map { max(0, $0 - bar) } }
             let size = layout.value.sizeThatFits(proposed)
             // Like NSHostingView, the root is centered in the space it was offered.
             let container = proposed.replacingUnspecifiedDimensions(by: size)
             return ViewGeometry(
-                origin: CGPoint(x: ((container.width - size.width) / 2).rounded(), y: ((container.height - size.height) / 2).rounded()),
+                origin: CGPoint(x: ((container.width - size.width) / 2).rounded(), y: bar + ((container.height - size.height) / 2).rounded()),
                 size: size,
                 proposal: proposed
             )
@@ -183,6 +212,17 @@ public final class ViewGraph: AttributeGraphDelegate {
 
     public func setProposedSize(_ size: ProposedViewSize) {
         proposal.setValue(size)
+    }
+
+    /// What lies around the space the host proposes (a backend that `tracksSafeArea`): views that ignore the safe area
+    /// go out there.
+    public func setSafeArea(_ insets: SafeAreaInsets) {
+        safeAreaInsets?.setValue(insets)
+    }
+
+    /// The height of the app's native bar at the top of the root (a navigation bar), under its presentations.
+    public func setBarHeight(_ height: CGFloat) {
+        barHeight?.setValue(height)
     }
 
     public func setEnvironment(_ transform: (inout EnvironmentValues) -> Void) {

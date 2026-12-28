@@ -253,6 +253,17 @@ extension Button where Label == _SwiftUICore.Label<Text, Image> {
     }
 }
 
+extension ButtonStyleKind {
+    /// iOS buttons have no bezel unless they ask for one.
+    fileprivate var onPlatform: ButtonStyleKind {
+        #if os(iOS)
+        self == .automatic ? .borderless : self
+        #else
+        self
+        #endif
+    }
+}
+
 /// The platform push button (bezel + label children).
 public struct _PlatformButton<Label: View>: View {
     let action: @MainActor () -> Void
@@ -264,7 +275,7 @@ public struct _PlatformButton<Label: View>: View {
     public static func _makeView(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs {
         let inputs = inputs.with(path: "Button")
         let environment = inputs.environment
-        let style = Attribute<ButtonStyleKind>(inputs.subgraph, isEqual: { $0 == $1 }) { environment.value.buttonStyle }
+        let style = Attribute<ButtonStyleKind>(inputs.subgraph, isEqual: { $0 == $1 }) { environment.value.buttonStyle.onPlatform }
         let content = makeObservedAttribute(inputs.subgraph, of: RenderContent.self, isEqual: { $0 == $1 }) {
             let env = environment.value
             let isDestructive = view.attribute.value.role == .destructive
@@ -298,7 +309,7 @@ public struct _PlatformButton<Label: View>: View {
         labelInputs.environment = Attribute<EnvironmentValues>(inputs.subgraph) {
             var env = environment.value
             let role = viewAttribute.value.role
-            switch env.buttonStyle {
+            switch env.buttonStyle.onPlatform {
             case .borderedProminent:
                 if env.appearsActive || env.tint != nil || role == .destructive { env.foregroundStyle = AnyShapeStyle(Color.white) }
             case .link: env.foregroundStyle = AnyShapeStyle(env.tint ?? .link)
@@ -530,6 +541,14 @@ extension View {
     }
 }
 
+@MainActor private func switchTint(_ environment: EnvironmentValues) -> Color.Resolved? {
+    #if os(iOS)
+    environment.tint?.resolve(in: environment)
+    #else
+    nil
+    #endif
+}
+
 public struct Toggle<Label: View>: View {
     let isOn: Binding<Bool>
     let label: Label
@@ -624,7 +643,7 @@ public struct _ToggleControl: View {
             let env = environment.value
             let style: ToggleStyleKind = env.toggleStyle == .switch ? .switch : .checkbox
             let control = view.attribute.value
-            return .toggle(ResolvedToggle(isOn: control.isOn.wrappedValue, style: style, isEnabled: env.isEnabled, isMixed: control.isMixed, controlSize: env.controlSize))
+            return .toggle(ResolvedToggle(isOn: control.isOn.wrappedValue, style: style, isEnabled: env.isEnabled, isMixed: control.isMixed, controlSize: env.controlSize, tint: switchTint(env)))
         }
         let viewAttribute = view.attribute
         var actions = RenderActions()
@@ -812,7 +831,7 @@ struct _TextInput: View {
             let field = view.attribute.value
             var resolved = ResolvedTextField(
                 text: field.text.wrappedValue, placeholder: field.prompt, isEnabled: env.isEnabled,
-                font: (env.font ?? .body).resolve(env.dynamicTypeSize), isSecure: field.kind == .secure, isMultiline: field.kind == .editor,
+                font: env._fontOverrides.applied(to: env.font ?? .body).resolve(env.dynamicTypeSize), isSecure: field.kind == .secure, isMultiline: field.kind == .editor,
                 style: field.kind == .editor ? (env.textEditorStyle == .plain ? .plain : .automatic) : env.textFieldStyle, wantsFocus: env.focusRequest?.isWanted(focus) ?? false,
                 color: ForegroundStyle()._resolveColor(in: env), wraps: field.kind == .verticalField,
                 isFindEnabled: !env.findDisabled, showsFindNavigator: env.findNavigatorPresented?.wrappedValue ?? false,
@@ -829,6 +848,10 @@ struct _TextInput: View {
             case .characters?: resolved.autocapitalization = 3
             case nil: break
             }
+            #elseif os(iOS)
+            resolved.keyboardType = env._keyboardType
+            resolved.autocapitalization = env._autocapitalization
+            resolved.returnKey = env._returnKey
             #endif
             if let styled = field.styledText {
                 resolved.foregroundRuns = foregroundRuns(of: styled.wrappedValue, in: env)
@@ -896,7 +919,7 @@ struct _TextInput: View {
         return _ViewOutputs(layout: inputs.makeLayoutAttribute {
             let env = environment.value
             var metrics = services.controlMetrics(.textField(env.textFieldStyle))
-            let font = (env.font ?? .body).resolve(env.dynamicTypeSize)
+            let font = env._fontOverrides.applied(to: env.font ?? .body).resolve(env.dynamicTypeSize)
             let black = Color.Resolved(red: 0, green: 0, blue: 0, opacity: 1)
             let line = ResolvedText(string: "X", font: font, color: black, lineLimit: 1, alignment: .leading, strikethrough: false, underline: false)
             let lineHeight = services.measureText(line, proposal: .unspecified).height

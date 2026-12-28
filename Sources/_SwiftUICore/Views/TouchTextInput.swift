@@ -3,6 +3,28 @@ import Foundation
 // iOS's text-input API (`keyboardType`, `textInputAutocapitalization`, `textContentType` with
 // UIKit's types), on non-Apple platforms with soft keyboards (Android). UIKit's types are
 // provided by name so unchanged iOS code compiles.
+#if os(iOS)
+struct KeyboardTypeKey: EnvironmentKey { static let defaultValue = 0 }
+struct AutocapitalizationKey: EnvironmentKey { static let defaultValue: Int? = nil }
+struct ReturnKeyKey: EnvironmentKey { static let defaultValue = 0 }
+
+extension EnvironmentValues {
+    /// UIKit's raw values (`ResolvedTextField`): SwiftUIUIKit has the modifiers with its types.
+    public var _keyboardType: Int {
+        get { self[KeyboardTypeKey.self] }
+        set { self[KeyboardTypeKey.self] = newValue }
+    }
+    public var _autocapitalization: Int? {
+        get { self[AutocapitalizationKey.self] }
+        set { self[AutocapitalizationKey.self] = newValue }
+    }
+    public var _returnKey: Int {
+        get { self[ReturnKeyKey.self] }
+        set { self[ReturnKeyKey.self] = newValue }
+    }
+}
+#endif
+
 #if !canImport(ObjectiveC)
 public enum UIKeyboardType: Int, Sendable {
     case `default`, asciiCapable, numbersAndPunctuation, URL, numberPad, phonePad, namePhonePad, emailAddress, decimalPad, twitter, webSearch, asciiCapableNumberPad

@@ -32,11 +32,21 @@ public struct PresentationAppearance: Equatable, @unchecked Sendable {
     public var isInteractiveDismissDisabled = false
     /// Presents a confirmation instead of dismissing interactively.
     public var dismissConfirmation: (@MainActor () -> Void)?
+    #if os(iOS)
+    var detents: Set<PresentationDetent> = []
+    var selectedDetent: Binding<PresentationDetent>?
+    var dragIndicator = Visibility.automatic
+    var isBackgroundInteractive = false
+    #endif
 
     public init() {}
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.cornerRadius == rhs.cornerRadius && lhs.sizing == rhs.sizing && lhs.isInteractiveDismissDisabled == rhs.isInteractiveDismissDisabled
+        #if os(iOS)
+        guard lhs.detents == rhs.detents, lhs.dragIndicator == rhs.dragIndicator, lhs.isBackgroundInteractive == rhs.isBackgroundInteractive,
+              lhs.selectedDetent?.wrappedValue == rhs.selectedDetent?.wrappedValue else { return false }
+        #endif
+        return lhs.cornerRadius == rhs.cornerRadius && lhs.sizing == rhs.sizing && lhs.isInteractiveDismissDisabled == rhs.isInteractiveDismissDisabled
             && (lhs.dismissConfirmation == nil) == (rhs.dismissConfirmation == nil)
             && GraphComparison.isIdentical(lhs.background, rhs.background)
     }
@@ -51,6 +61,12 @@ public struct PresentationAppearanceKey: PreferenceKey {
         if next.sizing != .automatic { value.sizing = next.sizing }
         value.isInteractiveDismissDisabled = value.isInteractiveDismissDisabled || next.isInteractiveDismissDisabled
         value.dismissConfirmation = next.dismissConfirmation ?? value.dismissConfirmation
+        #if os(iOS)
+        if !next.detents.isEmpty { value.detents = next.detents }
+        value.selectedDetent = next.selectedDetent ?? value.selectedDetent
+        if next.dragIndicator != .automatic { value.dragIndicator = next.dragIndicator }
+        value.isBackgroundInteractive = value.isBackgroundInteractive || next.isBackgroundInteractive
+        #endif
     }
 }
 
@@ -90,15 +106,22 @@ extension View {
     }
 
     // iOS sheet behaviors without a macOS counterpart (sheets are window-modal panels).
+    #if os(iOS)
+    public func presentationBackgroundInteraction(_ interaction: PresentationBackgroundInteraction) -> some View {
+        _presentationAppearance { $0.isBackgroundInteractive = interaction.isEnabled }
+    }
+    #else
     public func presentationBackgroundInteraction(_ interaction: PresentationBackgroundInteraction) -> some View { self }
+    #endif
     public func presentationCompactAdaptation(_ adaptation: PresentationAdaptation) -> some View { self }
     public func presentationCompactAdaptation(horizontal: PresentationAdaptation, vertical: PresentationAdaptation) -> some View { self }
     public func presentationContentInteraction(_ behavior: PresentationContentInteraction) -> some View { self }
 }
 
 public struct PresentationBackgroundInteraction: Sendable {
+    var isEnabled = false
     public static let automatic = PresentationBackgroundInteraction()
-    public static let enabled = PresentationBackgroundInteraction()
+    public static let enabled = PresentationBackgroundInteraction(isEnabled: true)
     public static let disabled = PresentationBackgroundInteraction()
     public static func enabled(upThrough detent: PresentationDetent) -> PresentationBackgroundInteraction { .enabled }
 }

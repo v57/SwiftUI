@@ -19,8 +19,10 @@ public struct ScrollView<Content: View>: View {
     public var body: Never { primitiveBody(Self.self) }
 
     public static func _makeView(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs {
-        let inputs = inputs.with(path: "ScrollView")
+        var inputs = inputs.with(path: "ScrollView")
         let axes = Attribute<Axis.Set>(inputs.subgraph, isEqual: { $0 == $1 }) { view.attribute.value.axes }
+        // On the safe area's edges it goes on under the bars, with its content's ends inside.
+        let under = inputs.extendingUnderSafeArea { axes.value }
         let geometry = inputs.geometry
         // Content lives in its own coordinate space (origin = top-left of the scrollable content).
         let contentGeometry = inputs.makeChildGeometry(label: "scroll content \(inputs.path)")
@@ -34,7 +36,7 @@ public struct ScrollView<Content: View>: View {
             let currentRequest = request.value
             let env = environment.value
             let configuration = env.scrollConfiguration
-            let margins = configuration.contentMargins
+            let margins = configuration.contentMargins.adding(under?.value)
             return .scrollView(ResolvedScrollView(
                 axes: axes.value,
                 contentSize: CGSize(width: placed.size.width + margins.trailing, height: placed.size.height + margins.bottom),
@@ -65,7 +67,7 @@ public struct ScrollView<Content: View>: View {
         actions.scrollPhase = { phase in
             let (observers, scrollGeometry) = AnyAttribute.withoutDependencies {
                 (environment.value.scrollPhaseObservers,
-                 ScrollGeometry(contentOffset: offset.value, contentSize: contentGeometry.value.size, contentInsets: environment.value.scrollConfiguration.contentMargins, containerSize: geometry.value.size))
+                 ScrollGeometry(contentOffset: offset.value, contentSize: contentGeometry.value.size, contentInsets: environment.value.scrollConfiguration.contentMargins, containerSize: geometry.value.size).inside(under?.value))
             }
             for observer in observers where observer.phase != phase {
                 let old = observer.phase
@@ -79,7 +81,8 @@ public struct ScrollView<Content: View>: View {
                 let viewport = geometry.value.size
                 let contentSize = contentGeometry.value.size
                 let scrollAxes = axes.value
-                let maxOffset = CGPoint(x: max(0, contentSize.width - viewport.width), y: max(0, contentSize.height - viewport.height))
+                let bars = under?.value ?? EdgeInsets()
+                let maxOffset = CGPoint(x: max(0, contentSize.width + bars.horizontal - viewport.width), y: max(0, contentSize.height + bars.vertical - viewport.height))
                 switch environment.value.scrollConfiguration.targetBehavior {
                 case .none:
                     return nil
@@ -93,7 +96,7 @@ public struct ScrollView<Content: View>: View {
                     // The target whose leading edge is nearest to the resting offset.
                     guard let targets = targetsRef.targets else { return nil }
                     let vertical = scrollAxes.contains(.vertical)
-                    let edges = targets.allIDs.compactMap { targets.frame(for: $0) }.map { vertical ? $0.minY : $0.minX }
+                    let edges = targets.positionIDs.compactMap { targets.frame(for: $0) }.map { vertical ? $0.minY - bars.top : $0.minX - bars.leading }
                     let current = vertical ? point.y : point.x
                     guard let nearest = edges.min(by: { abs($0 - current) < abs($1 - current) }) else { return nil }
                     return vertical ? CGPoint(x: point.x, y: min(max(0, nearest), maxOffset.y)) : CGPoint(x: min(max(0, nearest), maxOffset.x), y: point.y)
@@ -119,14 +122,19 @@ public struct ScrollView<Content: View>: View {
         let targets = ScrollTargets(axes: AnyAttribute.withoutDependencies { axes.value })
         contentInputs.scrollTargets = targets
         contentInputs.spaceOrigin = nil
+        contentInputs.safeArea = nil
         targets.scroll = { target, anchor in
             AnyAttribute.withoutDependencies {
-                let viewport = geometry.value.size
+                let bars = under?.value ?? EdgeInsets()
+                var viewport = geometry.value.size
+                viewport.width -= bars.horizontal
+                viewport.height -= bars.vertical
                 let contentSize = contentGeometry.value.size
                 let unit = anchor ?? .top
+                // Between the bars: the content starts `bars.top` down in its own space.
                 var point = CGPoint(
-                    x: target.minX - (viewport.width - target.width) * unit.x,
-                    y: target.minY - (viewport.height - target.height) * unit.y
+                    x: target.minX - bars.leading - (viewport.width - target.width) * unit.x,
+                    y: target.minY - bars.top - (viewport.height - target.height) * unit.y
                 )
                 point.x = max(0, min(point.x, max(0, contentSize.width - viewport.width)))
                 point.y = max(0, min(point.y, max(0, contentSize.height - viewport.height)))
@@ -150,7 +158,7 @@ public struct ScrollView<Content: View>: View {
         contentGeometry.setRule {
             let viewport = geometry.value.size
             let scrollAxes = axes.value
-            let margins = environment.value.scrollConfiguration.contentMargins
+            let margins = environment.value.scrollConfiguration.contentMargins.adding(under?.value)
             let proposal = ProposedViewSize(
                 width: scrollAxes.contains(.horizontal) ? nil : max(0, viewport.width - margins.horizontal),
                 height: scrollAxes.contains(.vertical) ? nil : max(0, viewport.height - margins.vertical)
@@ -167,7 +175,7 @@ public struct ScrollView<Content: View>: View {
         }
         // onScrollGeometryChange: observers get the live geometry after each update.
         let geometryReporter = Attribute<ScrollGeometry>(inputs.subgraph, isEqual: { $0 == $1 }) {
-            ScrollGeometry(contentOffset: offset.value, contentSize: contentGeometry.value.size, contentInsets: EdgeInsets(), containerSize: geometry.value.size)
+            ScrollGeometry(contentOffset: offset.value, contentSize: contentGeometry.value.size, contentInsets: EdgeInsets(), containerSize: geometry.value.size).inside(under?.value)
         }
         geometryReporter.onChange = { [weak targets] scrollGeometry in
             let (observers, visibilityObservers) = AnyAttribute.withoutDependencies {
@@ -178,8 +186,10 @@ public struct ScrollView<Content: View>: View {
             }
             if !visibilityObservers.isEmpty, let targets {
                 host.enqueueAfterUpdate {
-                    let viewport = scrollGeometry.visibleRect
-                    let frames = targets.allIDs.compactMap { id in targets.frame(for: id).map { (id, $0) } }
+                    // In the content's own space, where it starts below the bars
+                    let bars = scrollGeometry.contentInsets
+                    let viewport = scrollGeometry.visibleRect.offsetBy(dx: bars.leading, dy: bars.top)
+                    let frames = targets.positionIDs.compactMap { id in targets.frame(for: id).map { (id, $0) } }
                         .sorted { ($0.1.minY, $0.1.minX) < ($1.1.minY, $1.1.minX) }
                     for observer in visibilityObservers {
                         let visible = frames.filter { visibleFraction(of: $0.1, in: viewport) >= observer.threshold }.map(\.0)
@@ -241,13 +251,15 @@ public struct GeometryProxy {
     let geometry: ViewGeometry
     var spaces: CoordinateSpaces?
 
-    init(geometry: ViewGeometry, spaces: CoordinateSpaces? = nil) {
+    init(geometry: ViewGeometry, spaces: CoordinateSpaces? = nil, safeArea: SafeArea? = nil) {
         self.geometry = geometry
         self.spaces = spaces
+        if let safeArea { safeAreaInsets = safeArea.touching(geometry.frame, safeArea.insets.all) }
     }
 
     public var size: CGSize { geometry.size }
-    public var safeAreaInsets: EdgeInsets { EdgeInsets() }
+    /// How much of the window's bars and keyboard lie past the view's edges.
+    public private(set) var safeAreaInsets = EdgeInsets()
 
     /// The bounds of a named coordinate space (`.scrollView`: the scroll view's visible region) in
     /// this view's local coordinates; nil when no such space encloses the view.
@@ -290,7 +302,7 @@ public struct GeometryProxy {
 }
 
 extension GeometryProxy: Equatable {
-    public static func == (lhs: GeometryProxy, rhs: GeometryProxy) -> Bool { lhs.geometry == rhs.geometry }
+    public static func == (lhs: GeometryProxy, rhs: GeometryProxy) -> Bool { lhs.geometry == rhs.geometry && lhs.safeAreaInsets == rhs.safeAreaInsets }
 }
 
 public enum CoordinateSpace: Hashable, @unchecked Sendable {
@@ -352,6 +364,7 @@ public struct GeometryReader<Content: View>: View {
         let inputs = inputs.with(path: "GeometryReader")
         let geometry = inputs.geometry
         let spaces = inputs.coordinateSpaces
+        let safeArea = inputs.safeArea
         // The content can be evaluated while the view graph is still being built (a descendant
         // reading static information, such as a scroll view's axes or environment), before the parent
         // has bound this reader's geometry: placing it then would build the parent's layout from the
@@ -360,7 +373,7 @@ public struct GeometryReader<Content: View>: View {
         let building = GeometryReaderBuildState()
         let proxy = Attribute<GeometryProxy>(inputs.subgraph, isEqual: { $0 == $1 }) {
             let placed = building.isBuilding ? nil : geometry.valueIfPresent
-            return GeometryProxy(geometry: placed ?? ViewGeometry(origin: .zero, size: .zero, proposal: .unspecified), spaces: spaces)
+            return GeometryProxy(geometry: placed ?? ViewGeometry(origin: .zero, size: .zero, proposal: .unspecified), spaces: spaces, safeArea: placed == nil ? nil : safeArea?.value)
         }
         let contentView = Attribute<Content>(inputs.subgraph)
         contentView.setRule { [unowned contentView] in

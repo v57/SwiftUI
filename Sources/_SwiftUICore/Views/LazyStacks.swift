@@ -21,23 +21,42 @@ final class ScrollTargets {
 
     init(axes: Axis.Set) { self.axes = axes }
 
-    func register(_ id: AnyHashable, frame: @escaping () -> CGRect?) { frames[id] = frame }
-    func unregister(_ id: AnyHashable) { frames[id] = nil }
+    /// The ids of the children of a `scrollTargetLayout()`, as far as there is one.
+    private var layoutFrames: [AnyHashable: () -> CGRect?] = [:]
+    private var layoutEnumerators: Set<ObjectIdentifier> = []
+
+    func register(_ id: AnyHashable, inTargetLayout: Bool = false, frame: @escaping () -> CGRect?) {
+        // A child of the target layout keeps its id from a view inside it with the same one.
+        if inTargetLayout { layoutFrames[id] = frame }
+        frames[id] = frame
+    }
+    func unregister(_ id: AnyHashable) {
+        frames[id] = nil
+        layoutFrames[id] = nil
+    }
     private var enumerators: [ObjectIdentifier: () -> [AnyHashable]] = [:]
-    func addResolver(_ owner: AnyObject, enumerate: @escaping () -> [AnyHashable] = { [] }, _ resolve: @escaping (AnyHashable) -> CGRect?) {
+    func addResolver(_ owner: AnyObject, inTargetLayout: Bool = false, enumerate: @escaping () -> [AnyHashable] = { [] }, _ resolve: @escaping (AnyHashable) -> CGRect?) {
         resolvers[ObjectIdentifier(owner)] = resolve
         enumerators[ObjectIdentifier(owner)] = enumerate
+        if inTargetLayout { layoutEnumerators.insert(ObjectIdentifier(owner)) }
     }
     func removeResolver(_ owner: AnyObject) {
         resolvers[ObjectIdentifier(owner)] = nil
         enumerators[ObjectIdentifier(owner)] = nil
+        layoutEnumerators.remove(ObjectIdentifier(owner))
     }
 
     /// Identifiers of all registered targets (explicit ids of scroll content, including lazy rows).
-    var allIDs: [AnyHashable] { Array(frames.keys) + enumerators.values.flatMap { $0() } }
+    private var allIDs: [AnyHashable] { Array(frames.keys) + enumerators.values.flatMap { $0() } }
+
+    /// What a scroll position can name: the target layout's children, or every identified view without one.
+    var positionIDs: [AnyHashable] {
+        if layoutFrames.isEmpty, layoutEnumerators.isEmpty { return allIDs }
+        return Array(layoutFrames.keys) + layoutEnumerators.flatMap { enumerators[$0]?() ?? [] }
+    }
 
     func frame(for id: AnyHashable) -> CGRect? {
-        if let frame = frames[id]?() { return frame }
+        if let frame = (layoutFrames[id] ?? frames[id])?() { return frame }
         for resolve in resolvers.values {
             if let frame = resolve(id) { return frame }
         }
@@ -413,7 +432,7 @@ extension _ViewInputs {
         }
         if let targets = scrollTargets {
             let spaceOrigin = self.spaceOrigin
-            targets.addResolver(state, enumerate: { state.ids.compactMap(\.lastExplicit) }) { id in
+            targets.addResolver(state, inTargetLayout: isScrollTargetLayout, enumerate: { state.ids.compactMap(\.lastExplicit) }) { id in
                 guard let index = state.position(ofExplicit: id) else { return nil }
                 let space = spaceOrigin?.peekValue ?? .zero
                 let local = geometry.peekValue?.origin ?? .zero

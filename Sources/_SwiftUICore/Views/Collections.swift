@@ -140,7 +140,7 @@ extension EnvironmentValues {
     }
 }
 
-/// A list style's measured macOS metrics.
+/// A list style's measured macOS metrics (iOS: rows of a finger's height, 20 points from the edges).
 enum ResolvedListStyle: Equatable {
     /// The default style: inset rows with separators.
     case automatic
@@ -152,7 +152,13 @@ enum ResolvedListStyle: Equatable {
     var hasBackground: Bool { self != .sidebar && self != .sidebarColumn }
     var isSidebar: Bool { self == .sidebar || self == .sidebarColumn }
     /// Rows are at least this tall (content is centered).
-    var minRowHeight: CGFloat { isSidebar ? 28 : 24 }
+    var minRowHeight: CGFloat {
+        #if os(iOS)
+        44
+        #else
+        isSidebar ? 28 : 24
+        #endif
+    }
     /// Separators below rows and section headers (not in sidebars or striped lists).
     var showsSeparators: Bool { !isSidebar }
     /// Padding around the rows (inside the background / border).
@@ -166,11 +172,16 @@ enum ResolvedListStyle: Equatable {
     }
     /// Padding inside a row around its content.
     var rowInsets: EdgeInsets {
+        #if os(iOS)
+        let side: CGFloat = self == .plain || self == .bordered ? 20 : 10
+        return EdgeInsets(top: 11, leading: side, bottom: 11, trailing: side)
+        #else
         switch self {
         case .automatic, .inset, .bordered: EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
         case .plain: EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8)
         case .sidebar, .sidebarColumn: EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
         }
+        #endif
     }
 }
 
@@ -609,6 +620,18 @@ public struct List<SelectionValue: Hashable, Content: View>: View {
 
     @Environment(\.listStyleKind) private var styleKind
     @Environment(\.isSidebarColumn) private var isSidebarColumn
+    @Environment(\._showNextColumn) private var showNextColumn
+
+    /// In a column of a collapsed split view, choosing a row shows the next column, also the row that's selected already.
+    private var navigatingSelection: SelectionContext? {
+        guard let selection, let showNextColumn else { return selection }
+        return SelectionContext(
+            isSelected: selection.isSelected,
+            select: { tag in
+                selection.select(tag)
+                if tag != nil { showNextColumn() }
+            }, id: selection.id, current: selection.current, toggle: selection.toggle)
+    }
 
     private var style: ResolvedListStyle {
         switch styleKind {
@@ -636,7 +659,7 @@ public struct List<SelectionValue: Hashable, Content: View>: View {
     public var body: some View {
         let style = self.style
         let insets = style.contentInsets
-        let selection = self.selection
+        let selection = navigatingSelection
         let typeSelect = self.typeSelect
         // The first row/header carries the top inset (a leading section header is pinned there).
         // A sidebar list shows a pending `.sidebar` search field as its first row.

@@ -191,6 +191,8 @@ public struct _ViewInputs {
     var scrollViewport: Attribute<CGRect>?
     /// Scroll targets of the enclosing scroll view (`.id` views, lazy stacks) for ScrollViewReader.
     var scrollTargets: ScrollTargets?
+    /// Set by `scrollTargetLayout()` for the layout it is on: its own children are what the scroll view's position names.
+    var isScrollTargetLayout = false
     /// Where this view's geometry space starts in the enclosing scroll content (or root) space:
     /// nil there, the item's origin inside an item that starts its own space (see
     /// `ViewListContainer.isolatesItems`).
@@ -201,6 +203,10 @@ public struct _ViewInputs {
     var accessibility: AccessibilityAttachment?
     /// The nearest `simultaneousGesture` around this view: it hears the touches the views inside it take.
     var simultaneousGesture: _RenderNodeRef?
+    /// The window's safe area in this view's geometry space (nil: the host reports none, or in scroll content).
+    var safeArea: Attribute<SafeArea>?
+    /// The enclosing view whose edges a `safeAreaInset`'s bars lie along
+    var safeAreaContainer: Attribute<ViewGeometry>?
 
     var listInputs: _ViewListInputs {
         _ViewListInputs(host: host, subgraph: subgraph, environment: environment, depth: depth, path: path, modifierContent: modifierContent, animationScope: animationScope)

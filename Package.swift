@@ -8,6 +8,7 @@ import PackageDescription
 //   _SwiftUICore       the SwiftUI API surface + view graph + layout + render tree. Platform independent.
 //   SwiftUIHeadless   deterministic in-memory backend used by tests and parity runs.
 //   SwiftUIAppKit     macOS backend (NSView based).
+//   SwiftUIUIKit      iOS and iPadOS backend (UIView based).
 //   SwiftUI           umbrella module apps import; re-exports Core + the platform backend.
 //
 //   SwiftUIGtk        Linux backend (GTK 3: cairo/Pango drawing, native text entry).
@@ -37,7 +38,7 @@ func standIns(_ names: String...) -> [Target.Dependency] {
 
 let package = Package(
     name: "SwiftUI",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS(.v14), .iOS(.v17)],
     products: [
         .library(name: "SwiftUI", targets: ["SwiftUI"]),
         .library(name: "_SwiftUICore", targets: ["_SwiftUICore"]),
@@ -77,6 +78,11 @@ let package = Package(
             name: "SwiftUIAppKit", dependencies: ["_SwiftUICore"],
             swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")]
         ),
+        // iOS and iPadOS backend. MemberImportVisibility for the same reason: UIKit brings Apple's SwiftUICore along.
+        .target(
+            name: "SwiftUIUIKit", dependencies: ["_SwiftUICore"],
+            swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")]
+        ),
         // Android backend: Swift renderer + JNI glue; the Kotlin host lives in Android/.
         .target(
             name: "CSwiftUIAndroid",
@@ -99,6 +105,7 @@ let package = Package(
             dependencies: [
                 "_SwiftUICore",
                 .target(name: "SwiftUIAppKit", condition: .when(platforms: [.macOS])),
+                .target(name: "SwiftUIUIKit", condition: .when(platforms: [.iOS])),
                 .target(name: "SwiftUIAndroid", condition: .when(platforms: [.android])),
                 .target(name: "SwiftUIGtk", condition: .when(platforms: [.linux])),
                 .target(name: "SwiftUIWinUI", condition: .when(platforms: [.windows])),
@@ -189,7 +196,7 @@ if standIns {
 
 #if os(Linux)
 // Native Linux build (GTK backend): the other platforms' backends are left out.
-let excluded: Set<String> = ["SwiftUIAppKit", "CSwiftUIAndroid", "SwiftUIAndroid"]
+let excluded: Set<String> = ["SwiftUIAppKit", "SwiftUIUIKit", "CSwiftUIAndroid", "SwiftUIAndroid"]
 package.targets.removeAll { excluded.contains($0.name) }
 package.products.removeAll { excluded.contains($0.name) }
 for target in package.targets where target.name == "SwiftUI" {
@@ -225,7 +232,7 @@ package.targets += [.executableTarget(name: "GalleryGtk", dependencies: ["SwiftU
 package.products += [.executable(name: "GalleryGtk", targets: ["GalleryGtk"])]
 #elseif os(Windows)
 // Native Windows build (WinUI backend): executables and the other platforms' backends are left out.
-let excluded: Set<String> = ["ReferenceApp2", "Demo", "SwiftUIAppKit", "CSwiftUIAndroid", "SwiftUIAndroid",
+let excluded: Set<String> = ["ReferenceApp2", "Demo", "SwiftUIAppKit", "SwiftUIUIKit", "CSwiftUIAndroid", "SwiftUIAndroid",
                              "SwiftUIGtk"]
 package.targets.removeAll { excluded.contains($0.name) }
 package.products.removeAll { excluded.contains($0.name) }

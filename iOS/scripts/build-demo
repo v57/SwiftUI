@@ -1,0 +1,33 @@
+#!/bin/bash
+# build-demo <product> <SwiftPM scratch path>: builds one of the package's apps (Demo, ReferenceApp2) for the iOS
+# simulator, wraps it in an app bundle and prints the bundle's path.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+product=$1 scratch=$2
+swift build --scratch-path "$scratch" --triple arm64-apple-ios17.0-simulator --sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" --product "$product" >&2
+app="$scratch/ios/$product.app"
+rm -rf "$app"
+mkdir -p "$app"
+# SwiftPM stamps the deployment target as the SDK: iOS would run the app in an older screen size, zoomed.
+vtool -set-build-version iossim 17.0 "$(xcrun --sdk iphonesimulator --show-sdk-version)" -replace \
+  -output "$app/$product" "$scratch/out/Products/Debug-iphonesimulator/$product" 2>/dev/null
+chmod +x "$app/$product"
+cat > "$app/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>$product</string>
+<key>CFBundleIdentifier</key><string>dev.v57.swiftui.$product</string>
+<key>CFBundleName</key><string>$product</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>1.0</string>
+<key>MinimumOSVersion</key><string>17.0</string>
+<key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
+<key>UILaunchScreen</key><dict/>
+<key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><true/></dict>
+<key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
+</dict></plist>
+PLIST
+codesign --force --sign - "$app" >&2
+echo "$app"

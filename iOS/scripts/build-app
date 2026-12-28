@@ -1,0 +1,51 @@
+#!/bin/bash
+# build-app <workspace or project> <scheme> <SwiftPM scratch path> <derived data path> [xcodebuild arguments…]
+#
+# Builds an app's own Xcode project for the iOS simulator with this SwiftUI in place of Apple's, and prints the app's
+# path. Nothing in the project changes: a settings file puts this package's modules ahead of the SDK's and links them as
+# one library. SKIP_LIBRARY=1 takes the library as it was built last. `build-app --library "" <scratch> ""` builds only
+# the library: an app built before loads it at its next launch, as long as no public API changed.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/../.." && pwd)
+project=$1 scheme=$2 scratch=$3 derived=$4
+shift 4
+sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
+target=arm64-apple-ios17.0-simulator
+products="$scratch/out/Products/Debug-iphonesimulator"
+library="$scratch/ios/library"
+
+if [ -z "${SKIP_LIBRARY:-}" ]; then
+  swift build --package-path "$root" --scratch-path "$scratch" --triple $target --sdk "$sdk" --target SwiftUI >&2
+  mkdir -p "$library"
+  modules=(SwiftUI SwiftUIUIKit _SwiftUICore SwiftUIGraph SwiftUISwiftData)
+  objects=()
+  for module in "${modules[@]}"; do
+    rsync -a --delete "$products/$module.swiftmodule" "$library/"
+    objects+=("$products/$module.o")
+  done
+  # Absolute, so apps, their extensions and frameworks all load the one copy without bundling it.
+  xcrun --sdk iphonesimulator swiftc -emit-library -target $target -sdk "$sdk" -o "$library/libV57SwiftUI.dylib" "${objects[@]}" \
+    -Xlinker -install_name -Xlinker "$library/libV57SwiftUI.dylib" >&2
+fi
+
+[ "$project" = --library ] && exit 0
+
+settings="$library/v57.xcconfig"
+cat > "$settings" <<CONFIG
+OTHER_SWIFT_FLAGS[sdk=iphonesimulator*] = \$(inherited) -I $library -load-plugin-executable $scratch/out/Products/Debug/SwiftUIMacros#SwiftUIMacros -Xfrontend -disable-cross-import-overlays
+OTHER_LDFLAGS[sdk=iphonesimulator*] = \$(inherited) $library/libV57SwiftUI.dylib
+ENABLE_PREVIEWS = NO
+ENABLE_DEBUG_DYLIB = NO
+ARCHS[sdk=iphonesimulator*] = arm64
+CONFIG
+
+case "$project" in *.xcworkspace) kind=-workspace ;; *) kind=-project ;; esac
+log="$derived/v57-build.log"
+mkdir -p "$derived"
+if ! xcodebuild "$kind" "$project" -scheme "$scheme" -configuration Debug -destination "generic/platform=iOS Simulator" \
+  -derivedDataPath "$derived" -xcconfig "$settings" -skipMacroValidation -skipPackagePluginValidation "$@" build > "$log" 2>&1; then
+  grep -E "error:|ld: |Undefined symbol" "$log" | sort -u | head -"${LINES_MAX:-80}" >&2
+  echo "Build failed, log: $log" >&2
+  exit 1
+fi
+find "$derived/Build/Products/Debug-iphonesimulator" -maxdepth 1 -name '*.app'

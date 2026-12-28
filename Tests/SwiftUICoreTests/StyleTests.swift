@@ -46,6 +46,28 @@ struct PrefixedMenuStyle: MenuStyle {
 @MainActor
 @Suite(.serialized)
 struct StyleTests {
+    /// As in SwiftUI: `fontWeight`, `italic` and the like around a view hold whatever font is set inside.
+    @Test func fontModifiersOutliveAnInnerFont() {
+        let host = TestHost(VStack {
+            Text("a").font(.system(size: 20)).fontWeight(.medium)
+            VStack { Text("b") }.font(.system(size: 20)).fontWeight(.medium).italic()
+            VStack { Text("c").font(.system(size: 20)) }.bold()
+            Text("d").bold().font(.system(size: 20))
+            VStack { Text("e").fontWeight(.light) }.bold()
+            VStack { Text("f") }.fontWeight(nil).bold()
+        }, size: CGSize(width: 200, height: 300))
+        func font(_ text: String) -> Font.Resolved? {
+            guard case .text(let resolved) = host.view(withText: text)?.content else { return nil }
+            return resolved.font
+        }
+        #expect(font("a")?.weight == .medium && font("a")?.size == 20)
+        #expect(font("b")?.weight == .medium && font("b")?.italic == true && font("b")?.size == 20)
+        #expect(font("c")?.weight == .bold && font("c")?.size == 20)
+        #expect(font("d")?.weight == .bold && font("d")?.size == 20)
+        #expect(font("e")?.weight == .light)
+        #expect(font("f")?.weight == .regular)
+    }
+
     @Test func customMenuStyleWrapsNativeMenu() {
         let host = TestHost(Menu("Actions") { Button("A") {} }.menuStyle(PrefixedMenuStyle()))
         #expect(host.texts.first == ">")
