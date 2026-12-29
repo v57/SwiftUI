@@ -187,6 +187,40 @@ struct InteractionTests {
         #expect(host.graph.windowToolbar.items.isEmpty)
     }
 
+    /// A link to a view, not a value, works over an app's own path, which keeps only its values.
+    @Test func navigationStackPushesViewsOverItsPath() {
+        struct Screen: View {
+            @Bindable var model: InteractionModel
+            var body: some View {
+                NavigationStack(path: $model.path) {
+                    NavigationLink("Go to 7", value: 7)
+                        .navigationDestination(for: Int.self) { value in
+                            NavigationLink("More on \(value)") { NavigationLink("Then 8", value: 8) }
+                        }
+                }
+            }
+        }
+        let model = InteractionModel()
+        let host = TestHost(Screen(model: model))
+        host.tap("Go to 7")
+        host.tap("More on 7")
+        #expect(host.texts.contains("Then 8"))
+        #expect(model.path == [7])
+        host.tap("Then 8")
+        #expect(model.path == [7, 8])
+        #expect(host.texts.contains("More on 8"))
+        let back = { host.graph.windowToolbar.items.first { $0.placement == .navigation }?.button?.action(); host.flush() }
+        back()
+        #expect(model.path == [7])
+        #expect(host.texts.contains("Then 8"))
+        // Going back in the path takes the views over it along.
+        model.path = []
+        host.flush()
+        #expect(!host.texts.contains("Then 8"))
+        host.tap("Go to 7")
+        #expect(!host.texts.contains("Then 8"))
+    }
+
     @Test func navigationDestinationItemPushesAndClears() {
         struct Screen: View {
             @State var item: Int?

@@ -129,7 +129,35 @@ public struct NavigationStack<Root: View>: View {
         self.externalPath = Binding(get: { path.wrappedValue.elements }, set: { path.wrappedValue.elements = $0 })
     }
 
-    private var path: Binding<[AnyHashable]> { externalPath ?? $internalPath }
+    /// Screens pushed as views over the app's own path, which holds only its values.
+    private struct ViewLevel: Equatable {
+        /// How many of the path's values are under it
+        let depth: Int
+        let id: AnyHashable
+    }
+    @State private var viewLevels: [ViewLevel] = []
+
+    private var path: Binding<[AnyHashable]> {
+        guard let externalPath else { return $internalPath }
+        let viewLevels = $viewLevels
+        return Binding(get: {
+            let values = externalPath.wrappedValue
+            var all: [AnyHashable] = [], next = 0
+            for level in viewLevels.wrappedValue where level.depth <= values.count {
+                all += values[next..<level.depth]
+                next = level.depth
+                all.append(level.id)
+            }
+            return all + values[next...]
+        }, set: { all in
+            var values: [AnyHashable] = [], levels: [ViewLevel] = []
+            for element in all {
+                if element.base is _DirectDestinationID { levels.append(ViewLevel(depth: values.count, id: element)) } else { values.append(element) }
+            }
+            if levels != viewLevels.wrappedValue { viewLevels.wrappedValue = levels }
+            if values != externalPath.wrappedValue { externalPath.wrappedValue = values }
+        })
+    }
 
     public var body: some View {
         let path = self.path
@@ -172,6 +200,10 @@ public struct NavigationStack<Root: View>: View {
         .modifier(_NavigationBar())
         #endif
         .environment(\.navigationContext, context)
+        .onChange(of: externalPath?.wrappedValue.count) { _, count in
+            // The app went back under them.
+            if let count, viewLevels.contains(where: { $0.depth > count }) { viewLevels.removeAll { $0.depth > count } }
+        }
     }
 
     private func level(_ index: Int, content: AnyView, depth: Int) -> some View {
@@ -219,7 +251,7 @@ public struct NavigationLink<Label: View, Destination: View>: View {
                     label
                     Spacer(minLength: 0)
                     #if os(iOS)
-                    if listContext?.style.isSidebar == false { _RowChevron() }
+                    if listContext?.style.isSidebar == false { _RowChevron().padding(.leading, 8) }
                     #endif
                 }
                 .contentShape(Rectangle())
