@@ -354,7 +354,7 @@ extension VisualEffect {
 
 /// Renders computed visual effect values through opacity, transform, filter and blur platform effects.
 @MainActor
-func makeVisualEffect(values: Attribute<_VisualEffectValues>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
+func makeVisualEffect(values: Attribute<_VisualEffectValues>, kinds: _VisualEffectValues, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
     let geometry = inputs.geometry
     let opacity = Attribute<_OpacityEffect>(inputs.subgraph, isEqual: { $0 == $1 }) { _OpacityEffect(opacity: values.value.opacity) }
     let transform = Attribute<_TransformEffect>(inputs.subgraph, isEqual: { $0 == $1 }) {
@@ -364,10 +364,10 @@ func makeVisualEffect(values: Attribute<_VisualEffectValues>, inputs: _ViewInput
         return _TransformEffect(offset: CGSize(width: current.offset.width + correction.width, height: current.offset.height + correction.height),
                                 scale: current.scale, rotation: current.rotationDegrees)
     }
-    // An effect applies the same filters whatever the geometry: what it uses now is what gets a node.
-    let used = AnyAttribute.withoutDependencies { values.value }
+    // An effect applies the same filters whatever the geometry: those of `kinds` get a node. It is the effect's for no
+    // geometry in particular: a row made while its stack is measured can't ask where it is.
     var body = body
-    for (index, filter) in used.filters.enumerated() {
+    for (index, filter) in kinds.filters.enumerated() {
         let value = Attribute<_ColorFilterEffect>(inputs.subgraph, isEqual: { $0 == $1 }) {
             let filters = values.value.filters
             return _ColorFilterEffect(filter: filters.indices.contains(index) ? filters[index] : filter)
@@ -375,7 +375,7 @@ func makeVisualEffect(values: Attribute<_VisualEffectValues>, inputs: _ViewInput
         let content = body
         body = { _ColorFilterEffect._makeView(modifier: _GraphValue(value), inputs: $0, body: content) }
     }
-    if used.blurRadius != nil {
+    if kinds.blurRadius != nil {
         let blur = Attribute<_BlurEffect>(inputs.subgraph, isEqual: { $0 == $1 }) { _BlurEffect(radius: values.value.blurRadius ?? 0, isOpaque: values.value.isBlurOpaque) }
         let content = body
         body = { _BlurEffect._makeView(modifier: _GraphValue(blur), inputs: $0, body: content) }
@@ -398,7 +398,13 @@ public struct _VisualEffectModifier<Effect: VisualEffect>: ViewModifier {
             modifier.attribute.value.effect(EmptyVisualEffect(), GeometryProxy(geometry: placed, spaces: spaces))._apply(to: &values)
             return values
         }
-        return makeVisualEffect(values: values, inputs: inputs, body: body)
+        let kinds = AnyAttribute.withoutDependencies {
+            var values = _VisualEffectValues()
+            let nowhere = ViewGeometry(origin: .zero, size: .zero, proposal: .unspecified)
+            modifier.attribute.value.effect(EmptyVisualEffect(), GeometryProxy(geometry: nowhere))._apply(to: &values)
+            return values
+        }
+        return makeVisualEffect(values: values, kinds: kinds, inputs: inputs, body: body)
     }
 }
 
@@ -496,7 +502,12 @@ public struct _ScrollTransitionModifier<Effect: VisualEffect>: ViewModifier {
                 return 1 - abs(progress) >= max(configuration.threshold, 0.5) ? effect(.identity) : effect(phase)
             }
         }
-        return makeVisualEffect(values: values, inputs: inputs, body: body)
+        let kinds = AnyAttribute.withoutDependencies {
+            var values = _VisualEffectValues()
+            modifier.attribute.value.transition(EmptyVisualEffect(), .identity)._apply(to: &values)
+            return values
+        }
+        return makeVisualEffect(values: values, kinds: kinds, inputs: inputs, body: body)
     }
 }
 

@@ -204,6 +204,26 @@ struct ScrollFeatureTests {
         #expect(effects.contains(.colorFilter(.saturation(0.5))) && effects.contains(.colorFilter(.brightness(0.1))))
     }
 
+    /// Rows made while their stack is measured (a geometry reader's content measures as it is placed) don't ask where
+    /// they are yet: every iPad app with a sticky sidebar closed at launch.
+    @Test func visualEffectInAMeasuredStackReadsANamedSpace() {
+        let host = TestHost(GeometryReader { _ in
+            HStack(spacing: 0) {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(0..<3, id: \.self) { index in
+                            Text("Row \(index)").visualEffect { effect, proxy in effect.offset(y: proxy.frame(in: .named("host")).minY) }
+                        }
+                    }
+                    .padding(10)
+                }
+                .coordinateSpace(.named("host"))
+            }
+        }, size: CGSize(width: 200, height: 200))
+        host.flush()
+        #expect(host.texts == ["Row 0", "Row 1", "Row 2"])
+    }
+
     @Test func visualEffectUsesGeometry() {
         let host = TestHost(
             Color.red.frame(width: 50, height: 40).visualEffect { effect, proxy in effect.offset(y: proxy.size.height) },
