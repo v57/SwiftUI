@@ -15,14 +15,20 @@ products="$scratch/out/Products/Debug-iphonesimulator"
 library="$scratch/ios/library"
 
 if [ -z "${SKIP_LIBRARY:-}" ]; then
-  swift build --package-path "$root" --scratch-path "$scratch" --triple $target --sdk "$sdk" --target SwiftUI >&2
+  for module in SwiftUI SwiftUICharts; do
+    swift build --package-path "$root" --scratch-path "$scratch" --triple $target --sdk "$sdk" --target $module >&2
+  done
   mkdir -p "$library"
-  modules=(SwiftUI SwiftUIUIKit _SwiftUICore SwiftUIGraph SwiftUISwiftData)
+  modules=(SwiftUI SwiftUIUIKit _SwiftUICore SwiftUIGraph SwiftUISwiftData SwiftUICharts)
   objects=()
   for module in "${modules[@]}"; do
     rsync -a --delete "$products/$module.swiftmodule" "$library/"
     objects+=("$products/$module.o")
   done
+  # Apple's Swift Charts draws on Apple's SwiftUI: `import Charts` finds this one.
+  xcrun --sdk iphonesimulator swiftc -module-name Charts -parse-as-library -emit-module -emit-module-path "$library/Charts.swiftmodule" \
+    -emit-object -o "$scratch/ios/Charts.o" -target $target -sdk "$sdk" -I "$library" "$root"/Sources/Charts/*.swift >&2
+  objects+=("$scratch/ios/Charts.o")
   # Absolute, so apps, their extensions and frameworks all load the one copy without bundling it.
   xcrun --sdk iphonesimulator swiftc -emit-library -target $target -sdk "$sdk" -o "$library/libV57SwiftUI.dylib" "${objects[@]}" \
     -Xlinker -install_name -Xlinker "$library/libV57SwiftUI.dylib" >&2

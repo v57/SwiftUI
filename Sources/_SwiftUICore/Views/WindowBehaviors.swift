@@ -128,24 +128,29 @@ extension View {
     }
 
     public func toolbar(_ visibility: Visibility, for bars: ToolbarPlacement...) -> some View {
-        _windowConfiguration { if visibility != .automatic { $0.isToolbarHidden = visibility == .hidden } }
+        _windowConfiguration { if bars.includeTopBar, visibility != .automatic { $0.isToolbarHidden = visibility == .hidden } }
     }
     public func toolbarVisibility(_ visibility: Visibility, for bars: ToolbarPlacement...) -> some View {
-        _windowConfiguration { if visibility != .automatic { $0.isToolbarHidden = visibility == .hidden } }
+        _windowConfiguration { if bars.includeTopBar, visibility != .automatic { $0.isToolbarHidden = visibility == .hidden } }
     }
     public func toolbarBackground(_ visibility: Visibility, for bars: ToolbarPlacement...) -> some View {
-        _windowConfiguration { if visibility != .automatic { $0.isToolbarBackgroundHidden = visibility == .hidden } }
+        _windowConfiguration { if bars.includeTopBar, visibility != .automatic { $0.isToolbarBackgroundHidden = visibility == .hidden } }
     }
     public func toolbarBackgroundVisibility(_ visibility: Visibility, for bars: ToolbarPlacement...) -> some View {
-        _windowConfiguration { if visibility != .automatic { $0.isToolbarBackgroundHidden = visibility == .hidden } }
+        _windowConfiguration { if bars.includeTopBar, visibility != .automatic { $0.isToolbarBackgroundHidden = visibility == .hidden } }
     }
     /// A toolbar background style; on macOS the window toolbar's material is shown or hidden.
     public func toolbarBackground<S: ShapeStyle>(_ style: S, for bars: ToolbarPlacement...) -> some View {
-        _windowConfiguration { $0.isToolbarBackgroundHidden = false }
+        _windowConfiguration { if bars.includeTopBar { $0.isToolbarBackgroundHidden = false } }
     }
     public func toolbarColorScheme(_ colorScheme: ColorScheme?, for bars: ToolbarPlacement...) -> some View {
-        _windowConfiguration { $0.toolbarColorScheme = colorScheme }
+        _windowConfiguration { if bars.includeTopBar { $0.toolbarColorScheme = colorScheme } }
     }
+}
+
+extension [ToolbarPlacement] {
+    /// Whether the bars named take in the one this SwiftUI has, the navigation bar or the window's toolbar.
+    var includeTopBar: Bool { isEmpty || contains { $0.id <= 2 } }
 }
 
 struct _InteractiveResizeModifier: ViewModifier {

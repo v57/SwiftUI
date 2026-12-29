@@ -17,6 +17,10 @@ public struct ToolbarPlacement: Hashable, Sendable {
     public static let automatic = ToolbarPlacement(id: 0)
     public static let windowToolbar = ToolbarPlacement(id: 1)
     public static let navigationBar = ToolbarPlacement(id: 2)
+    #if os(iOS)
+    public static let tabBar = ToolbarPlacement(id: 3)
+    public static let bottomBar = ToolbarPlacement(id: 4)
+    #endif
 }
 
 /// A native toolbar button description (title and/or SF Symbol, action).

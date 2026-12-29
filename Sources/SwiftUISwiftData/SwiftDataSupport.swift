@@ -11,7 +11,7 @@ private struct ModelContextKey: EnvironmentKey {
     /// Without `.modelContainer`, SwiftUI uses an empty in-memory store too.
     nonisolated(unsafe) static let defaultValue: ModelContext = {
         do {
-            return ModelContext(try ModelContainer(for: Schema([]), configurations: ModelConfiguration(isStoredInMemoryOnly: true)))
+            return ModelContext(try ModelContainer(for: Schema([]), configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)))
         } catch {
             fatalError("Failed to create the default model container: \(error)")
         }
