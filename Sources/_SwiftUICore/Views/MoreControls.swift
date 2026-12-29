@@ -980,8 +980,11 @@ public struct DatePicker<Label: View>: View {
 
     public var body: some View {
         #if os(iOS)
+        // A time has no calendar: it is the compact field.
+        let isCompact = style == .graphical && !components.contains(.date)
         let control = _DatePickerControl(selection: selection, components: components, range: range)._named(after: label)
-        if labelsHidden || style == .graphical || style == .wheel { control } else { _FormLabeledRow { _TouchLabel(content: label) } control: { control } }
+            .transformEnvironment(\.datePickerStyle) { if isCompact { $0 = .compact } }
+        if labelsHidden || (style == .graphical && components.contains(.date)) { control } else { _FormLabeledRow { _TouchLabel(content: label) } control: { control } }
         #else
         HStack {
             if !labelsHidden { label }
@@ -1037,7 +1040,10 @@ struct _DatePickerControl: View {
         return _ViewOutputs(layout: inputs.makeLayoutAttribute {
             let components = view.attribute.value.components
             let kind = ControlKind.datePicker(date: components.contains(.date), time: components.contains(.hourAndMinute), style: environment.value.datePickerStyle)
-            return FixedLayoutComputer(size: services.controlMetrics(kind).minSize, path: path, tracer: tracer)
+            let metrics = services.controlMetrics(kind)
+            // An ideal width: a calendar that fills the width it gets
+            if metrics.idealWidth > 0 { return ControlLayoutComputer(metrics: metrics, path: path, tracer: tracer) }
+            return FixedLayoutComputer(size: metrics.minSize, path: path, tracer: tracer)
         })
     }
 }
@@ -1121,6 +1127,21 @@ public struct ContentUnavailableView<Label: View, Description: View, Actions: Vi
         // which parts are present).
         let hasDescription = !_isEmptyContent(description)
         let hasActions = !_isEmptyContent(actions)
+        #if os(iOS)
+        // Measured on iOS 26: centered in the safe area, words in subheadline, small buttons one under the other.
+        VStack(spacing: 0) {
+            label.labelStyle(_UnavailableLabelStyle()).font(.title2).multilineTextAlignment(.center)
+            if hasDescription {
+                description.font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.top, 3)
+            }
+            if hasActions {
+                VStack(spacing: 15) { actions }.font(.subheadline).controlSize(.small).padding(.top, 20)
+            }
+        }
+        .modifier(_UnavailableFrame())
+        .clipped()
+        .padding(.horizontal, 16)
+        #else
         VStack(spacing: 0) {
             label.labelStyle(_VerticalLabelStyle()).font(.title3).foregroundStyle(.secondary)
             if hasDescription {
@@ -1137,6 +1158,7 @@ public struct ContentUnavailableView<Label: View, Description: View, Actions: Vi
         .modifier(_UnavailableFrame())
         .clipped()
         .padding(.horizontal, 20)
+        #endif
     }
 }
 
@@ -1156,19 +1178,29 @@ struct _UnavailableLayout: Layout {
         guard let child = subviews.first else { return }
         let ideal = child.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
         let y = ideal.height <= bounds.height ? bounds.midY - ideal.height / 2 : bounds.minY
-        child.place(at: CGPoint(x: bounds.minX, y: y), proposal: ProposedViewSize(width: bounds.width, height: ideal.height))
+        child.place(at: CGPoint(x: bounds.midX - ideal.width / 2, y: y), proposal: ProposedViewSize(width: bounds.width, height: ideal.height))
     }
 }
 
 /// The parts of `ContentUnavailableView.search`.
 public struct SearchUnavailableContent {
     public struct Label: View {
-        public var body: some View { _SwiftUICore.Label("No Results", systemImage: "magnifyingglass") }
+        var text: String? = nil
+        public var body: some View {
+            #if os(iOS)
+            _SwiftUICore.Label(text.map { $0.isEmpty ? "No Results" : "No Results for “\($0)”" } ?? "No Results", systemImage: "magnifyingglass")
+            #else
+            _SwiftUICore.Label("No Results", systemImage: "magnifyingglass")
+            #endif
+        }
     }
 
     public struct Description: View {
         let text: String?
         public var body: some View {
+            #if os(iOS)
+            let text: String? = nil
+            #endif
             if let text, !text.isEmpty {
                 Text("Check the spelling or try a new search for “\(text)”.")
             } else {
@@ -1189,7 +1221,7 @@ extension ContentUnavailableView where Label == SearchUnavailableContent.Label, 
     }
 
     public static func search(text: String) -> ContentUnavailableView {
-        ContentUnavailableView(label: { SearchUnavailableContent.Label() }, description: { SearchUnavailableContent.Description(text: text) }, actions: { SearchUnavailableContent.Actions() })
+        ContentUnavailableView(label: { SearchUnavailableContent.Label(text: text) }, description: { SearchUnavailableContent.Description(text: text) }, actions: { SearchUnavailableContent.Actions() })
     }
 }
 
@@ -1204,6 +1236,17 @@ protocol _OptionalView { var _isNil: Bool { get } }
 extension Optional: _OptionalView {
     var _isNil: Bool { self == nil }
 }
+
+#if os(iOS)
+struct _UnavailableLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(spacing: 15) {
+            configuration.icon.font(.system(size: 48)).foregroundStyle(.secondary)
+            configuration.title.fontWeight(.bold)
+        }
+    }
+}
+#endif
 
 struct _VerticalLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {

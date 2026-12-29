@@ -411,6 +411,8 @@ final class DatePickerNodeView: ControlNodeView {
         picker.maximumDate = model.range?.upperBound
         if picker.date != model.date { picker.date = model.date }
         picker.isEnabled = model.isEnabled
+        // A picker takes its own size with a new style.
+        layoutContents()
     }
 
     @objc private func changed() { node?.actions.setDate?(picker.date) }
