@@ -380,6 +380,7 @@ extension View {
 
 public struct _OffsetEffect: UnaryLayoutModifier, Equatable {
     let offset: CGSize
+    public init(offset: CGSize) { self.offset = offset }
     static var pathComponent: String { "offset" }
     static var placesIndependently: Bool { true }
 

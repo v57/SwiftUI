@@ -85,7 +85,7 @@ extension _ConditionalContent: _TransitionEffectSource {
 }
 
 extension AnyTransition {
-    @MainActor public init<T: Transition>(_ transition: T) {
+    @MainActor @preconcurrency public init<T: Transition>(_ transition: T) {
         func effect(_ phase: TransitionPhase) -> Effect {
             var effect = Effect.identity
             (transition.body(content: PlaceholderContentView(content: EmptyView()), phase: phase) as? _TransitionEffectSource)?._accumulate(into: &effect)
@@ -115,9 +115,13 @@ extension _ViewModifier_Content: _TransitionEffectSource {
 extension AnyTransition {
     /// A transition from `active` (inserted/removed) to `identity` (presented); the modifiers'
     /// opacity, scale, rotation and offset effects animate.
-    @MainActor public static func modifier<E: ViewModifier>(active: E, identity: E) -> AnyTransition {
-        var effect = Effect.identity
-        (EmptyView().modifier(active) as? _TransitionEffectSource)?._accumulate(into: &effect)
+    public static func modifier<E: ViewModifier>(active: E, identity: E) -> AnyTransition {
+        nonisolated(unsafe) let active = active
+        let effect = onMainActor {
+            var effect = Effect.identity
+            (EmptyView().modifier(active) as? _TransitionEffectSource)?._accumulate(into: &effect)
+            return effect
+        } ?? .identity
         return AnyTransition(insertion: effect, removal: effect)
     }
 }

@@ -5,7 +5,7 @@ import Foundation
 /// Clears and deactivates the enclosing search (`@Environment(\.dismissSearch)`).
 public struct DismissSearchAction: @unchecked Sendable {
     let action: @MainActor () -> Void
-    @MainActor public func callAsFunction() { action() }
+    @MainActor @preconcurrency public func callAsFunction() { action() }
 }
 
 struct DismissSearchKey: EnvironmentKey { static let defaultValue = DismissSearchAction { } }

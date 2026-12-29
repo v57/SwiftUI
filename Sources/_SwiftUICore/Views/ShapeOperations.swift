@@ -38,6 +38,15 @@ extension Path {
         self = result
     }
 
+    /// The outline of a line drawn along the path.
+    public func strokedPath(_ style: StrokeStyle) -> Path {
+        var path = cgPath
+        if !style.dash.isEmpty { path = path.copy(dashingWithPhase: style.dashPhase, lengths: style.dash) }
+        let cap: CGLineCap = switch style.lineCap { case .butt: .butt; case .round: .round; case .square: .square }
+        let join: CGLineJoin = switch style.lineJoin { case .miter: .miter; case .round: .round; case .bevel: .bevel }
+        return Path(path.copy(strokingWithWidth: style.lineWidth, lineCap: cap, lineJoin: join, miterLimit: style.miterLimit))
+    }
+
     // Boolean operations (macOS 14 Core Graphics; fill rule from `eoFill`).
 
     public func union(_ other: Path, eoFill: Bool = false) -> Path {
@@ -101,6 +110,11 @@ extension Path {
 #endif
 
 extension Path {
+    /// The outline of a line drawn along the path.
+    public func strokedPath(_ style: StrokeStyle) -> Path { _outline(style) }
+}
+
+extension Path {
     /// Path boolean operations on platforms without Core Graphics, provided by the backend
     /// (Android: `android.graphics.Path.op`). Without one, operations return `self`.
     nonisolated(unsafe) public static var _platformOperation: ((_ a: Path, _ b: Path, _ operation: _PathOperation, _ eoFill: Bool) -> Path)?
@@ -117,6 +131,99 @@ extension Path {
     public func lineSubtraction(_ other: Path, eoFill: Bool = false) -> Path { operation(other, .lineSubtraction, eoFill) }
 }
 #endif
+
+extension Path {
+    /// `strokedPath` without Core Graphics: a box along every piece of the line and a disc or a wedge where two meet, all
+    /// turning the same way, so that filled they are one.
+    func _outline(_ style: StrokeStyle) -> Path {
+        let half = style.lineWidth / 2
+        guard half > 0 else { return Path() }
+        var result = Path()
+        func add(_ points: [CGPoint]) {
+            let area = zip(points, points.dropFirst() + points.prefix(1)).reduce(0) { $0 + $1.0.x * $1.1.y - $1.1.x * $1.0.y }
+            result.addLines(area < 0 ? points.reversed() : points)
+            result.closeSubpath()
+        }
+        func disc(_ center: CGPoint) {
+            add((0 ..< 24).map { step in
+                let angle = CGFloat(step) / 12 * .pi
+                return CGPoint(x: center.x + half * cos(angle), y: center.y + half * sin(angle))
+            })
+        }
+        for line in _dashed(style) {
+            var points = line.reduce(into: [CGPoint]()) { if $0.last != $1 { $0.append($1) } }
+            guard points.count > 1 else {
+                if let point = points.first, style.lineCap == .round { disc(point) }
+                continue
+            }
+            let isClosed = points.count > 2 && points.first == points.last
+            func direction(_ a: CGPoint, _ b: CGPoint) -> CGPoint {
+                let length = hypot(b.x - a.x, b.y - a.y)
+                return CGPoint(x: (b.x - a.x) / length, y: (b.y - a.y) / length)
+            }
+            if !isClosed {
+                let first = points[0], last = points[points.count - 1]
+                switch style.lineCap {
+                case .butt: break
+                case .round: disc(first); disc(last)
+                case .square:
+                    let start = direction(points[1], first), end = direction(points[points.count - 2], last)
+                    points[0] = CGPoint(x: first.x + start.x * half, y: first.y + start.y * half)
+                    points[points.count - 1] = CGPoint(x: last.x + end.x * half, y: last.y + end.y * half)
+                }
+            }
+            let directions = zip(points, points.dropFirst()).map(direction)
+            for (index, d) in directions.enumerated() {
+                let a = points[index], b = points[index + 1], n = CGPoint(x: -d.y * half, y: d.x * half)
+                add([CGPoint(x: a.x + n.x, y: a.y + n.y), CGPoint(x: b.x + n.x, y: b.y + n.y), CGPoint(x: b.x - n.x, y: b.y - n.y), CGPoint(x: a.x - n.x, y: a.y - n.y)])
+                guard index + 1 < directions.count || isClosed else { continue }
+                let next = directions[(index + 1) % directions.count], turn = d.x * next.y - d.y * next.x
+                if abs(turn) < 1e-6 { continue }
+                if style.lineJoin == .round { disc(b); continue }
+                // The outer corners of the two boxes, and for a miter the point where their sides meet.
+                let side: CGFloat = turn > 0 ? -half : half
+                let p = CGPoint(x: b.x - d.y * side, y: b.y + d.x * side), q = CGPoint(x: b.x - next.y * side, y: b.y + next.x * side)
+                let cosine = d.x * next.x + d.y * next.y, reach = 2 / (1 + cosine)
+                if style.lineJoin == .miter, reach <= style.miterLimit * style.miterLimit {
+                    let middle = CGPoint(x: (p.x + q.x) / 2 - b.x, y: (p.y + q.y) / 2 - b.y)
+                    add([b, p, CGPoint(x: b.x + middle.x * reach, y: b.y + middle.y * reach), q])
+                } else {
+                    add([b, p, q])
+                }
+            }
+        }
+        return result
+    }
+
+    private func _dashed(_ style: StrokeStyle) -> [[CGPoint]] {
+        let lines = flattened(), pattern = style.dash.count % 2 == 0 ? style.dash : style.dash + style.dash
+        let period = pattern.reduce(0, +)
+        guard period > 0 else { return lines }
+        var result: [[CGPoint]] = []
+        for line in lines {
+            var index = 0, left = pattern[0], phase = style.dashPhase.truncatingRemainder(dividingBy: period)
+            if phase < 0 { phase += period }
+            while phase >= left { phase -= left; index = (index + 1) % pattern.count; left = pattern[index] }
+            left -= phase
+            var current: [CGPoint] = index % 2 == 0 ? Array(line.prefix(1)) : []
+            for (a, b) in zip(line, line.dropFirst()) {
+                let length = hypot(b.x - a.x, b.y - a.y)
+                var travelled: CGFloat = 0
+                while length - travelled > left {
+                    travelled += left
+                    let point = CGPoint(x: a.x + (b.x - a.x) * travelled / length, y: a.y + (b.y - a.y) * travelled / length)
+                    if index % 2 == 0 { result.append(current + [point]); current = [] } else { current = [point] }
+                    index = (index + 1) % pattern.count
+                    left = pattern[index]
+                }
+                left -= length - travelled
+                if index % 2 == 0 { current.append(b) }
+            }
+            if current.count > 1 { result.append(current) }
+        }
+        return result
+    }
+}
 
 public enum _PathOperation: Sendable { case union, intersection, subtracting, symmetricDifference, lineIntersection, lineSubtraction }
 

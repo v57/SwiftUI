@@ -88,7 +88,7 @@ extension SettingsLink where Label == DefaultSettingsLinkLabel {
 
 /// Opens the Settings window (`@Environment(\.openSettings)`).
 public struct OpenSettingsAction: Sendable {
-    @MainActor public func callAsFunction() { AppRuntime.openSettings?() }
+    @MainActor @preconcurrency public func callAsFunction() { AppRuntime.openSettings?() }
 }
 
 extension EnvironmentValues {
@@ -141,7 +141,7 @@ extension NewDocumentButton where Label == Text {
 /// Starts renaming (`renameAction`), used by `RenameButton`.
 public struct RenameAction: @unchecked Sendable {
     let action: @MainActor () -> Void
-    @MainActor public func callAsFunction() { action() }
+    @MainActor @preconcurrency public func callAsFunction() { action() }
 }
 
 struct RenameActionKey: EnvironmentKey { static let defaultValue: RenameAction? = nil }

@@ -151,9 +151,9 @@ public enum CommandsBuilder {
 /// Mirrors `SwiftUI.OpenWindowAction`.
 public struct OpenWindowAction: Sendable {
     public init() {}
-    @MainActor public func callAsFunction(id: String) { AppRuntime.openWindow?(id, nil) }
-    @MainActor public func callAsFunction<D: Codable & Hashable>(id: String, value: D) { AppRuntime.openWindow?(id, AnyHashable(value)) }
-    @MainActor public func callAsFunction<D: Codable & Hashable>(value: D) { AppRuntime.openWindow?(nil, AnyHashable(value)) }
+    @MainActor @preconcurrency public func callAsFunction(id: String) { AppRuntime.openWindow?(id, nil) }
+    @MainActor @preconcurrency public func callAsFunction<D: Codable & Hashable>(id: String, value: D) { AppRuntime.openWindow?(id, AnyHashable(value)) }
+    @MainActor @preconcurrency public func callAsFunction<D: Codable & Hashable>(value: D) { AppRuntime.openWindow?(nil, AnyHashable(value)) }
 }
 
 /// Mirrors `SwiftUI.DismissWindowAction`.
@@ -162,10 +162,10 @@ public struct DismissWindowAction: Sendable {
     public init() { current = nil }
     /// Dismisses the window the view is in (backends install it per window).
     public init(_current current: @escaping @MainActor @Sendable () -> Void) { self.current = current }
-    @MainActor public func callAsFunction() { current?() }
-    @MainActor public func callAsFunction(id: String) { AppRuntime.dismissWindow?(id, nil) }
-    @MainActor public func callAsFunction<D: Codable & Hashable>(id: String, value: D) { AppRuntime.dismissWindow?(id, AnyHashable(value)) }
-    @MainActor public func callAsFunction<D: Codable & Hashable>(value: D) { AppRuntime.dismissWindow?(nil, AnyHashable(value)) }
+    @MainActor @preconcurrency public func callAsFunction() { current?() }
+    @MainActor @preconcurrency public func callAsFunction(id: String) { AppRuntime.dismissWindow?(id, nil) }
+    @MainActor @preconcurrency public func callAsFunction<D: Codable & Hashable>(id: String, value: D) { AppRuntime.dismissWindow?(id, AnyHashable(value)) }
+    @MainActor @preconcurrency public func callAsFunction<D: Codable & Hashable>(value: D) { AppRuntime.dismissWindow?(nil, AnyHashable(value)) }
 }
 
 struct OpenWindowKey: EnvironmentKey { static let defaultValue = OpenWindowAction() }

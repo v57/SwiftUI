@@ -338,3 +338,35 @@ extension View {
         body(PlaceholderContentView(content: modifier(_RestoreAnimationScope()))).modifier(_ScopedAnimationModifier(animation: animation))
     }
 }
+
+extension ViewModifier {
+    /// The modifier's own changes with `animation`; what it is on isn't animated by it.
+    public func animation(_ animation: Animation?) -> some ViewModifier {
+        _ScopedModifier(modifier: self, scope: _ScopedAnimationModifier(animation: animation))
+    }
+
+    /// Changes the transaction of the modifier's own changes; what it is on keeps its own.
+    public func transaction(_ transform: @escaping @MainActor (inout Transaction) -> Void) -> some ViewModifier {
+        _ScopedModifier(modifier: self, scope: _ScopedTransactionModifier(transform: transform))
+    }
+}
+
+struct _ScopedModifier<Modifier: ViewModifier, Scope: ViewModifier>: ViewModifier {
+    let modifier: Modifier
+    let scope: Scope
+
+    func body(content: Content) -> some View { content.modifier(_RestoreAnimationScope()).modifier(modifier).modifier(scope) }
+}
+
+struct _ScopedTransactionModifier: ViewModifier {
+    let transform: @MainActor (inout Transaction) -> Void
+    typealias Body = Never
+
+    static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
+        let source = modifier.attribute
+        var childInputs = inputs
+        childInputs.savedAnimationScope = _SavedAnimationScope(inputs.animationScope)
+        childInputs.animationScope = AnimationScope(parent: inputs.animationScope, kind: .transform { source.value.transform(&$0) })
+        return body(childInputs)
+    }
+}

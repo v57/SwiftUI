@@ -44,6 +44,9 @@ public class _TypedRecognizer<Value>: _GestureRecognizer {
 @MainActor @preconcurrency
 public protocol Gesture<Value> {
     associatedtype Value
+    associatedtype Body: Gesture = Never
+    /// What a gesture of the app's own is made of; SwiftUI's have none.
+    var body: Body { get }
     func _makeRecognizer() -> _TypedRecognizer<Value>
     /// Whether one tap does something: a screen reader offers to activate the view.
     var _takesTap: Bool { get }
@@ -51,6 +54,59 @@ public protocol Gesture<Value> {
     var _takesDrag: Bool { get }
     /// How far a finger that comes down now has to go to be followed; nil without a drag.
     var _dragDistance: CGFloat? { get }
+}
+
+extension Never: Gesture {
+    public typealias Value = Never
+    public func _makeRecognizer() -> _TypedRecognizer<Never> { fatalError("Never is no gesture") }
+}
+
+extension Gesture where Body == Never {
+    public var body: Never { fatalError("\(Self.self) has no body") }
+}
+
+extension Gesture where Value == Body.Value {
+    public func _makeRecognizer() -> _TypedRecognizer<Body.Value> { _installedBody._makeRecognizer() }
+    public var _takesTap: Bool { _installedBody._takesTap }
+    public var _takesDrag: Bool { _installedBody._takesDrag }
+    public var _dragDistance: CGFloat? { _installedBody._dragDistance }
+
+    /// The body with the gesture's own `@State` and `@GestureState` in place.
+    private var _installedBody: Body {
+        var gesture = self
+        _GestureStates.current?.install(into: &gesture)
+        return gesture.body
+    }
+}
+
+/// The state gestures of an app's own keep, for one `.gesture(…)`: by their type and their order in it.
+@MainActor
+final class _GestureStates {
+    static var current: _GestureStates?
+
+    private let context: DynamicPropertyContext
+    private var buffers: [String: DynamicPropertyBuffer] = [:]
+    private var counts: [ObjectIdentifier: Int] = [:]
+
+    init(inputs: _ViewInputs) {
+        context = DynamicPropertyContext(host: inputs.host, subgraph: inputs.subgraph, environment: inputs.environment, path: inputs.path)
+    }
+
+    func install<G>(into gesture: inout G) {
+        let type = ObjectIdentifier(G.self), index = counts[type, default: 0]
+        counts[type] = index + 1
+        let key = "\(type.hashValue).\(index)", buffer = buffers[key] ?? DynamicPropertyBuffer(for: G.self)
+        buffers[key] = buffer
+        buffer.install(into: &gesture, context: context)
+    }
+
+    func callAsFunction<R>(_ body: () -> R) -> R {
+        counts = [:]
+        let outer = Self.current
+        Self.current = self
+        defer { Self.current = outer }
+        return body()
+    }
 }
 
 extension Gesture {
@@ -596,6 +652,38 @@ extension Gesture {
     public func exclusively<Other: Gesture>(before other: Other) -> ExclusiveGesture<Self, Other> { ExclusiveGesture(first: self, second: other) }
 }
 
+/// A gesture whose type isn't told.
+public struct AnyGesture<Value>: Gesture {
+    private let make: @MainActor () -> _TypedRecognizer<Value>
+    public let _takesTap: Bool
+    public let _takesDrag: Bool
+    private let distance: @MainActor () -> CGFloat?
+
+    public init<G: Gesture>(_ gesture: G) where G.Value == Value {
+        make = { gesture._makeRecognizer() }
+        _takesTap = gesture._takesTap
+        _takesDrag = gesture._takesDrag
+        distance = { gesture._dragDistance }
+    }
+
+    public func _makeRecognizer() -> _TypedRecognizer<Value> { make() }
+    public var _dragDistance: CGFloat? { distance() }
+}
+
+/// `MagnifyGesture`'s forerunner: the scale alone.
+public struct MagnificationGesture: Gesture {
+    public var minimumScaleDelta: CGFloat
+    public init(minimumScaleDelta: CGFloat = 0.01) { self.minimumScaleDelta = minimumScaleDelta }
+    public var body: some Gesture<CGFloat> { MagnifyGesture(minimumScaleDelta: minimumScaleDelta).map(\.magnification) }
+}
+
+/// `RotateGesture`'s forerunner: the angle alone.
+public struct RotationGesture: Gesture {
+    public var minimumAngleDelta: Angle
+    public init(minimumAngleDelta: Angle = .degrees(1)) { self.minimumAngleDelta = minimumAngleDelta }
+    public var body: some Gesture<Angle> { RotateGesture(minimumAngleDelta: minimumAngleDelta).map(\.rotation) }
+}
+
 // MARK: - @GestureState
 
 @propertyWrapper
@@ -662,18 +750,19 @@ public struct _GestureModifier<G: Gesture>: PlatformEffectModifier {
         var actions = RenderActions()
         let geometry = inputs.geometry, spaces = inputs.coordinateSpaces
         let origin: _GestureSpace.Origin = { GeometryProxy(geometry: geometry.value, spaces: spaces).frame(in: $0).origin }
-        actions.pointerTakesDrag = AnyAttribute.withoutDependencies { modifier.value.gesture._takesDrag }
+        let states = _GestureStates(inputs: inputs)
+        actions.pointerTakesDrag = AnyAttribute.withoutDependencies { states { modifier.value.gesture._takesDrag } }
         actions.dragDistance = { [weak modifier] in
             guard let modifier else { return nil }
             return AnyAttribute.withoutDependencies {
                 guard modifier.value.isEnabled else { return nil }
                 if let recognizer = session.recognizer, recognizer.state != .ended, recognizer.state != .failed { return recognizer.dragDistance }
-                return session.isDown ? nil : modifier.value.gesture._dragDistance
+                return session.isDown ? nil : states { modifier.value.gesture._dragDistance }
             }
         }
         // One beside the view's own (a tooltip that hides, a list that takes the focus) isn't what the view is for.
         actions.pointerTakesTap = AnyAttribute.withoutDependencies {
-            !modifier.value.isSimultaneousGesture && modifier.value.gesture._takesTap
+            !modifier.value.isSimultaneousGesture && states { modifier.value.gesture._takesTap }
         }
         actions.pointer = { [weak modifier] event in
             guard let modifier else { return }
@@ -684,7 +773,7 @@ public struct _GestureModifier<G: Gesture>: PlatformEffectModifier {
                     if event.phase != .began { return }
                     _GestureSpace.current = origin
                     defer { _GestureSpace.current = nil }
-                    let recognizer = modifier.value.gesture._makeRecognizer()
+                    let recognizer = states { modifier.value.gesture._makeRecognizer() }
                     if let previous = session.recognizer { recognizer.resume(from: previous) }
                     session.recognizer = recognizer
                 }

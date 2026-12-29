@@ -29,7 +29,7 @@ public struct PrimitiveButtonStyleConfiguration {
     public let role: ButtonRole?
     public let label: Label
     let action: @MainActor () -> Void
-    @MainActor public func trigger() { action() }
+    @MainActor @preconcurrency public func trigger() { action() }
 }
 
 /// A style that customizes a button's appearance; the system handles the interaction.
@@ -542,7 +542,9 @@ public struct DefaultToggleStyle: ToggleStyle {
 }
 
 public struct SwitchToggleStyle: ToggleStyle {
+    var tint: Color?
     public init() {}
+    public init(tint: Color) { self.tint = tint }
     public var _builtinKind: ToggleStyleKind? { .switch }
     public func makeBody(configuration: Configuration) -> some View { configuration.label }
 }
@@ -578,9 +580,16 @@ extension AnyToggleStyleBox: _GraphComparable {
     }
 }
 
+private struct SwitchTintKey: EnvironmentKey { static let defaultValue: Color? = nil }
 struct CustomToggleStyleKey: EnvironmentKey { static let defaultValue: AnyToggleStyleBox? = nil }
 
 extension EnvironmentValues {
+    /// `SwitchToggleStyle(tint:)`'s.
+    var _switchTint: Color? {
+        get { self[SwitchTintKey.self] }
+        set { self[SwitchTintKey.self] = newValue }
+    }
+
     var customToggleStyle: AnyToggleStyleBox? {
         get { self[CustomToggleStyleKey.self] }
         set { self[CustomToggleStyleKey.self] = newValue }
@@ -593,6 +602,7 @@ extension View {
             if let kind = style._builtinKind {
                 environment.toggleStyle = kind
                 environment.customToggleStyle = nil
+                environment._switchTint = (style as? SwitchToggleStyle)?.tint
             } else {
                 environment.customToggleStyle = AnyToggleStyleBox(make: { AnyView(style.makeBody(configuration: $0)) }, identity: ObjectIdentifier(S.self), style: style)
             }
@@ -602,9 +612,9 @@ extension View {
 
 @MainActor private func switchTint(_ environment: EnvironmentValues) -> Color.Resolved? {
     #if os(iOS)
-    environment.tint?.resolve(in: environment)
+    (environment._switchTint ?? environment.tint)?.resolve(in: environment)
     #else
-    nil
+    environment._switchTint?.resolve(in: environment)
     #endif
 }
 
@@ -1124,6 +1134,9 @@ public struct TextField<Label: View>: View {
         self.axis = axis
     }
 
+    /// `init(_:text:onEditingChanged:onCommit:)`'s.
+    var events: _FieldEvents?
+
     /// Placeholder outside forms: the prompt, else the title.
     var prompt: String { promptText?.plainString ?? title?.plainString ?? "" }
 
@@ -1163,6 +1176,8 @@ public struct TextField<Label: View>: View {
             }
         } else if suggestions != nil {
             input(prompt)
+        } else if let events {
+            _TextInput(text: text, prompt: prompt, kind: .field, promptText: promptText).modifier(events.modifier($isEditing))
         } else {
             _TextInput(text: text, prompt: prompt, kind: axis == .vertical ? .verticalField : .field, promptText: promptText)
         }
@@ -1242,6 +1257,8 @@ public struct SecureField<Label: View>: View {
     var title: Text?
     var labelView: AnyView?
     var promptText: Text?
+    var events: _FieldEvents?
+    @FocusState private var isEditing: Bool
     @Environment(\.isInForm) private var isInForm
     @Environment(\.labelsHidden) private var labelsHidden
 
@@ -1268,7 +1285,8 @@ public struct SecureField<Label: View>: View {
                     .multilineTextAlignment(.trailing)
             }
         } else {
-            _TextInput(text: text, prompt: prompt, kind: .secure, promptText: promptText)
+            let field = _TextInput(text: text, prompt: prompt, kind: .secure, promptText: promptText)
+            if let events { field.modifier(events.modifier($isEditing)) } else { field }
         }
     }
 }
@@ -1571,5 +1589,58 @@ extension String {
             end += 1
         }
         return start..<end
+    }
+}
+
+// MARK: - Editing callbacks
+
+/// What the fields' older initialisers report.
+struct _FieldEvents {
+    var editingChanged: (Bool) -> Void = { _ in }
+    let commit: () -> Void
+
+    @MainActor func modifier(_ isEditing: FocusState<Bool>.Binding) -> some ViewModifier { _FieldEventsModifier(events: self, isEditing: isEditing) }
+}
+
+private struct _FieldEventsModifier: ViewModifier {
+    let events: _FieldEvents
+    let isEditing: FocusState<Bool>.Binding
+
+    func body(content: Content) -> some View {
+        content.focused(isEditing)
+            .onChange(of: isEditing.wrappedValue) { _, isEditing in events.editingChanged(isEditing) }
+            .onSubmit { events.commit() }
+    }
+}
+
+extension TextField where Label == Text {
+    public init(_ titleKey: LocalizedStringKey, text: Binding<String>, onEditingChanged: @escaping (Bool) -> Void = { _ in }, onCommit: @escaping () -> Void) {
+        self.init(titleKey, text: text)
+        events = _FieldEvents(editingChanged: onEditingChanged, commit: onCommit)
+    }
+
+    public init(_ titleKey: LocalizedStringKey, text: Binding<String>, onEditingChanged: @escaping (Bool) -> Void) {
+        self.init(titleKey, text: text, onEditingChanged: onEditingChanged, onCommit: {})
+    }
+
+    @_disfavoredOverload public init<S: StringProtocol>(_ title: S, text: Binding<String>, onEditingChanged: @escaping (Bool) -> Void = { _ in }, onCommit: @escaping () -> Void) {
+        self.init(title, text: text)
+        events = _FieldEvents(editingChanged: onEditingChanged, commit: onCommit)
+    }
+
+    @_disfavoredOverload public init<S: StringProtocol>(_ title: S, text: Binding<String>, onEditingChanged: @escaping (Bool) -> Void) {
+        self.init(title, text: text, onEditingChanged: onEditingChanged, onCommit: {})
+    }
+}
+
+extension SecureField where Label == Text {
+    public init(_ titleKey: LocalizedStringKey, text: Binding<String>, onCommit: @escaping () -> Void) {
+        self.init(titleKey, text: text)
+        events = _FieldEvents(commit: onCommit)
+    }
+
+    @_disfavoredOverload public init<S: StringProtocol>(_ title: S, text: Binding<String>, onCommit: @escaping () -> Void) {
+        self.init(title, text: text)
+        events = _FieldEvents(commit: onCommit)
     }
 }

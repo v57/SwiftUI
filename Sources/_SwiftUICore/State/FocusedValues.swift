@@ -194,7 +194,7 @@ public struct FocusedValue<Value>: DynamicProperty {
         read = { $0[object: objectType] as? Value }
     }
 
-    @MainActor public var wrappedValue: Value? { read(FocusedValuesCenter.shared.values) }
+    @MainActor @preconcurrency public var wrappedValue: Value? { read(FocusedValuesCenter.shared.values) }
 }
 
 /// A focused binding (`focusedValue(\.key, $state)`), exposed as an optional value.
@@ -204,7 +204,7 @@ public struct FocusedBinding<Value>: DynamicProperty {
 
     public init(_ keyPath: KeyPath<FocusedValues, Binding<Value>?>) { self.keyPath = keyPath }
 
-    @MainActor public var wrappedValue: Value? {
+    @MainActor @preconcurrency public var wrappedValue: Value? {
         get { FocusedValuesCenter.shared.values[keyPath: keyPath]?.wrappedValue }
         nonmutating set {
             guard let newValue, let binding = FocusedValuesCenter.shared.values[keyPath: keyPath] else { return }
@@ -212,7 +212,7 @@ public struct FocusedBinding<Value>: DynamicProperty {
         }
     }
 
-    @MainActor public var projectedValue: Binding<Value?> {
+    @MainActor @preconcurrency public var projectedValue: Binding<Value?> {
         let keyPath = self.keyPath
         return Binding(get: { FocusedValuesCenter.shared.values[keyPath: keyPath]?.wrappedValue }, set: { newValue in
             guard let newValue, let binding = FocusedValuesCenter.shared.values[keyPath: keyPath] else { return }
@@ -226,9 +226,9 @@ public struct FocusedBinding<Value>: DynamicProperty {
 public struct FocusedObject<ObjectType: ObservableObject>: DynamicProperty {
     public init() {}
 
-    @MainActor public var wrappedValue: ObjectType? { FocusedValuesCenter.shared.values[object: ObjectType.self] as? ObjectType }
+    @MainActor @preconcurrency public var wrappedValue: ObjectType? { FocusedValuesCenter.shared.values[object: ObjectType.self] as? ObjectType }
 
-    @MainActor public var projectedValue: Wrapper? { wrappedValue.map(Wrapper.init) }
+    @MainActor @preconcurrency public var projectedValue: Wrapper? { wrappedValue.map(Wrapper.init) }
 
     @dynamicMemberLookup
     public struct Wrapper {

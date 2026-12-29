@@ -113,14 +113,14 @@ public struct OpenURLAction: @unchecked Sendable {
         self.handler = { _ = handler($0) }
     }
     init(_ handler: @escaping @MainActor (URL) -> Void) { self.handler = handler }
-    @MainActor public func callAsFunction(_ url: URL) { handler(url) }
+    @MainActor @preconcurrency public func callAsFunction(_ url: URL) { handler(url) }
 
     public enum Result: Sendable { case handled, discarded, systemAction }
 }
 
 public struct DismissAction: @unchecked Sendable {
     let action: @MainActor () -> Void
-    @MainActor public func callAsFunction() { action() }
+    @MainActor @preconcurrency public func callAsFunction() { action() }
 }
 
 struct AllowsHitTestingKey: EnvironmentKey { static let defaultValue = true }
@@ -262,7 +262,7 @@ public struct FocusState<Value: Hashable>: DynamicProperty {
     @propertyWrapper
     public struct Binding {
         let location: AnyLocation<Value>
-        @MainActor public var wrappedValue: Value {
+        @MainActor @preconcurrency public var wrappedValue: Value {
             get { location.get() }
             nonmutating set { location.set(newValue, transaction: Transaction()) }
         }
@@ -1271,6 +1271,11 @@ public struct GroupBox<Label: View, Content: View>: View {
         self.content = content()
     }
 
+    public init(label: Label, @ViewBuilder content: () -> Content) {
+        self.label = label
+        self.content = content()
+    }
+
     public var body: some View {
         _StyledView(configuration: GroupBoxStyleConfiguration(label: _StyleContent(label), content: _StyleContent(content))) {
             AnyView(DefaultGroupBoxStyle().makeBody(configuration: $0))
@@ -1286,6 +1291,11 @@ extension GroupBox where Label == EmptyView {
 }
 
 extension GroupBox where Label == Text {
+    public init(_ titleKey: LocalizedStringKey, @ViewBuilder content: () -> Content) {
+        self.label = Text(titleKey)
+        self.content = content()
+    }
+
     @_disfavoredOverload public init<S: StringProtocol>(_ title: S, @ViewBuilder content: () -> Content) {
         self.label = Text(title)
         self.content = content()

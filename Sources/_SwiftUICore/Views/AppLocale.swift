@@ -71,7 +71,7 @@ public enum _AppLocale {
 
     /// Bundles of a downloaded language pack, asked before the main bundle's own tables, best first (PlatformLanguages:
     /// each holds the app's language's `.lproj`). Texts already shown keep their strings until they're rebuilt.
-    @MainActor public static func _setPackBundles(_ bundles: [Bundle]) {
+    @MainActor @preconcurrency public static func _setPackBundles(_ bundles: [Bundle]) {
         lock.lock()
         packBundles = bundles
         lock.unlock()

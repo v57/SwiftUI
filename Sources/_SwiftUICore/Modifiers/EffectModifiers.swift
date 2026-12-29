@@ -48,6 +48,7 @@ extension PlatformEffectModifier {
 public struct _OpacityEffect: PlatformEffectModifier, Equatable {
     static var hasActions: Bool { false }
     let opacity: Double
+    public init(opacity: Double) { self.opacity = opacity }
     static var pathComponent: String { "opacity" }
     func effect(size: CGSize) -> DisplayEffect { .opacity(opacity) }
 }
@@ -224,11 +225,29 @@ public struct FillStyle: Equatable, Sendable {
 
 public struct Angle: Hashable, Sendable {
     public var radians: Double
-    public var degrees: Double { radians * 180 / .pi }
+    public var degrees: Double {
+        get { radians * 180 / .pi }
+        set { radians = newValue * .pi / 180 }
+    }
+    public init() { radians = 0 }
     public init(radians: Double) { self.radians = radians }
     public init(degrees: Double) { radians = degrees * .pi / 180 }
     public static func degrees(_ value: Double) -> Angle { Angle(degrees: value) }
     public static func radians(_ value: Double) -> Angle { Angle(radians: value) }
     public static let zero = Angle(radians: 0)
+}
+
+extension Angle: Comparable {
+    public static func < (a: Angle, b: Angle) -> Bool { a.radians < b.radians }
+    public static func + (a: Angle, b: Angle) -> Angle { Angle(radians: a.radians + b.radians) }
+    public static func - (a: Angle, b: Angle) -> Angle { Angle(radians: a.radians - b.radians) }
+    public static func * (a: Angle, b: Double) -> Angle { Angle(radians: a.radians * b) }
+    public static func * (a: Double, b: Angle) -> Angle { Angle(radians: a * b.radians) }
+    public static func / (a: Angle, b: Double) -> Angle { Angle(radians: a.radians / b) }
+    public static prefix func - (a: Angle) -> Angle { Angle(radians: -a.radians) }
+    public static func += (a: inout Angle, b: Angle) { a.radians += b.radians }
+    public static func -= (a: inout Angle, b: Angle) { a.radians -= b.radians }
+    public static func *= (a: inout Angle, b: Double) { a.radians *= b }
+    public static func /= (a: inout Angle, b: Double) { a.radians /= b }
 }
 

@@ -620,10 +620,3 @@ public struct NavigationSplitViewColumn: Hashable, Sendable {
     public static let content = NavigationSplitViewColumn(id: 1)
     public static let detail = NavigationSplitViewColumn(id: 2)
 }
-
-/// Legacy NavigationView: behaves like a NavigationStack.
-public struct NavigationView<Content: View>: View {
-    let content: Content
-    public init(@ViewBuilder content: () -> Content) { self.content = content() }
-    public var body: some View { NavigationStack { content } }
-}

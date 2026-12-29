@@ -35,6 +35,7 @@ public struct Path: Equatable, Sendable {
     }
 
     public var isEmpty: Bool { elements.isEmpty }
+    public func forEach(_ body: (Element) -> Void) { elements.forEach(body) }
 
     public mutating func move(to point: CGPoint) { elements.append(.move(to: point)) }
     public mutating func addLine(to point: CGPoint) { elements.append(.line(to: point)) }
@@ -313,13 +314,9 @@ extension Shape {
         _ShapeView(shape: self, style: style, stroke: strokeStyle)
     }
 
-    public func stroke(lineWidth: CGFloat = 1) -> _ShapeView<Self, ForegroundStyle> {
-        _ShapeView(shape: self, style: ForegroundStyle(), stroke: StrokeStyle(lineWidth: lineWidth))
-    }
-
-    public func stroke(style strokeStyle: StrokeStyle) -> _ShapeView<Self, ForegroundStyle> {
-        _ShapeView(shape: self, style: ForegroundStyle(), stroke: strokeStyle)
-    }
+    /// The outline of the line along the shape: a shape itself, to trim, fill or clip with.
+    public func stroke(lineWidth: CGFloat = 1) -> _StrokedShape<Self> { _StrokedShape(base: self, style: StrokeStyle(lineWidth: lineWidth)) }
+    public func stroke(style strokeStyle: StrokeStyle) -> _StrokedShape<Self> { _StrokedShape(base: self, style: strokeStyle) }
 
     public func trim(from: CGFloat = 0, to: CGFloat = 1) -> _TrimmedShape<Self> { _TrimmedShape(base: self, from: from, to: to) }
     public func offset(_ offset: CGSize) -> _OffsetShape<Self> { _OffsetShape(base: self, offset: offset) }
@@ -368,6 +365,23 @@ public struct _InsetShape<Base: Shape>: InsettableShape {
 
 extension Shape {
     public func inset(by amount: CGFloat) -> _InsetShape<Self> { _InsetShape(base: self, inset: amount) }
+}
+
+public struct _StrokedShape<Base: Shape>: Shape {
+    var base: Base
+    let style: StrokeStyle
+    public func path(in rect: CGRect) -> Path { base.path(in: rect).strokedPath(style) }
+    public func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize { base.sizeThatFits(proposal) }
+    public var animatableData: Base.AnimatableData {
+        get { base.animatableData }
+        set { base.animatableData = newValue }
+    }
+
+    /// Shown as it is, it is a line the backend draws.
+    public static func _makeView(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs {
+        _ShapeView<Base, ForegroundStyle>._makeView(
+            view: view.project(inputs) { _ShapeView(shape: $0.base, style: ForegroundStyle(), stroke: $0.style) }, inputs: inputs)
+    }
 }
 
 public struct _TrimmedShape<Base: Shape>: Shape {

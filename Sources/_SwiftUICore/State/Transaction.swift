@@ -44,7 +44,7 @@ public struct Animation: Hashable, Sendable, CustomStringConvertible {
         Animation(curve: .bezier(c0x, c0y, c1x, c1y), duration: duration)
     }
 
-    public static func spring(response: Double = 0.5, dampingFraction: Double = 0.825, blendDuration: Double = 0) -> Animation {
+    @_disfavoredOverload public static func spring(response: Double = 0.5, dampingFraction: Double = 0.825, blendDuration: Double = 0) -> Animation {
         Animation(curve: .spring(response: max(response, 0.01), dampingFraction: max(dampingFraction, 0)), duration: springSettlingTime(response: response, damping: dampingFraction))
     }
 
@@ -73,7 +73,11 @@ public struct Animation: Hashable, Sendable, CustomStringConvertible {
 
     public static var interpolatingSpring: Animation { interpolatingSpring() }
 
-    public static func interactiveSpring(response: Double = 0.15, dampingFraction: Double = 0.86, blendDuration: Double = 0.25) -> Animation {
+    public static func interactiveSpring(duration: Double = 0.15, extraBounce: Double = 0, blendDuration: Double = 0.25) -> Animation {
+        spring(duration: duration, bounce: 0.14 + extraBounce)
+    }
+
+    @_disfavoredOverload public static func interactiveSpring(response: Double = 0.15, dampingFraction: Double = 0.86, blendDuration: Double = 0.25) -> Animation {
         spring(response: response, dampingFraction: dampingFraction)
     }
 
@@ -258,36 +262,54 @@ final class AnimationCompletion: @unchecked Sendable {
     }
 }
 
-@MainActor
+/// Work of the main actor's from a function anything may call; nil off the main queue.
+nonisolated func onMainActor<R>(_ body: @MainActor () -> R) -> R? {
+    guard isOnMainQueue else { return nil }
+    nonisolated(unsafe) var result: R?
+    withoutActuallyEscaping(body) { body in
+        nonisolated(unsafe) let body = body
+        MainActor.assumeIsolated { result = body() }
+    }
+    return result
+}
+
+/// Off the main queue the changes are applied without the transaction: they reach the views on the main queue, later.
 public func withTransaction<Result>(_ transaction: Transaction, _ body: () throws -> Result) rethrows -> Result {
-    let saved = Transaction.current
-    // What changed before is an update of its own.
-    ViewGraph.flushChanges(before: transaction)
-    Transaction.current = transaction
-    defer {
-        Transaction.current = saved
+    guard let saved = onMainActor({ Transaction.begin(transaction) }) else { return try body() }
+    defer { _ = onMainActor { transaction.end(before: saved) } }
+    return try body()
+}
+
+extension Transaction {
+    /// Makes `transaction` the current one and returns the one before.
+    @MainActor fileprivate static func begin(_ transaction: Transaction) -> Transaction {
+        let saved = current
+        // What changed before is an update of its own.
+        ViewGraph.flushChanges(before: transaction)
+        current = transaction
+        return saved
+    }
+
+    @MainActor fileprivate func end(before saved: Transaction) {
+        Self.current = saved
         if ViewGraph.hasObservedChange { ViewGraph.flushChanges(before: saved) }
-        for completion in transaction.completions where completion.holds == 0 && !saved.completions.contains(where: { $0 === completion }) {
+        for completion in completions where completion.holds == 0 && !saved.completions.contains(where: { $0 === completion }) {
             // Nothing changed.
             DispatchQueue.main.async { MainActor.assumeIsolated { completion.finish { $0() } } }
         }
     }
-    return try body()
 }
 
-@MainActor
 public func withTransaction<R, V>(_ keyPath: WritableKeyPath<Transaction, V>, _ value: V, _ body: () throws -> R) rethrows -> R {
-    var transaction = Transaction.current
+    var transaction = onMainActor { Transaction.current } ?? Transaction()
     transaction[keyPath: keyPath] = value
     return try withTransaction(transaction, body)
 }
 
-@MainActor
 public func withAnimation<Result>(_ animation: Animation? = .default, _ body: () throws -> Result) rethrows -> Result {
     try withTransaction(Transaction(animation: animation), body)
 }
 
-@MainActor
 public func withAnimation<Result>(_ animation: Animation? = .default, completionCriteria: AnimationCompletionCriteria = .logicallyComplete, _ body: () throws -> Result, completion: @escaping @MainActor () -> Void) rethrows -> Result {
     var transaction = Transaction(animation: animation)
     transaction.addAnimationCompletion(criteria: completionCriteria, completion)
