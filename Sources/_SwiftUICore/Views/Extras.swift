@@ -487,10 +487,7 @@ public struct _MaskModifier<Mask: View>: ViewModifier {
 /// A mask's own foreground is opaque, whatever the masked view's is: `mask { Rectangle() }` hides nothing (measured).
 private struct _MaskForeground: ViewModifier {
     func body(content: Content) -> some View {
-        content.transformEnvironment(\.self) {
-            $0.foregroundStyle = AnyShapeStyle(_MaskInk())
-            $0.foregroundStyleLevels = []
-        }
+        content.environment(\.foregroundStyle, AnyShapeStyle(_MaskInk()))
     }
 }
 

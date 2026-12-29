@@ -160,10 +160,10 @@ public struct Image: Equatable {
         }
         if environment._isRedacted { resolved.redactedColor = ForegroundStyle()._resolveColor(in: environment) }
         if case .system = source {
-            let levels = environment.foregroundStyleLevels
+            let foreground = environment.foregroundStyle?.base as? _ForegroundLevels, levels = foreground?.levels ?? []
             resolved.renderingMode = environment.symbolRenderingMode ?? (levels.count > 1 ? .palette : nil)
             if resolved.renderingMode == .palette || resolved.renderingMode == .hierarchical {
-                resolved.paletteColors = levels.isEmpty ? (tint.map { [$0] } ?? []) : levels.compactMap { $0._resolveColor(in: environment) }
+                resolved.paletteColors = levels.isEmpty ? (tint.map { [$0] } ?? []) : levels.indices.map { foreground!._resolvePaint(level: $0, in: environment).color }
             }
             if !environment._symbolEffectsRemoved { resolved.symbolEffects = environment._symbolEffects }
             resolved.contentTransition = environment.contentTransition

@@ -18,6 +18,7 @@ func makeWritingEnvironment<Value>(
     parent: Attribute<EnvironmentValues>,
     subgraph: Subgraph,
     value: @escaping @MainActor () -> Value,
+    isWritten: @escaping @MainActor (EnvironmentValues, Value) -> Bool,
     write: @escaping (inout EnvironmentValues, Value) -> Void
 ) -> Attribute<EnvironmentValues> {
     let cache = EnvironmentWriteCache<Value>()
@@ -28,7 +29,9 @@ func makeWritingEnvironment<Value>(
             return result
         }
         var environment = base
-        write(&environment, newValue)
+        // A value that is there already isn't written: a view given the font around it has none of its own, and takes
+        // the one of the place it is put in.
+        if !isWritten(base, newValue) { write(&environment, newValue) }
         cache.parentHead = base.head
         cache.value = newValue
         cache.result = environment
@@ -40,6 +43,10 @@ func makeWritingEnvironment<Value>(
 struct _KeyedValue<Value> {
     let keyPath: WritableKeyPath<EnvironmentValues, Value>
     let value: Value
+
+    @MainActor static func isWritten(in environment: EnvironmentValues, _ entry: Self) -> Bool {
+        GraphComparison.isIdentical(environment[keyPath: entry.keyPath], entry.value)
+    }
 }
 
 // The conformances are in an extension, so the type isn't main-actor isolated: `environment(_:_:)` is nonisolated.
@@ -59,7 +66,7 @@ extension _EnvironmentKeyWritingModifier: ViewModifier, EnvironmentModifier {
     // The modifier is only read in rules: its value may depend on layout (e.g. a font sized
     // from a GeometryReader proxy), which doesn't exist while the graph is being built.
     static func makeEnvironment(modifier: _GraphValue<Self>, environment: Attribute<EnvironmentValues>, subgraph: Subgraph) -> Attribute<EnvironmentValues> {
-        makeWritingEnvironment(parent: environment, subgraph: subgraph, value: { _KeyedValue(keyPath: modifier.value.keyPath, value: modifier.value.value) }) { environment, entry in
+        makeWritingEnvironment(parent: environment, subgraph: subgraph, value: { _KeyedValue(keyPath: modifier.value.keyPath, value: modifier.value.value) }, isWritten: _KeyedValue.isWritten(in:_:)) { environment, entry in
             environment[keyPath: entry.keyPath] = entry.value
         }
     }
@@ -76,7 +83,7 @@ public struct _EnvironmentTransformModifier<Value>: ViewModifier, EnvironmentMod
             var value = environment.value[keyPath: current.keyPath]
             current.transform(&value)
             return _KeyedValue(keyPath: current.keyPath, value: value)
-        }) { environment, entry in
+        }, isWritten: _KeyedValue.isWritten(in:_:)) { environment, entry in
             environment[keyPath: entry.keyPath] = entry.value
         }
     }
@@ -87,7 +94,7 @@ struct _EnvironmentObjectModifier<Object: AnyObject>: ViewModifier, EnvironmentM
     typealias Body = Never
 
     static func makeEnvironment(modifier: _GraphValue<Self>, environment: Attribute<EnvironmentValues>, subgraph: Subgraph) -> Attribute<EnvironmentValues> {
-        makeWritingEnvironment(parent: environment, subgraph: subgraph, value: { modifier.value.object }) { environment, object in
+        makeWritingEnvironment(parent: environment, subgraph: subgraph, value: { modifier.value.object }, isWritten: { $0[object: Object.self] === $1 }) { environment, object in
             environment[object: Object.self] = object
         }
     }
@@ -169,16 +176,12 @@ extension View {
     }
 
     public func foregroundStyle<S1: ShapeStyle, S2: ShapeStyle>(_ primary: S1, _ secondary: S2) -> some View {
-        transformEnvironment(\.self) { environment in
-            environment.foregroundStyle = AnyShapeStyle(primary)
-            environment.foregroundStyleLevels = [AnyShapeStyle(primary), AnyShapeStyle(secondary)]
-        }
+        transformEnvironment(\.foregroundStyle) { $0 = AnyShapeStyle(_ForegroundLevels([AnyShapeStyle(primary), AnyShapeStyle(secondary)], over: $0)) }
     }
 
     public func foregroundStyle<S1: ShapeStyle, S2: ShapeStyle, S3: ShapeStyle>(_ primary: S1, _ secondary: S2, _ tertiary: S3) -> some View {
-        transformEnvironment(\.self) { environment in
-            environment.foregroundStyle = AnyShapeStyle(primary)
-            environment.foregroundStyleLevels = [AnyShapeStyle(primary), AnyShapeStyle(secondary), AnyShapeStyle(tertiary)]
+        transformEnvironment(\.foregroundStyle) {
+            $0 = AnyShapeStyle(_ForegroundLevels([AnyShapeStyle(primary), AnyShapeStyle(secondary), AnyShapeStyle(tertiary)], over: $0))
         }
     }
 
@@ -362,16 +365,11 @@ extension EnvironmentValues {
 public enum SidebarRowSize: Hashable, Sendable, CaseIterable { case small, medium, large }
 public enum BackgroundProminence: Hashable, Sendable { case standard, increased }
 
-struct ForegroundStyleLevelsKey: EnvironmentKey { static let defaultValue: [AnyShapeStyle] = [] }
 struct SidebarRowSizeKey: EnvironmentKey { static let defaultValue = SidebarRowSize.medium }
 struct BackgroundProminenceKey: EnvironmentKey { static let defaultValue = BackgroundProminence.standard }
 struct AppearsActiveKey: EnvironmentKey { static let defaultValue = true }
 
 extension EnvironmentValues {
-    var foregroundStyleLevels: [AnyShapeStyle] {
-        get { self[ForegroundStyleLevelsKey.self] }
-        set { self[ForegroundStyleLevelsKey.self] = newValue }
-    }
     public var sidebarRowSize: SidebarRowSize {
         get { self[SidebarRowSizeKey.self] }
         set { self[SidebarRowSizeKey.self] = newValue }

@@ -66,6 +66,8 @@ struct _TouchToggleButton<Label: View>: View {
     let label: Label
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\._isInBar) private var isInBar
+    @Environment(\.buttonStyle) private var style
+    @Environment(\.tint) private var tint
 
     var body: some View {
         if isInBar {
@@ -83,7 +85,14 @@ struct _TouchToggleButton<Label: View>: View {
                 .contentShape(Capsule())
         }
         .environment(\.buttonStyle, .borderless)
-        .background { if isOn.wrappedValue { Capsule().fill(.tint).opacity(isEnabled ? 0.18 : 0.08) } }
+        .background {
+            let isBordered = style == .bordered || style == .borderedProminent
+            if isOn.wrappedValue, isEnabled || !isBordered {
+                Capsule().fill(.tint).opacity(isBordered && tint != nil ? 0.25 : 0.18)
+            } else if isBordered {
+                Capsule().fill(Color.touchPlatter)
+            }
+        }
         .accessibilityAddTraits(isOn.wrappedValue ? .isSelected : [])
     }
 }
@@ -151,6 +160,8 @@ struct _TouchBar: View {
 }
 
 extension Color {
+    /// Under a bordered button (`secondarySystemFill`)
+    static let touchPlatter = dynamic(rgb(0.471, 0.471, 0.502, 0.16), rgb(0.471, 0.471, 0.502, 0.32))
     static let controlTrack = dynamic(rgb(0.471, 0.471, 0.502, 0.16), rgb(0.471, 0.471, 0.502, 0.36))
     static let segmentTrack = dynamic(rgb(0.463, 0.463, 0.502, 0.12), rgb(0.463, 0.463, 0.502, 0.24))
     static let segmentSelection = dynamic(rgb(1, 1, 1), rgb(0.357, 0.357, 0.373))

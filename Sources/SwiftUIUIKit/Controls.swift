@@ -6,6 +6,9 @@ import _SwiftUICore
 final class ButtonNodeView: NodeView {
     private var info: ResolvedButton?
     private var glass: BackdropView?
+    /// The platter of a circle around a wider label: it is only as wide as the button is high.
+    private var disc: UIView?
+    private var fill: UIColor?
     override var showsPress: Bool { true }
     override func showPressed(_ pressed: Bool) { isPressed = pressed }
     private var isPressed = false {
@@ -13,6 +16,7 @@ final class ButtonNodeView: NodeView {
             guard isPressed != oldValue else { return }
             if fillsRow { row?.setRowPressed(isPressed) }
             updateLook()
+            layoutContents()
         }
     }
     /// Touches anywhere on its list row press it.
@@ -42,14 +46,16 @@ final class ButtonNodeView: NodeView {
         accessibilityTraits = info?.isEnabled == false ? [.button, .notEnabled] : info?.isOn == true ? [.button, .selected] : .button
     }
 
+    override var underlay: UIView? { glass ?? disc }
+
     private var hasBezel: Bool { info.map { ![.plain, .borderless, .link].contains($0.style) } ?? false }
 
     private func updateLook() {
         guard let info else { return }
         var fill: UIColor?
         switch info.style {
-        case .automatic, .bordered: fill = (info.isEnabled ? info.tint : nil).map { UIColor(filtered($0)).withAlphaComponent(0.25) } ?? (info.isOn ? .secondarySystemFill : .tertiarySystemFill)
-        case .borderedProminent: fill = !info.isEnabled ? .tertiarySystemFill : info.tint.map { UIColor(filtered($0)) } ?? tintColor
+        case .automatic, .bordered: fill = (info.isEnabled ? info.tint : nil).map { UIColor(filtered($0)).withAlphaComponent(0.25) } ?? .secondarySystemFill
+        case .borderedProminent: fill = !info.isEnabled ? .secondarySystemFill : info.tint.map { UIColor(filtered($0)) } ?? tintColor
         case .plain, .borderless, .link: fill = nil
         }
         if #available(iOS 26.0, *), info.isGlass {
@@ -71,8 +77,11 @@ final class ButtonNodeView: NodeView {
             glass?.removeFromSuperview()
             glass = nil
         }
-        layer.backgroundColor = fill?.resolvedColor(with: traitCollection).cgColor
-        baseAlpha = !info.isEnabled && info.style == .plain ? 0.4 : isPressed && !(fillsRow && row != nil) ? (hasBezel ? 0.75 : 0.45) : 1
+        fill = fill?.resolvedColor(with: traitCollection)
+        // Disabled, the label is fainter and the platter isn't.
+        if !info.isEnabled, let color = fill { fill = color.withAlphaComponent(min(color.cgColor.alpha / 0.75, 1)) }
+        self.fill = fill
+        baseAlpha = !info.isEnabled ? (info.style == .plain ? 0.5 : hasBezel && !info.isGlass ? 0.75 : 1) : isPressed && !(fillsRow && row != nil) ? (hasBezel ? 0.75 : 0.45) : 1
     }
 
     private func filtered(_ color: Color.Resolved) -> Color.Resolved { colorFilter?.apply(color) ?? color }
@@ -80,20 +89,42 @@ final class ButtonNodeView: NodeView {
     override func layoutContents() {
         guard let info, hasBezel else {
             layer.cornerRadius = 0
+            layer.backgroundColor = nil
+            disc?.removeFromSuperview()
+            disc = nil
             return
         }
         let half = min(bounds.width, bounds.height) / 2
         layer.cornerCurve = .continuous
         switch info.borderShape._kind {
+        case .circle where bounds.width != bounds.height:
+            let frame = CGRect(x: bounds.midX - half, y: bounds.midY - half, width: half * 2, height: half * 2)
+            layer.backgroundColor = nil
+            layer.cornerRadius = 0
+            if let glass { return glass.layAsBezel(in: frame, radius: half) }
+            let disc = self.disc ?? UIView()
+            if self.disc == nil {
+                disc.isUserInteractionEnabled = false
+                insertSubview(disc, at: 0)
+                self.disc = disc
+            }
+            disc.frame = frame
+            disc.layer.cornerRadius = half
+            disc.backgroundColor = fill
+            return
         case .capsule, .circle, .automatic: layer.cornerRadius = half
         case .roundedRectangle(let radius): layer.cornerRadius = min(radius ?? 10, half)
         }
+        disc?.removeFromSuperview()
+        disc = nil
+        layer.backgroundColor = fill?.cgColor
         glass?.layAsBezel(in: bounds, radius: layer.cornerRadius)
     }
 
     override func traitCollectionDidChange(_ previous: UITraitCollection?) {
         super.traitCollectionDidChange(previous)
         updateLook()
+        layoutContents()
     }
 
     /// The label takes no touches of its own.

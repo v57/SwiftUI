@@ -16,7 +16,10 @@ public struct EnvironmentValues: CustomStringConvertible {
         let key: ObjectIdentifier
         let value: Any
         let next: Node?
+        /// How many nodes are under this one
+        let depth: Int
         init(key: ObjectIdentifier, value: Any, next: Node?) {
+            depth = next.map { $0.depth + 1 } ?? 0
             self.key = key
             self.value = value
             self.next = next
@@ -38,6 +41,25 @@ public struct EnvironmentValues: CustomStringConvertible {
 
     mutating func store(_ key: ObjectIdentifier, _ value: Any) {
         head = Node(key: key, value: value, next: head)
+    }
+
+    /// These values, with everything written in `other` since the two were one on top.
+    func merging(_ other: EnvironmentValues) -> EnvironmentValues {
+        var mine = head, theirs = other.head, written: [Node] = []
+        while let node = theirs, node.depth > mine?.depth ?? -1 {
+            written.append(node)
+            theirs = node.next
+        }
+        while let node = mine, node.depth > theirs?.depth ?? -1 { mine = node.next }
+        while let node = theirs, node !== mine {
+            written.append(node)
+            theirs = node.next
+            mine = mine?.next
+        }
+        if mine === head { return other }
+        var result = self
+        for node in written.reversed() { result.store(node.key, node.value) }
+        return result
     }
 
     public subscript<K: EnvironmentKey>(key: K.Type) -> K.Value {
@@ -67,6 +89,19 @@ public struct EnvironmentValues: CustomStringConvertible {
 extension EnvironmentValues: _GraphComparable {
     public static func _isIdentical(_ lhs: EnvironmentValues, _ rhs: EnvironmentValues) -> Bool {
         lhs.head === rhs.head
+    }
+}
+
+/// The last merge, so an environment that comes out the same stays the same one.
+@MainActor
+final class MergedEnvironmentCache {
+    private var last: (own: EnvironmentValues, place: EnvironmentValues, result: EnvironmentValues)?
+
+    func value(own: EnvironmentValues, place: EnvironmentValues) -> EnvironmentValues {
+        if let last, last.own.head === own.head, last.place.head === place.head { return last.result }
+        let result = place.merging(own)
+        last = (own, place, result)
+        return result
     }
 }
 

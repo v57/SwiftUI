@@ -89,6 +89,7 @@ public final class UIKitBackend: RenderBackend {
             if effect.mask !== source { effect.mask = source }
             (source as? NodeView)?.remainderAround = effect.pixelRemainder
         }
+        if let underlay = (view as? NodeView)?.underlay { views.insert(underlay, at: 0) }
         let current = container.subviews
         if current.count == views.count, zip(current, views).allSatisfy({ $0 === $1 }) { return }
         let kept = Set(views.map(ObjectIdentifier.init))
@@ -106,7 +107,7 @@ public final class UIKitBackend: RenderBackend {
         let container = (view as? NodeView)?.childContainer ?? view as! UIView
         let current = container.subviews
         // Only when the view still holds the list the renderer last gave it.
-        guard current.count - range.count + children.count == all.count, range.upperBound <= current.count else {
+        guard (view as? NodeView)?.underlay == nil, current.count - range.count + children.count == all.count, range.upperBound <= current.count else {
             return setChildren(of: view, node: node, to: all)
         }
         let inserted = Set(children.map(ObjectIdentifier.init))
@@ -332,6 +333,7 @@ enum UIKitControls {
             default:
                 var metrics = ControlMetrics(contentInsets: EdgeInsets(top: 7, leading: 12, bottom: 7, trailing: 12), minSize: CGSize(width: 0, height: 34))
                 metrics.sizeTable = buttonSizes
+                metrics.fitsLabel = true
                 return metrics
             }
         case .checkbox:

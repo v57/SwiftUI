@@ -73,7 +73,7 @@ public struct Subview: View, Identifiable {
         // Keep the element's traits (tags, container values) for containers of subviews.
         let element = AnyAttribute.withoutDependencies { view.attribute.value.element }
         return _ViewListOutputs(list: ViewList(element: ViewListElement(traits: element.traits) { placement in
-            element.make(placement)
+            element.make(inputs.instantiate(placement))
         }))
     }
 }
@@ -273,7 +273,7 @@ public struct _SectionsGroup<Base: View, Result: View>: View {
 func _subviewsList(_ subviews: [Subview], inputs: _ViewListInputs) -> _ViewListOutputs {
     _ViewListOutputs(list: ViewList(nodes: subviews.map { subview in
         .nested(.explicit(AnyHashable(subview.id)), ViewList(element: ViewListElement(traits: subview.element.traits) { placement in
-            subview.element.make(placement)
+            subview.element.make(inputs.instantiate(placement))
         }))
     }))
 }

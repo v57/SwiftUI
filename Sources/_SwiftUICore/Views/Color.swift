@@ -348,8 +348,38 @@ struct _InheritedForegroundStyle: ShapeStyle, Equatable {
     static func storing<S: ShapeStyle>(_ style: S, over current: AnyShapeStyle?) -> AnyShapeStyle? {
         if style is ForegroundStyle || (style as? AnyShapeStyle)?.base is ForegroundStyle { return current }
         let erased = AnyShapeStyle(style)
-        guard String(reflecting: type(of: erased.base)).contains("ForegroundStyle") else { return erased }
+        if erased.base is Color { return erased }
+        let name = String(reflecting: type(of: erased.base))
+        guard name.contains("ForegroundStyle") || current != nil && name.contains("HierarchicalShapeStyle") else { return erased }
         return AnyShapeStyle(_InheritedForegroundStyle(style: erased, parent: current))
+    }
+
+    /// The style the levels of `current` are levels of: `.secondary` in `.secondary` is `.secondary` (measured).
+    static func base(of current: AnyShapeStyle?) -> AnyShapeStyle? {
+        var style = current
+        while let inherited = style?.base as? _InheritedForegroundStyle, inherited.style.base is HierarchicalShapeStyle { style = inherited.parent }
+        // The label colors are the levels' own.
+        let isLabel = style?.base is HierarchicalShapeStyle || (style?.base as? Color).map { $0 == .primary || $0 == .secondary } ?? false
+        return isLabel ? nil : style
+    }
+}
+
+/// `foregroundStyle(_:_:_:)`: a style for each level; the levels after the last are the last one too.
+struct _ForegroundLevels: ShapeStyle, Equatable {
+    let levels: [AnyShapeStyle]
+    let parent: AnyShapeStyle?
+
+    init(_ levels: [AnyShapeStyle], over current: AnyShapeStyle?) {
+        self.levels = levels
+        parent = _InheritedForegroundStyle.base(of: current)
+    }
+
+    func _resolvePaint(in environment: EnvironmentValues) -> ResolvedPaint { _resolvePaint(level: 0, in: environment) }
+
+    func _resolvePaint(level: Int, in environment: EnvironmentValues) -> ResolvedPaint {
+        var outer = environment
+        outer.foregroundStyle = parent
+        return levels[min(level, levels.count - 1)]._resolvePaint(in: outer)
     }
 }
 
@@ -361,11 +391,10 @@ struct _MaskInk: ShapeStyle {
 public struct HierarchicalShapeStyle: ShapeStyle, Hashable {
     let level: Int
     public func _resolvePaint(in environment: EnvironmentValues) -> ResolvedPaint {
+        let style = _InheritedForegroundStyle.base(of: environment.foregroundStyle)
         // Explicit levels (`foregroundStyle(_:_:_:)`) win.
-        let levels = environment.foregroundStyleLevels
-        if level < levels.count { return levels[level]._resolvePaint(in: environment) }
-        // macOS label colors: primary .85, secondary .5 (.55 dark), tertiary .26 (.25 dark),
-        // quaternary .1; a custom foreground style is scaled by the same ratios.
+        if let levels = style?.base as? _ForegroundLevels { return levels._resolvePaint(level: level, in: environment) }
+        // macOS label colors: primary .85, secondary .5 (.55 dark), tertiary .26 (.25 dark), quaternary .1.
         let isDark = environment.colorScheme == .dark
         #if os(iOS)
         // iOS label colors
@@ -374,10 +403,12 @@ public struct HierarchicalShapeStyle: ShapeStyle, Hashable {
         let alphas: [Float] = isDark ? [0.85, 0.55, 0.25, 0.1] : [0.85, 0.5, 0.26, 0.1]
         #endif
         let alpha = alphas[min(level, alphas.count - 1)]
-        if let style = environment.foregroundStyle, !(style.base is HierarchicalShapeStyle) {
+        if let style {
             var base = style._resolveColor(in: environment)
-            // In a mask primary is solid, and the levels under it keep their own opacity (measured).
-            base.opacity *= style.base is _MaskInk ? (level == 0 ? 1 : alpha) : alpha / alphas[0]
+            // A color of the app's has levels of its own, the same on every platform and in dark. In a mask primary is
+            // solid, and the levels under it keep the labels' opacity (measured).
+            let levels: [Float] = [1, 0.5, 0.25, 0.18]
+            base.opacity *= style.base is _MaskInk ? (level == 0 ? 1 : alpha) : levels[min(level, levels.count - 1)]
             return .color(base)
         }
         #if os(iOS)

@@ -456,6 +456,13 @@ struct AnyLabelStyleBox {
     let identity: ObjectIdentifier
     /// The style value: a style whose properties change (e.g. `TabStyle(selected:)`) is a new style.
     nonisolated(unsafe) let style: Any
+
+    nonisolated init<S: LabelStyle>(_ style: S) {
+        nonisolated(unsafe) let style = style
+        make = { AnyView(style.makeBody(configuration: $0)) }
+        identity = ObjectIdentifier(S.self)
+        self.style = style
+    }
 }
 
 extension AnyLabelStyleBox: _GraphComparable {
@@ -466,7 +473,7 @@ extension AnyLabelStyleBox: _GraphComparable {
 
 extension View {
     public func labelStyle<S: LabelStyle>(_ style: S) -> some View {
-        environment(\.labelStyleBox, AnyLabelStyleBox(make: { AnyView(style.makeBody(configuration: $0)) }, identity: ObjectIdentifier(S.self), style: style))
+        environment(\.labelStyleBox, AnyLabelStyleBox(style))
     }
 }
 

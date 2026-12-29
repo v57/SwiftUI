@@ -224,9 +224,12 @@ public struct _ViewInputs {
         #if os(iOS)
         var inputs = _ViewListInputs(host: host, subgraph: subgraph, environment: environment, depth: depth, path: path, modifierContent: modifierContent, animationScope: animationScope)
         inputs.collectsMenu = collectsMenu
+        inputs.containerEnvironment = environment
         return inputs
         #else
-        return _ViewListInputs(host: host, subgraph: subgraph, environment: environment, depth: depth, path: path, modifierContent: modifierContent, animationScope: animationScope)
+        var inputs = _ViewListInputs(host: host, subgraph: subgraph, environment: environment, depth: depth, path: path, modifierContent: modifierContent, animationScope: animationScope)
+        inputs.containerEnvironment = environment
+        return inputs
         #endif
     }
 
@@ -264,6 +267,8 @@ public struct _ViewListInputs {
     unowned let host: ViewGraph
     var subgraph: Subgraph
     var environment: Attribute<EnvironmentValues>
+    /// The environment of the container the list was made for: what `environment` has over it was written on the views.
+    var containerEnvironment: Attribute<EnvironmentValues>?
     var depth: Int
     var path: ViewPath
     var modifierContent: ModifierContentEntry?
@@ -296,14 +301,24 @@ public struct _ViewListInputs {
         return copy
     }
 
+    /// The environment of an element at `placement`: the one it was written in, or placed somewhere else (a subview of
+    /// `Group(subviews:)` with modifiers of its own, or in another stack) the place's with what was written on the
+    /// element over it. Its bodies in the list ran before and keep the one they were written in, as in Apple's.
+    private func environment(at placement: _ViewInputs) -> Attribute<EnvironmentValues> {
+        let own = environment, place = placement.environment
+        if place === own || place === containerEnvironment { return own }
+        let cache = MergedEnvironmentCache()
+        return Attribute<EnvironmentValues>(placement.subgraph) { cache.value(own: own.value, place: place.value) }
+    }
+
     /// Combines the list-level context captured by an element with placement from the container.
     func instantiate(_ placement: _ViewInputs) -> _ViewInputs {
         var inputs = placement
-        inputs.environment = environment
+        inputs.environment = environment(at: placement)
         #if os(iOS)
         if let words = placement.rowWords {
             inputs.rowWords = nil
-            inputs.environment = words.value(over: environment, in: placement.subgraph)
+            inputs.environment = words.value(over: inputs.environment, in: placement.subgraph)
         }
         #endif
         inputs.path = path

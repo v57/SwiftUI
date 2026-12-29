@@ -450,6 +450,8 @@ public struct ControlMetrics: Hashable, Sendable {
     public var contentInsets: EdgeInsets
     /// Fixed or minimum size of the control chrome.
     public var minSize: CGSize
+    /// A button is its label with the insets around it, however small the label (iOS); `minSize` is a usual one's.
+    public var fitsLabel = false
     /// Ideal width for controls without intrinsic width (text fields, sliders).
     public var idealWidth: CGFloat
     /// Height independent of the content's font (e.g. rounded-border text fields).

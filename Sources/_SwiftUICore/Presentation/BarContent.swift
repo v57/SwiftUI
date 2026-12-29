@@ -60,10 +60,7 @@ extension EnvironmentValues {
         if font == nil { font = .body.weight(.medium) }
         imageScale = .large
         _isInBar = true
-        if labelStyleBox == nil {
-            let style = IconOnlyLabelStyle()
-            labelStyleBox = AnyLabelStyleBox(make: { AnyView(style.makeBody(configuration: $0)) }, identity: ObjectIdentifier(IconOnlyLabelStyle.self), style: style)
-        }
+        if labelStyleBox == nil { labelStyleBox = AnyLabelStyleBox(IconOnlyLabelStyle()) }
         if toggleStyle == .automatic || toggleStyle == .switch { toggleStyle = .button }
         menuIndicatorVisibility = .hidden
     }

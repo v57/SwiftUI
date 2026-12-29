@@ -11,6 +11,8 @@ class NodeView: UIView {
 
     /// Where the renderer's children go.
     var childContainer: UIView { self }
+    /// A view of its own under its children's (a button's glass)
+    var underlay: UIView? { nil }
 
     override init(frame: CGRect) {
         super.init(frame: frame)

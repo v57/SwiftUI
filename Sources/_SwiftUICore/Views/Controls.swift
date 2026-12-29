@@ -322,7 +322,7 @@ public struct _PlatformButton<Label: View>: View {
             let isDestructive = view.attribute.value.role == .destructive
             #if os(iOS)
             // A bordered button is gray, whatever it does, unless it has a tint.
-            let tint = isDestructive && style.value == .borderedProminent ? Color.red.resolve(in: env) : env.tint?.resolve(in: env)
+            let tint = env.tint?.resolve(in: env) ?? (isDestructive && style.value == .borderedProminent ? Color.red.resolve(in: env) : nil)
             #else
             let tint = isDestructive ? Color.red.resolve(in: env) : env.tint?.resolve(in: env)
             #endif
@@ -360,24 +360,36 @@ public struct _PlatformButton<Label: View>: View {
         labelInputs.environment = Attribute<EnvironmentValues>(inputs.subgraph) {
             var env = environment.value
             let role = viewAttribute.value.role
+            #if os(iOS)
+            // A label in a circle is its icon.
+            if env.buttonBorderShape == .circle, env.labelStyleBox == nil, !env._buttonIsGlass, [.bordered, .borderedProminent].contains(env.buttonStyle.onPlatform) {
+                env.labelStyleBox = AnyLabelStyleBox(IconOnlyLabelStyle())
+            }
+            // The app's own foreground style is the button's, whatever its style and role are, disabled too.
+            if env.foregroundStyle != nil {
+                if env.font == nil, let font = Font.controlFont(env.controlSize) { env.font = font }
+                return env
+            }
+            #endif
             switch env.buttonStyle.onPlatform {
             case .borderedProminent:
                 if env.appearsActive || env.tint != nil || role == .destructive { env.foregroundStyle = AnyShapeStyle(Color.white) }
             case .link: env.foregroundStyle = AnyShapeStyle(env.tint ?? .link)
             #if os(iOS)
             case .bordered:
-                if env.foregroundStyle == nil, role != .destructive { env.foregroundStyle = env._buttonIsGlass ? AnyShapeStyle(HierarchicalShapeStyle.primary) : AnyShapeStyle(env.tint ?? .accentColor) }
+                if role != .destructive || env._buttonIsGlass { env.foregroundStyle = AnyShapeStyle(env.tint ?? (env._buttonIsGlass ? .primary : .accentColor)) }
             #endif
             case .borderless:
                 if env.foregroundStyle == nil, role != .destructive { env.foregroundStyle = AnyShapeStyle(env.tint ?? .accentColor) }
             default: break
             }
-            if role == .destructive, env.buttonStyle != .borderedProminent {
-                env.foregroundStyle = AnyShapeStyle(Color.red)
-            }
             #if os(iOS)
-            // Disabled, a button is gray, whatever its colours are.
+            // A tint is a destructive button's color too.
+            if role == .destructive, env.buttonStyle != .borderedProminent, !env._buttonIsGlass { env.foregroundStyle = AnyShapeStyle(env.tint ?? .red) }
+            // Disabled, a button is gray, whatever its tint is.
             if !env.isEnabled, env.buttonStyle != .plain { env.foregroundStyle = AnyShapeStyle(Color.disabledLabel) }
+            #else
+            if role == .destructive, env.buttonStyle != .borderedProminent { env.foregroundStyle = AnyShapeStyle(Color.red) }
             #endif
             if env.font == nil, let font = Font.controlFont(env.controlSize) { env.font = font }
             return env
@@ -469,13 +481,25 @@ final class ButtonComputer: UnaryLayoutComputer {
         super.init(child: child, path: path, tracer: tracer)
     }
 
+    private var insets: EdgeInsets {
+        var insets = metrics.contentInsets
+        if metrics.fitsLabel, isCircle { (insets.leading, insets.trailing) = (insets.top, insets.bottom) }
+        return insets
+    }
+
     override func computeSize(_ proposal: ProposedViewSize) -> CGSize {
-        let insets = metrics.contentInsets
+        let insets = self.insets
         let inner = ProposedViewSize(
             width: proposal.width.map { max(0, $0 - insets.horizontal) },
             height: proposal.height.map { max(0, $0 - insets.vertical) }
         )
         let label = child.sizeThatFits(inner)
+        if metrics.fitsLabel {
+            // A circle takes no more room than the label either: it is drawn as wide as the shorter side.
+            var size = CGSize(width: label.width + (isCircle ? insets.vertical : insets.horizontal), height: label.height + insets.vertical)
+            if isFlexible, let width = proposal.width, width.isFinite { size.width = max(size.width, width) }
+            return size
+        }
         var size = CGSize(
             width: max(metrics.minSize.width, label.width + insets.horizontal),
             height: max(metrics.minSize.height, label.height + insets.vertical)
@@ -500,7 +524,7 @@ final class ButtonComputer: UnaryLayoutComputer {
     }
 
     override func placeChild(in geometry: ViewGeometry, child: LayoutComputer) -> ViewGeometry {
-        let insets = metrics.contentInsets
+        let insets = self.insets
         let inner = CGSize(width: max(0, geometry.size.width - insets.horizontal), height: max(0, geometry.size.height - insets.vertical))
         let size = child.sizeThatFits(ProposedViewSize(inner))
         let innerGeometry = ViewGeometry(origin: CGPoint(x: geometry.origin.x + insets.leading, y: geometry.origin.y + insets.top), size: inner, proposal: ProposedViewSize(inner))
