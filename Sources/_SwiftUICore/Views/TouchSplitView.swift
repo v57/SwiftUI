@@ -36,6 +36,12 @@ struct _TouchSplitColumns<Sidebar: View, Content: View, Detail: View>: View {
     let visibility: Binding<NavigationSplitViewVisibility>
     @State private var sidebarWidth: CGFloat?
     @State private var contentWidth: CGFloat = 340
+    /// A hidden column stays, with what it keeps (its scroll position, its state); it counts as gone once it has been
+    /// on the screen.
+    @State private var sidebarWasShown = false
+    @State private var contentWasShown = false
+    /// `toolbar(removing: .sidebarToggle)` in the sidebar holds for the columns' bars too.
+    @State private var removesToggle = false
     @Environment(\.navigationSplitViewStyle) private var style
 
     /// What of the columns shows in a window: the detail alone until there is room for more.
@@ -50,13 +56,13 @@ struct _TouchSplitColumns<Sidebar: View, Content: View, Detail: View>: View {
     static func shown(_ visibility: NavigationSplitViewVisibility, in size: CGSize, hasContent: Bool, sidebarWidth: CGFloat, contentWidth: CGFloat, isProminent: Bool = false) -> Shown {
         let isWide = size.width > size.height
         guard hasContent else {
-            switch visibility {
+            switch visibility.choice {
             case .automatic: return Shown(sidebar: isWide, content: false, overlays: false, visibility: isWide ? .all : .automatic)
             case .detailOnly: return Shown(sidebar: false, content: false, overlays: false, visibility: .detailOnly)
             case .all, .doubleColumn: return Shown(sidebar: true, content: false, overlays: isProminent, visibility: .all)
             }
         }
-        switch visibility {
+        switch visibility.choice {
         case .automatic: return Shown(sidebar: false, content: isWide, overlays: false, visibility: .automatic)
         case .detailOnly: return Shown(sidebar: false, content: false, overlays: false, visibility: .detailOnly)
         case .doubleColumn: return Shown(sidebar: false, content: true, overlays: false, visibility: .doubleColumn)
@@ -80,16 +86,18 @@ struct _TouchSplitColumns<Sidebar: View, Content: View, Detail: View>: View {
                         .accessibilityHidden(true)
                         .transition(.opacity)
                 }
-                if shown.sidebar {
+                Group {
                     sidebar
                         .environment(\.isSidebarColumn, true)
                         .frame(width: sidebarWidth)
                         .frame(maxHeight: .infinity)
                         .onPreferenceChange(ColumnWidthKey.self) { if let width = $0 { self.sidebarWidth = width } }
+                        .onPreferenceChange(NavigationChromeKey.self) { removesToggle = $0.removesSidebarToggle }
                         .modifier(_ColumnBar(toggleSidebar: { toggle(shown, hasContent: hasContent) }, isSidebar: true))
                         .environment(\.horizontalSizeClass, .compact)
                         .background { _SidebarGlass() }
-                        .transition(.move(edge: .leading))
+                        .modifier(_ColumnPresence(isShown: shown.sidebar, wasShown: $sidebarWasShown))
+                        .offset(x: shown.sidebar ? 0 : -sidebarWidth - geometry.safeAreaInsets.leading - 20)
                 }
             }
             // The app reads which columns there are; three don't fit beside each other in a narrow window at once.
@@ -115,25 +123,40 @@ struct _TouchSplitColumns<Sidebar: View, Content: View, Detail: View>: View {
         let beside = shown.sidebar && !shown.overlays ? sidebarWidth : 0
         let show: @MainActor () -> Void = { toggle(shown, hasContent: hasContent) }
         return HStack(spacing: 0) {
-            if let content, shown.content {
+            if let content {
                 content
                     .environment(\._isContentColumn, true)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .onPreferenceChange(ColumnWidthKey.self) { if let width = $0 { contentWidth = width } }
-                    .modifier(_ColumnBar(toggleSidebar: shown.sidebar ? nil : show))
+                    .modifier(_ColumnBar(toggleSidebar: shown.sidebar ? nil : show, removesToggle: removesToggle))
                     .environment(\.horizontalSizeClass, .compact)
                     // What it is over runs on under the sidebar.
                     .safeAreaPadding(.leading, beside)
                     .frame(width: contentWidth + beside)
-                    .transition(.move(edge: .leading))
-                _SplitDivider().ignoresSafeArea()
+                    .overlay(alignment: .trailing) { _SplitDivider().ignoresSafeArea().offset(x: 1) }
+                    .modifier(_ColumnPresence(isShown: shown.content, wasShown: $contentWasShown))
+                    .frame(width: shown.content ? contentWidth + beside + 1 : 0, alignment: shown.content ? .leading : .trailing)
             }
             // The column stays when its content is empty.
             ZStack { detail }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .modifier(_ColumnBar(toggleSidebar: shown.sidebar || shown.content ? nil : show))
+                .modifier(_ColumnBar(toggleSidebar: shown.sidebar || shown.content ? nil : show, removesToggle: removesToggle, keepsRoom: shown.sidebar ? !removesToggle : true))
                 .safeAreaPadding(.leading, shown.content ? 0 : beside)
         }
+    }
+}
+
+/// A column out of sight takes no touches and says nothing.
+private struct _ColumnPresence: ViewModifier {
+    let isShown: Bool
+    @Binding var wasShown: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .modifier(_ScreenPresenceScope(isTop: isShown || !wasShown))
+            .allowsHitTesting(isShown)
+            .accessibilityHidden(!isShown)
+            .onChange(of: isShown, initial: true) { _, now in if now { wasShown = true } }
     }
 }
 
@@ -141,6 +164,9 @@ struct _TouchSplitColumns<Sidebar: View, Content: View, Detail: View>: View {
 struct _ColumnBar: ViewModifier {
     let toggleSidebar: (@MainActor () -> Void)?
     var isSidebar = false
+    var removesToggle = false
+    /// Its bar is there with nothing in it.
+    var keepsRoom = false
 
     func body(content: Content) -> some View {
         content
@@ -149,6 +175,8 @@ struct _ColumnBar: ViewModifier {
                 chrome.hasSidebar = toggleSidebar != nil
                 chrome.isSidebarVisible = isSidebar
                 chrome.toggleSidebar = toggleSidebar
+                if removesToggle { chrome.removesSidebarToggle = true }
+                if keepsRoom { chrome.wantsToolbar = true }
                 if isSidebar, chrome.titleDisplayMode != .large { chrome.titleDisplayMode = .inline }
             }
             .modifier(_NavigationBar())

@@ -51,6 +51,8 @@ public struct ToolbarEntry {
     public var isSidebarItem = false
     /// Room between items instead of one (iOS).
     public var space: ToolbarSpacer.Sizing?
+    /// No glass behind it (`sharedBackgroundVisibility(.hidden)`; iOS).
+    public var hidesGlass = false
     /// The window's search field (`searchable`); `content` renders it.
     public var search: ToolbarSearchField?
     /// Marks a sidebar-placed search field as hosted by a list (never reaches the window).
@@ -76,7 +78,7 @@ extension ToolbarEntry: Equatable {
             && lhs.button?.isEnabled == rhs.button?.isEnabled && lhs.button?.help == rhs.button?.help
             && (lhs.button == nil) == (rhs.button == nil) && lhs.button?.isProminent == rhs.button?.isProminent
             && lhs.search?.text == rhs.search?.text && lhs.search?.prompt == rhs.search?.prompt && lhs.search?.isEditing == rhs.search?.isEditing
-            && lhs.hostedSearch == rhs.hostedSearch && lhs.space == rhs.space
+            && lhs.hostedSearch == rhs.hostedSearch && lhs.space == rhs.space && lhs.hidesGlass == rhs.hidesGlass
     }
 }
 
@@ -161,13 +163,40 @@ public protocol ToolbarContent {
 }
 
 extension ToolbarContent {
-    /// The toolbar's shared glass is the platform's; items draw as given.
-    public func sharedBackgroundVisibility(_ visibility: Visibility) -> some ToolbarContent { self }
+    /// Whether the items share the bar's glass (iOS; elsewhere items draw as given).
+    public func sharedBackgroundVisibility(_ visibility: Visibility) -> some ToolbarContent {
+        #if os(iOS)
+        _GlassToolbarContent(content: self, isHidden: visibility == .hidden)
+        #else
+        self
+        #endif
+    }
 
     public func _toolbarItems(into items: inout [(ToolbarItemPlacement, any View)]) {
         body._toolbarItems(into: &items)
     }
 }
+
+#if os(iOS)
+struct _GlassToolbarContent<Content: ToolbarContent>: ToolbarContent {
+    let content: Content
+    let isHidden: Bool
+    var body: Never { fatalError("no body") }
+
+    func _toolbarItems(into items: inout [(ToolbarItemPlacement, any View)]) {
+        guard isHidden else { return content._toolbarItems(into: &items) }
+        var own: [(ToolbarItemPlacement, any View)] = []
+        content._toolbarItems(into: &own)
+        items += own.map { ($0.0, $0.1 is _GlasslessItem ? $0.1 : _GlasslessItem(content: $0.1)) }
+    }
+}
+
+/// An item's view on its way to `ToolbarEntry.hidesGlass`
+struct _GlasslessItem: View {
+    let content: any View
+    var body: some View { AnyView(erasing: content) }
+}
+#endif
 
 /// Customizable toolbar content (`.toolbar(id:)`) is treated like plain toolbar content.
 public typealias CustomizableToolbarContent = ToolbarContent
@@ -429,12 +458,18 @@ struct _ToolbarModifier: ViewModifier {
         }
         #endif
         let entries = collected.enumerated().map { index, item in
+            #if os(iOS)
+            var item = item
+            let glassless = item.1 as? _GlasslessItem
+            if let glassless { item.1 = glassless.content }
+            #endif
             var entry = ToolbarEntry(
                 id: "\(site).\(index)", placement: item.0, content: AnyView(erasing: item.1), environment: environment,
                 button: _toolbarButton(for: item.1, environment: environment)
             )
             #if os(iOS)
             let view = (item.1 as? AnyView)?.storage.anyView ?? item.1
+            entry.hidesGlass = glassless != nil
             entry.space = view is Spacer ? .flexible : view is _ToolbarGap ? .fixed : nil
             #endif
             return entry

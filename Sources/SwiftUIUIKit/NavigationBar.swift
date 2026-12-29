@@ -49,7 +49,9 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate, Navigati
     private var shownTitle: String? { toolbar.chrome.removesTitle || contents.title?.isEmpty == true ? nil : contents.title }
     /// The title and the items make room for the results while the phone's screen is searched.
     private var isSearching: Bool { toolbar.items.contains { $0.search?.isEditing == true } && host?.traitCollection.horizontalSizeClass == .compact }
-    private var isShown: Bool { !(isSearching && searchIsAtBottom) && !contents.isHidden && toolbar.chrome.hasNavigation && (!toolbar.isEmpty || shownTitle != nil) }
+    private var isShown: Bool { !(isSearching && searchIsAtBottom) && !contents.isHidden && toolbar.chrome.hasNavigation && (hasItems || shownTitle != nil) }
+    /// A sidebar whose button the app took out leaves nothing in the bar.
+    private var hasItems: Bool { !toolbar.items.isEmpty || toolbar.chrome.wantsToolbar || toolbar.chrome.hasSidebar && !toolbar.chrome.removesSidebarToggle }
 
     // MARK: The large title
 
@@ -339,6 +341,12 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate, Navigati
     }
 
     private func barItem(_ entry: ToolbarEntry, isGroup: Bool) -> UIBarButtonItem {
+        let item = madeItem(entry, isGroup: isGroup)
+        if #available(iOS 26.0, *), entry.hidesGlass { item.hidesSharedBackground = true }
+        return item
+    }
+
+    private func madeItem(_ entry: ToolbarEntry, isGroup: Bool) -> UIBarButtonItem {
         switch entry.space {
         case .flexible?: return UIBarButtonItem(systemItem: .flexibleSpace)
         case .fixed?:

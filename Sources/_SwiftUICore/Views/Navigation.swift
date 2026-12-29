@@ -361,7 +361,32 @@ struct _PresentedDestination<D: Hashable, C: View>: View {
 
 // MARK: - NavigationSplitView
 
-public enum NavigationSplitViewVisibility: Hashable, Sendable { case automatic, all, doubleColumn, detailOnly }
+/// `automatic` equals `doubleColumn`, as in Apple's: `isAutomatic` tells them apart (and is what a mirror and the coder
+/// show).
+public struct NavigationSplitViewVisibility: Hashable, Codable, Sendable {
+    enum Kind: Int, Codable, Sendable { case detailOnly, doubleColumn, all }
+    /// The four apart, for a `switch`.
+    enum Choice { case automatic, all, doubleColumn, detailOnly }
+    let kind: Kind
+    let isAutomatic: Bool
+
+    public static let automatic = NavigationSplitViewVisibility(kind: .doubleColumn, isAutomatic: true)
+    public static let all = NavigationSplitViewVisibility(kind: .all, isAutomatic: false)
+    public static let doubleColumn = NavigationSplitViewVisibility(kind: .doubleColumn, isAutomatic: false)
+    public static let detailOnly = NavigationSplitViewVisibility(kind: .detailOnly, isAutomatic: false)
+
+    var choice: Choice {
+        if isAutomatic { return .automatic }
+        return switch kind {
+        case .detailOnly: .detailOnly
+        case .doubleColumn: .doubleColumn
+        case .all: .all
+        }
+    }
+
+    public static func == (a: Self, b: Self) -> Bool { a.kind == b.kind }
+    public func hash(into hasher: inout Hasher) { hasher.combine(kind) }
+}
 
 public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>: View {
     let sidebar: Sidebar
