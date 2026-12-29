@@ -231,6 +231,31 @@ struct AttributeGraphTests {
         #expect(!GraphComparison.isIdentical(Holder(handler: Handler(value: 1)), Holder(handler: Handler(value: 2))))
     }
 
+    /// A hosting view's graph reading another one's state (a menu in its own window with a binding of the app's).
+    @Test func readsAcrossGraphs() {
+        let other = AttributeGraph()
+        let here = Subgraph(graph: graph), there = Subgraph(graph: other)
+        let source = Attribute(here, value: 1)
+        let near = Attribute(here) { source.value + 1 }
+        let far = Attribute(there) { near.value * 10 }
+        far.isEager = true
+        other.update()
+        #expect(far.value == 20)
+        #expect(AnyAttribute.readStack.isEmpty)
+        var changes = 0
+        other.willChangeSource = { changes += 1 }
+        source.setValue(2)
+        #expect(changes == 1)
+        #expect(other.hasPendingUpdates)
+        #expect(!graph.hasPendingUpdates)
+        other.update()
+        #expect(far.value == 30)
+        there.destroy()
+        #expect(near.outputs.isEmpty)
+        source.setValue(3)
+        #expect(!other.hasPendingUpdates)
+    }
+
     @Test func structuralComparison() {
         struct Inner { var a: Int; var s: String }
         struct V { var x: Int; var inner: Inner; var object: AnyObject?; var f: () -> Void }

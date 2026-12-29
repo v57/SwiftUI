@@ -49,8 +49,8 @@ final class PlatformViewComputer: LayoutComputer {
     }
 }
 
-/// Builds the graph for a representable view: `make` runs once per identity, `update` whenever the
-/// view value or the environment it reads changes.
+/// Builds the graph for a representable view: `make` runs once per identity, `update` whenever the view value, the
+/// environment or anything the last of the two read (bindings, state, observable objects) changes, as in SwiftUI.
 @MainActor
 public func _makePlatformViewHost<V>(
     view: _GraphValue<V>,
@@ -63,19 +63,13 @@ public func _makePlatformViewHost<V>(
     let environment = inputs.environment
     let host = inputs.host
     let scope = inputs.animationScope
-    let content = Attribute<RenderContent>(inputs.subgraph, isEqual: { $0 == $1 }) {
+    let content = makeObservedAttribute(inputs.subgraph, of: RenderContent.self, isEqual: { $0 == $1 }) {
         let value = view.attribute.value
         let env = environment.value
         let transaction = scope?.resolve(host.currentTransaction) ?? host.currentTransaction
-        AnyAttribute.withoutDependencies {
-            if let provider = state.provider {
-                update(provider, value, env, transaction)
-            } else {
-                let provider = make(value, env, transaction)
-                state.provider = provider
-                update(provider, value, env, transaction)
-            }
-        }
+        let provider = state.provider ?? make(value, env, transaction)
+        state.provider = provider
+        update(provider, value, env, transaction)
         state.version += 1
         return .platformView(PlatformViewToken(object: state.provider!.platformView, version: state.version))
     }

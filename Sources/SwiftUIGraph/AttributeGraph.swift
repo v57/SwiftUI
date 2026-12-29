@@ -29,10 +29,7 @@ public final class AttributeGraph {
     public var willChangeSource: (() -> Void)?
 
     @exclusivity(unchecked) public private(set) var revision: UInt64 = 0
-    @exclusivity(unchecked) private var stamp: UInt64 = 0
     @exclusivity(unchecked) private var queueSequence: UInt64 = 0
-    /// Reads recorded by the rules running now, innermost last (see `AnyAttribute.evaluate`).
-    @exclusivity(unchecked) var readStack = ContiguousArray<AnyAttribute.Edge>()
     /// How many rules are running now, one inside the other.
     @exclusivity(unchecked) var evaluationDepth = 0
     /// Attributes destroyed before they had a value while a rule was running: that rule may still read them, so
@@ -57,11 +54,6 @@ public final class AttributeGraph {
     func nextRevision() -> UInt64 {
         revision &+= 1
         return revision
-    }
-
-    func nextStamp() -> UInt64 {
-        stamp &+= 1
-        return stamp
     }
 
     func dropRetired() {

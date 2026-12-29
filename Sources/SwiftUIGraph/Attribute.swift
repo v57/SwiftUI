@@ -171,15 +171,15 @@ public class AnyAttribute {
 
     final func evaluate() {
         flags.insert(.computing)
-        // Reads are recorded on the graph's read stack (above the reads of the attributes whose
+        // Reads are recorded on the read stack (above the reads of the attributes whose
         // rules are running further out), then adopted as this attribute's inputs: re-evaluating
         // with the same inputs allocates nothing.
-        let base = graph.readStack.count
+        let base = AnyAttribute.readStack.count
 
         let savedReader = AnyAttribute.currentReader
         let savedStamp = AnyAttribute.currentStamp
         AnyAttribute.currentReader = self
-        AnyAttribute.currentStamp = graph.nextStamp()
+        AnyAttribute.currentStamp = AnyAttribute.nextStamp()
 
         graph.evaluationDepth += 1
         let changed = runRule()
@@ -195,7 +195,7 @@ public class AnyAttribute {
         // The rule destroyed the subgraph this attribute is in (a read updated the container that held it): it
         // adopts no inputs, for nothing would take it off their outputs before it is freed.
         if flags.contains(.destroyed) {
-            graph.readStack.removeLast(graph.readStack.count - base)
+            AnyAttribute.readStack.removeLast(AnyAttribute.readStack.count - base)
             flags.remove([.reinvalidated, .dirtiedWhileComputing])
             if changed { changedRevision = graph.nextRevision() }
             return
@@ -224,15 +224,14 @@ public class AnyAttribute {
         }
     }
 
-    /// Makes the reads above `base` on the graph's read stack this attribute's inputs, and pops them.
+    /// Makes the reads above `base` on the read stack this attribute's inputs, and pops them.
     private final func adoptReads(from base: Int) {
-        let graph = self.graph
-        let count = graph.readStack.count - base
+        let count = AnyAttribute.readStack.count - base
         if count == inputs.count {
             var same = true
             var index = 0
             while index < count {
-                if graph.readStack[base + index].attribute !== inputs[index].attribute {
+                if AnyAttribute.readStack[base + index].attribute !== inputs[index].attribute {
                     same = false
                     break
                 }
@@ -241,27 +240,27 @@ public class AnyAttribute {
             if same {
                 index = 0
                 while index < count {
-                    inputs[index].revision = graph.readStack[base + index].revision
+                    inputs[index].revision = AnyAttribute.readStack[base + index].revision
                     index += 1
                 }
-                graph.readStack.removeLast(count)
+                AnyAttribute.readStack.removeLast(count)
                 return
             }
         }
         let old = inputs
         // Copied, never taken over: an array made of the whole stack would share the stack's buffer, which the next
         // line then leaves to this attribute (with room for the longest list of reads so far) and makes anew.
-        inputs = graph.readStack.withUnsafeBufferPointer { stack in
+        inputs = AnyAttribute.readStack.withUnsafeBufferPointer { stack in
             ContiguousArray(unsafeUninitializedCapacity: count) { buffer, initialized in
                 _ = buffer.initialize(fromContentsOf: stack[base...])
                 initialized = count
             }
         }
-        graph.readStack.removeLast(count)
+        AnyAttribute.readStack.removeLast(count)
         // New inputs that were not inputs before gain this output (once, even when read twice). A destroyed
         // input gains none: this attribute's own destruction skips destroyed inputs, so the output would
         // outlive it there, and a later dirty propagation through the input would reach a freed attribute.
-        let oldMark = graph.nextStamp()
+        let oldMark = AnyAttribute.nextStamp()
         for edge in old { edge.attribute.mark = oldMark }
         for edge in inputs where edge.attribute.mark != oldMark {
             edge.attribute.mark = oldMark
@@ -270,7 +269,7 @@ public class AnyAttribute {
         }
         // Old inputs that are no longer read lose it.
         if old.isEmpty { return }
-        let newMark = graph.nextStamp()
+        let newMark = AnyAttribute.nextStamp()
         for edge in inputs { edge.attribute.mark = newMark }
         for edge in old where edge.attribute.mark != newMark {
             edge.attribute.mark = newMark
@@ -297,13 +296,22 @@ public class AnyAttribute {
 
     @exclusivity(unchecked) static var currentReader: AnyAttribute?
     @exclusivity(unchecked) static var currentStamp: UInt64 = 0
+    /// Reads recorded by the rules running now, innermost last. One for every graph: a view hosted in another window
+    /// reads a binding to the state of the view that opened it.
+    @exclusivity(unchecked) static var readStack = ContiguousArray<Edge>()
+    @exclusivity(unchecked) private static var stamp: UInt64 = 0
+
+    static func nextStamp() -> UInt64 {
+        stamp &+= 1
+        return stamp
+    }
 
     @usableFromInline
     final func recordRead() {
         guard AnyAttribute.currentReader != nil else { return }
         if readStamp == AnyAttribute.currentStamp { return }
         readStamp = AnyAttribute.currentStamp
-        graph.readStack.append(Edge(attribute: self, revision: changedRevision))
+        AnyAttribute.readStack.append(Edge(attribute: self, revision: changedRevision))
     }
 
     /// Runs `body` without recording dependencies for the attribute currently being computed.
@@ -332,7 +340,9 @@ public class AnyAttribute {
             }
             if attribute.flags.contains(.dirty) || attribute.flags.contains(.destroyed) { continue }
             attribute.flags.insert(.dirty)
-            if attribute.flags.contains(.eager) { graph.enqueue(attribute) }
+            // A reader in another graph (another hosting view) takes the change's transaction and asks its own host.
+            if attribute.graph !== graph { attribute.graph.willChangeSource?() }
+            if attribute.flags.contains(.eager) { attribute.graph.enqueue(attribute) }
             for output in attribute.outputs { stack.append(output.takeUnretainedValue()) }
         }
     }

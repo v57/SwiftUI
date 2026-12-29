@@ -138,7 +138,7 @@ public final class ViewGraph: AttributeGraphDelegate {
                 return area
             }
         }
-        rootOutputs = Root._makeView(view: _GraphValue(root), inputs: contentInputs.requesting(NavigationTitleKey.self).requesting(NavigationSubtitleKey.self).requesting(ToolbarItemsKey.self).requesting(NavigationChromeKey.self).requesting(WindowConfigurationKey.self))
+        rootOutputs = AnyAttribute.withoutDependencies { Root._makeView(view: _GraphValue(root), inputs: contentInputs.requesting(NavigationTitleKey.self).requesting(NavigationSubtitleKey.self).requesting(ToolbarItemsKey.self).requesting(NavigationChromeKey.self).requesting(WindowConfigurationKey.self)) }
         let titleAttribute = rootOutputs.preferences.attribute(for: NavigationTitleKey.self, in: rootSubgraph)
         let titleObserver = Attribute<String?>(rootSubgraph, isEqual: { $0 == $1 }) { titleAttribute?.value?.plainString }
         titleObserver.onChange = { [unowned self] title in
@@ -177,7 +177,9 @@ public final class ViewGraph: AttributeGraphDelegate {
         var layerInputs = inputs
         layerInputs.geometry = layerGeometry
         layerInputs.path = ViewPath("PresentationLayer")
-        let layer = _PresentationLayer._makeView(view: _GraphValue(Attribute(rootSubgraph, value: _PresentationLayer())), inputs: layerInputs)
+        let layer = AnyAttribute.withoutDependencies {
+            _PresentationLayer._makeView(view: _GraphValue(Attribute(rootSubgraph, value: _PresentationLayer())), inputs: layerInputs)
+        }
         layerOutputs = layer
         let layout = rootOutputs.layout
         let proposal = self.proposal
@@ -259,8 +261,11 @@ public final class ViewGraph: AttributeGraphDelegate {
             pendingTransaction = Transaction()
             updateSequence += 1
             renderer.transaction = currentTransaction
-            graph.update()
-            renderer.commit()
+            // A host updated from another graph's rule (a representable that shows a hosting view) reads for itself.
+            AnyAttribute.withoutDependencies {
+                graph.update()
+                renderer.commit()
+            }
             currentTransaction = Transaction()
             renderer.transaction = Transaction()
             let actions = afterUpdate
