@@ -45,6 +45,8 @@ public struct ToolbarEntry {
     public let button: ToolbarButton?
     /// Item of a split view's sidebar column.
     public var isSidebarItem = false
+    /// Room between items instead of one (iOS).
+    public var space: ToolbarSpacer.Sizing?
     /// The window's search field (`searchable`); `content` renders it.
     public var search: ToolbarSearchField?
     /// Marks a sidebar-placed search field as hosted by a list (never reaches the window).
@@ -56,6 +58,8 @@ public struct ToolbarSearchField {
     public var prompt: String
     /// The current text (so the toolbar refreshes when it changes).
     public var text: String
+    /// `navigationBarDrawer`: under the title (iOS).
+    public var isInDrawer = false
 }
 
 extension ToolbarEntry: Equatable {
@@ -66,7 +70,7 @@ extension ToolbarEntry: Equatable {
             && lhs.button?.isEnabled == rhs.button?.isEnabled && lhs.button?.help == rhs.button?.help
             && (lhs.button == nil) == (rhs.button == nil)
             && lhs.search?.text == rhs.search?.text && lhs.search?.prompt == rhs.search?.prompt
-            && lhs.hostedSearch == rhs.hostedSearch
+            && lhs.hostedSearch == rhs.hostedSearch && lhs.space == rhs.space
     }
 }
 
@@ -204,10 +208,21 @@ public struct ToolbarItemGroup<Content: View>: ToolbarContent {
 /// Fixed or flexible space between toolbar items (macOS 26 `ToolbarSpacer`).
 public struct ToolbarSpacer: ToolbarContent {
     public enum Sizing: Sendable { case fixed, flexible }
-    public init(_ sizing: Sizing = .fixed, placement: ToolbarItemPlacement = .automatic) {}
+    let sizing: Sizing
+    let placement: ToolbarItemPlacement
+    public init(_ sizing: Sizing = .fixed, placement: ToolbarItemPlacement = .automatic) {
+        self.sizing = sizing
+        self.placement = placement
+    }
     public var body: Never { fatalError("ToolbarSpacer has no body") }
-    public func _toolbarItems(into items: inout [(ToolbarItemPlacement, any View)]) {}
+    public func _toolbarItems(into items: inout [(ToolbarItemPlacement, any View)]) {
+        #if os(iOS)
+        items.append((placement, sizing == .flexible ? AnyView(Spacer()) : AnyView(_ToolbarGap())))
+        #endif
+    }
 }
+
+struct _ToolbarGap: View { var body: some View { Color.clear.frame(width: 8, height: 1) } }
 
 public struct _TupleToolbarContent: ToolbarContent {
     let parts: [@MainActor (inout [(ToolbarItemPlacement, any View)]) -> Void]
@@ -331,6 +346,18 @@ extension Button: _ToolbarButtonConvertible {
     }
 }
 
+#if os(iOS)
+extension EditButton: _ToolbarButtonConvertible {
+    func _toolbarButton(environment: EnvironmentValues) -> ToolbarButton? {
+        guard let editMode = environment.editMode else { return nil }
+        let isEditing = editMode.wrappedValue.isEditing
+        return ToolbarButton(title: isEditing ? "Done" : "Edit", isEnabled: environment.isEnabled) {
+            withAnimation(.easeInOut(duration: 0.3)) { editMode.wrappedValue = isEditing ? .inactive : .active }
+        }
+    }
+}
+#endif
+
 extension ModifiedContent: _ToolbarButtonConvertible where Content: View, Modifier: ViewModifier {
     func _toolbarButton(environment: EnvironmentValues) -> ToolbarButton? {
         var environment = environment
@@ -376,11 +403,21 @@ struct _ToolbarModifier: ViewModifier {
     func body(content: Content) -> some View {
         var collected: [(ToolbarItemPlacement, any View)] = []
         collect(&collected)
+        var environment = self.environment
+        #if os(iOS)
+        // Bars show their buttons in the label's colour.
+        if environment.tint == nil { environment.tint = .primary }
+        #endif
         let entries = collected.enumerated().map { index, item in
-            ToolbarEntry(
+            var entry = ToolbarEntry(
                 id: "\(site).\(index)", placement: item.0, content: AnyView(erasing: item.1), environment: environment,
                 button: _toolbarButton(for: item.1, environment: environment)
             )
+            #if os(iOS)
+            let view = (item.1 as? AnyView)?.storage.anyView ?? item.1
+            entry.space = view is Spacer ? .flexible : view is _ToolbarGap ? .fixed : nil
+            #endif
+            return entry
         }
         // Items of this `.toolbar` come before those of `.toolbar`s inside the content.
         return content.transformPreference(ToolbarItemsKey.self) { items in items = entries + items }

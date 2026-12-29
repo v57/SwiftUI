@@ -13,11 +13,21 @@ public struct _AppearanceActionModifier: ViewModifier {
     public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
         let host = inputs.host
         let attribute = modifier.attribute
+        #if os(iOS)
+        // A tab or screen that is kept while another one shows comes and goes too.
+        let presence = ScreenPresence(environment: inputs.environment, subgraph: inputs.subgraph, host: host) { [weak attribute] present in
+            guard let value = attribute?.peekValue else { return }
+            if present { value.appear?() } else { value.disappear?() }
+        }
+        let isPresent = { presence.isPresent }
+        #else
+        let isPresent = { true }
+        #endif
         host.enqueueAfterUpdate { [weak attribute] in
-            attribute?.value.appear?()
+            if isPresent() { attribute?.value.appear?() }
         }
         inputs.subgraph.onDestroy { [weak host] in
-            guard let disappear = attribute.peekValue?.disappear else { return }
+            guard isPresent(), let disappear = attribute.peekValue?.disappear else { return }
             host?.enqueueAfterUpdate { disappear() }
         }
         return body(inputs)
@@ -133,25 +143,35 @@ public struct _TaskModifier<ID: Equatable>: ViewModifier {
     public typealias Body = Never
 
     public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
-        run(modifier.attribute, host: inputs.host, subgraph: inputs.subgraph, depth: inputs.depth)
+        run(modifier.attribute, host: inputs.host, subgraph: inputs.subgraph, depth: inputs.depth, environment: inputs.environment)
         return body(inputs)
     }
 
     public static func _makeViewList(modifier: _GraphValue<Self>, inputs: _ViewListInputs, body: @escaping @MainActor (_ViewListInputs) -> _ViewListOutputs) -> _ViewListOutputs {
         let host = inputs.host, depth = inputs.depth
         return makeListPresence(modifier: modifier, inputs: inputs, list: body(inputs).list) { subgraph in
-            run(modifier.attribute, host: host, subgraph: subgraph, depth: depth)
+            run(modifier.attribute, host: host, subgraph: subgraph, depth: depth, environment: inputs.environment)
         }
     }
 
-    private static func run(_ source: Attribute<Self>, host: ViewGraph, subgraph: Subgraph, depth: Int) {
+    private static func run(_ source: Attribute<Self>, host: ViewGraph, subgraph: Subgraph, depth: Int, environment: Attribute<EnvironmentValues>) {
         let running = LastValue<Task<Void, Never>>()
+        #if os(iOS)
+        let presence = ScreenPresence(environment: environment, subgraph: subgraph, host: host) { [weak source] present in
+            running.value?.cancel()
+            guard present, let task = source?.peekValue else { return }
+            running.value = Task(priority: task.priority) { @MainActor in await task.action() }
+        }
+        let isPresent = { presence.isPresent }
+        #else
+        let isPresent = { true }
+        #endif
         let id = Attribute<ID>(subgraph, isEqual: { $0 == $1 }) { source.value.id }
         id.order = depth
         id.onChange = { [weak source] _ in
             host.enqueueAfterUpdate {
                 running.value?.cancel()
-                guard let task = source?.peekValue else { return }
+                guard isPresent(), let task = source?.peekValue else { return }
                 running.value = Task(priority: task.priority) { @MainActor in await task.action() }
             }
         }

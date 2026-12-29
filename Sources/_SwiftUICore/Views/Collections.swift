@@ -114,6 +114,12 @@ extension ListStyle where Self == InsetListStyle {
 }
 extension ListStyle where Self == SidebarListStyle { public static var sidebar: SidebarListStyle { .init() } }
 extension ListStyle where Self == BorderedListStyle { public static var bordered: BorderedListStyle { .init() } }
+#if os(iOS)
+public struct GroupedListStyle: ListStyle { public init() {} }
+public struct InsetGroupedListStyle: ListStyle { public init() {} }
+extension ListStyle where Self == GroupedListStyle { public static var grouped: GroupedListStyle { .init() } }
+extension ListStyle where Self == InsetGroupedListStyle { public static var insetGrouped: InsetGroupedListStyle { .init() } }
+#endif
 
 struct ListContextKey: EnvironmentKey { static let defaultValue: ListContext? = nil }
 struct ListStyleKindKey: EnvironmentKey { static let defaultValue = ListStyleKind.automatic }
@@ -148,6 +154,8 @@ enum ResolvedListStyle: Equatable {
     /// The sidebar style inside a split view's sidebar column (no top inset: the column starts
     /// below the toolbar).
     case sidebarColumn
+    /// iOS: sections as rounded cards (the default), or as blocks from edge to edge.
+    case cards, grouped
 
     var hasBackground: Bool { self != .sidebar && self != .sidebarColumn }
     var isSidebar: Bool { self == .sidebar || self == .sidebarColumn }
@@ -166,7 +174,8 @@ enum ResolvedListStyle: Equatable {
         switch self {
         case .automatic, .inset, .sidebar: EdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 10)
         case .sidebarColumn: EdgeInsets(top: 0, leading: 10, bottom: 10, trailing: 10)
-        case .plain: EdgeInsets()
+        case .plain, .grouped: EdgeInsets()
+        case .cards: EdgeInsets(top: 0, leading: 16, bottom: 20, trailing: 16)
         case .bordered: EdgeInsets(top: 1, leading: 1, bottom: 1, trailing: 1)
         }
     }
@@ -177,7 +186,7 @@ enum ResolvedListStyle: Equatable {
         return EdgeInsets(top: 11, leading: side, bottom: 11, trailing: side)
         #else
         switch self {
-        case .automatic, .inset, .bordered: EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
+        case .automatic, .inset, .bordered, .cards, .grouped: EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
         case .plain: EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8)
         case .sidebar, .sidebarColumn: EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
         }
@@ -202,8 +211,15 @@ extension EnvironmentValues {
         set { self[ListContextKey.self] = newValue }
     }
 
-    /// Controls inside a grouped `Form` use the macOS row style: label leading, control trailing.
-    var isInForm: Bool { listContext?.isForm ?? false }
+    /// Controls inside a grouped `Form` use the macOS row style: label leading, control trailing. On iOS those of any
+    /// list do.
+    var isInForm: Bool {
+        #if os(iOS)
+        listContext.map { !$0.style.isSidebar } ?? false
+        #else
+        listContext?.isForm ?? false
+        #endif
+    }
 
     var listStyleKind: ListStyleKind {
         get { self[ListStyleKindKey.self] }
@@ -225,6 +241,10 @@ extension View {
         case is InsetListStyle: kind = .inset
         case is SidebarListStyle: kind = .sidebar
         case is BorderedListStyle: kind = .bordered
+        #if os(iOS)
+        case is GroupedListStyle: kind = .grouped
+        case is InsetGroupedListStyle: kind = .insetGrouped
+        #endif
         default: kind = .automatic
         }
         let stripes = (style as? InsetListStyle)?.alternatesRowBackgrounds == true
@@ -276,6 +296,18 @@ struct _FormScroll<Content: View>: View {
     let content: Content
     let columns: Bool
     var body: some View {
+        #if os(iOS)
+        if !columns {
+            List { content }.environment(\.listStyleKind, .automatic)
+        } else {
+            stack
+        }
+        #else
+        stack
+        #endif
+    }
+
+    private var stack: some View {
         ScrollView {
             _FormStack(content: content)
                 .frame(maxWidth: 640, alignment: .leading)
@@ -320,7 +352,7 @@ struct _ListRowModifier: ViewModifier {
     var sectionSeparator = ListRowSeparatorConfiguration()
     var badge: Text?
     var itemTint: Color?
-    var swipeActions: [AnyView] = []
+    var swipeActions: [SwipeActionGroup] = []
     var reorder: (token: Int, index: Int, move: @MainActor (IndexSet, Int) -> Void)?
     var typeSelect: String?
     var tag: AnyHashable?
@@ -331,8 +363,17 @@ struct _ListRowModifier: ViewModifier {
     var hasOutline = false
     var outlineLevel = 0
     var disclosure: Binding<Bool>?
+    #if os(iOS)
+    var isEditing = false
+    /// The list takes several rows, checked one by one while it's edited.
+    var canCheck = false
+    var check: (@MainActor () -> Void)?
+    #endif
+    #if os(iOS)
+    @Environment(\._isUnderLargeTitle) var isUnderLargeTitle
+    #endif
     @Environment(\.tableStripes) private var stripes
-    @Environment(\._defaultMinListRowHeight) private var minRowHeight
+    @Environment(\._defaultMinListRowHeight) var minRowHeight
 
     /// Row index for alternating backgrounds (headers count; a leading header shifts by one).
     private var stripeIndex: Int { position.index + (position.first == .header ? 1 : 0) }
@@ -341,6 +382,14 @@ struct _ListRowModifier: ViewModifier {
     private var showsSeparators: Bool { style.showsSeparators && stripes != .enabled }
 
     func body(content: Content) -> some View {
+        #if os(iOS)
+        if style.isSidebar || isForm { listBody(content) } else { touchBody(content) }
+        #else
+        listBody(content)
+        #endif
+    }
+
+    @ViewBuilder private func listBody(_ content: Content) -> some View {
         if isForm {
             content
                 .padding(.vertical, 6)
@@ -611,6 +660,13 @@ private func makeListRowModifier(traits: ViewTraits, environment: EnvironmentVal
     row.rowSpacing = environment.listRowSpacing
     row.sectionSpacing = environment.listSectionSpacing
     row.headerProminence = environment.headerProminence
+    #if os(iOS)
+    row.isEditing = environment.editMode?.wrappedValue.isEditing == true
+    if let toggle = selection?.toggle {
+        row.canCheck = true
+        if let tag { row.check = { toggle(tag) } }
+    }
+    #endif
     return row
 }
 
@@ -634,6 +690,17 @@ public struct List<SelectionValue: Hashable, Content: View>: View {
     }
 
     private var style: ResolvedListStyle {
+        #if os(iOS)
+        // A column beside others has rows on the column's ground; a collapsed split view's list is like any other.
+        let isColumn = isSidebarColumn && showNextColumn == nil
+        return switch styleKind {
+        case .plain: .plain
+        case .inset, .bordered: .inset
+        case .grouped: .grouped
+        case .insetGrouped: .cards
+        case .sidebar, .automatic: isColumn ? .sidebarColumn : .cards
+        }
+        #else
         switch styleKind {
         case .plain: .plain
         case .inset, .insetGrouped, .grouped: .inset
@@ -641,8 +708,14 @@ public struct List<SelectionValue: Hashable, Content: View>: View {
         case .sidebar: isSidebarColumn ? .sidebarColumn : .sidebar
         case .automatic: isSidebarColumn ? .sidebarColumn : .automatic
         }
+        #endif
     }
 
+    #if os(iOS)
+    @Environment(\._isRaised) private var isRaised
+    @Environment(\._isOnGlass) private var isOnGlass
+    @State private var openSwipeRow = OpenSwipeRow()
+    #endif
     @Environment(\.scrollContentBackground) private var contentBackground
     @Environment(\._controlDesign) private var design
     @Environment(\.appearsActive) private var appearsActive
@@ -651,6 +724,11 @@ public struct List<SelectionValue: Hashable, Content: View>: View {
 
     private var background: Color {
         guard contentBackground != .hidden else { return .clear }
+        #if os(iOS)
+        if isOnGlass { return .clear }
+        if isRaised, style.hasBackground { return .sheetBackground(grouped: style.hasRowGround) }
+        if style.hasRowGround { return .groupedBackground }
+        #endif
         if style.hasBackground { return .controlBackground }
         // A classic sidebar list outside a split view draws the sidebar material.
         return style == .sidebar && design == .classic ? .classicSidebar : .clear
@@ -690,6 +768,9 @@ public struct List<SelectionValue: Hashable, Content: View>: View {
         }
         .environment(\.listContext, ListContext(selection: selection, isForm: false, style: style))
         .environment(\.typeSelectRegistry, typeSelect)
+        #if os(iOS)
+        .environment(\._openSwipeRow, openSwipeRow)
+        #endif
         .onKeyPress(characters: .alphanumerics, phases: .down) { press in
             // Type-select: typing a row's equivalent selects it.
             guard press.modifiers.isEmpty, let selection, let tag = typeSelect.match(press.characters) else { return .ignored }
@@ -772,7 +853,29 @@ extension List {
     }
 }
 
+extension List {
+    public init<RowContent: View>(_ data: Range<Int>, selection: Binding<SelectionValue?>?, @ViewBuilder rowContent: @escaping (Int) -> RowContent) where Content == ForEach<Range<Int>, Int, RowContent> {
+        self.content = ForEach(data, content: rowContent)
+        self.selection = selection.map { .optional($0) }
+    }
+
+    public init<Data: RandomAccessCollection, RowContent: View>(_ data: Data, selection: Binding<Set<SelectionValue>>?, @ViewBuilder rowContent: @escaping (Data.Element) -> RowContent) where Content == ForEach<Data, Data.Element.ID, RowContent>, Data.Element: Identifiable {
+        self.content = ForEach(data, content: rowContent)
+        self.selection = selection.map { .multiple($0) }
+    }
+
+    public init<Data: RandomAccessCollection, ID: Hashable, RowContent: View>(_ data: Data, id: KeyPath<Data.Element, ID>, selection: Binding<Set<SelectionValue>>?, @ViewBuilder rowContent: @escaping (Data.Element) -> RowContent) where Content == ForEach<Data, ID, RowContent> {
+        self.content = ForEach(data, id: id, content: rowContent)
+        self.selection = selection.map { .multiple($0) }
+    }
+}
+
 extension List where SelectionValue == Never {
+    public init<RowContent: View>(_ data: Range<Int>, @ViewBuilder rowContent: @escaping (Int) -> RowContent) where Content == ForEach<Range<Int>, Int, RowContent> {
+        self.content = ForEach(data, content: rowContent)
+        self.selection = nil
+    }
+
     public init<Data: RandomAccessCollection, RowContent: View>(_ data: Data, @ViewBuilder rowContent: @escaping (Data.Element) -> RowContent) where Content == ForEach<Data, Data.Element.ID, RowContent>, Data.Element: Identifiable {
         self.content = ForEach(data, content: rowContent)
         self.selection = nil
@@ -921,14 +1024,25 @@ public struct Section<Parent: View, Content: View, Footer: View>: View {
             if inputs.rawSectionHeaders {
                 nodes.append(element(.header) { $0.header })
             } else {
+                #if os(iOS)
+                nodes.append(element(.header) { _TouchSectionText(content: $0.header, role: .header) })
+                #else
                 nodes.append(element(.header) { _ListSectionHeader(content: $0.header) })
+                #endif
             }
         } else {
             nodes.append(element(.sectionGap) { _ in EmptyView() })
         }
         let rows = Content._makeViewList(view: view.project(inputs) { $0.content }, inputs: inputs).list
         nodes.append(.nested(.index(1), rows))
+        #if os(iOS)
+        if hasFooter { nodes.append(element(.footer) { _TouchSectionText(content: $0.footer, role: .footer) }) }
+        #else
         if hasFooter { nodes.append(element(.footer) { $0.footer }) }
+        #endif
+        #if os(iOS)
+        if !hasFooter { nodes.append(element(.sectionEnd) { _ in EmptyView() }) }
+        #endif
         return _ViewListOutputs(list: ViewList(nodes: nodes))
     }
 
@@ -1027,6 +1141,14 @@ extension Section where Parent == EmptyView, Footer == EmptyView {
     }
 }
 
+extension Section where Parent == EmptyView {
+    public init(@ViewBuilder content: () -> Content, @ViewBuilder footer: () -> Footer) {
+        self.header = nil
+        self.content = content()
+        self.footer = footer()
+    }
+}
+
 extension Section where Footer == EmptyView {
     public init(@ViewBuilder content: () -> Content, @ViewBuilder header: () -> Parent) {
         self.header = header()
@@ -1067,6 +1189,10 @@ public struct RadioGroupPickerStyle: PickerStyle { public init() {} }
 public struct InlinePickerStyle: PickerStyle { public init() {} }
 public struct WheelPickerStyle: PickerStyle { public init() {} }
 public struct PalettePickerStyle: PickerStyle { public init() {} }
+#if os(iOS)
+public struct NavigationLinkPickerStyle: PickerStyle { public init() {} }
+extension PickerStyle where Self == NavigationLinkPickerStyle { public static var navigationLink: NavigationLinkPickerStyle { .init() } }
+#endif
 extension PickerStyle where Self == DefaultPickerStyle { public static var automatic: DefaultPickerStyle { .init() } }
 extension PickerStyle where Self == MenuPickerStyle { public static var menu: MenuPickerStyle { .init() } }
 extension PickerStyle where Self == SegmentedPickerStyle { public static var segmented: SegmentedPickerStyle { .init() } }
@@ -1092,7 +1218,12 @@ extension View {
         case is SegmentedPickerStyle, is PalettePickerStyle: kind = .segmented
         case is RadioGroupPickerStyle: kind = .radioGroup
         case is InlinePickerStyle: kind = .inline
+        #if os(iOS)
+        case is WheelPickerStyle: kind = .wheel
+        case is NavigationLinkPickerStyle: kind = .navigationLink
+        #else
         case is WheelPickerStyle: kind = .menu
+        #endif
         default: kind = .automatic
         }
         return environment(\.pickerStyle, kind)
@@ -1123,6 +1254,75 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
         self.label = label
     }
 
+    #if os(iOS)
+    @Namespace private var segments
+
+    public var body: some View {
+        let context = SelectionContext.single(selection)
+        let segments = self.segments
+        switch style {
+        case .segmented:
+            _ListTransformView(content: content, transform: { list, inputs in
+                list.wrapped(in: inputs.subgraph) { traits, subgraph in
+                    makeObservedAttribute(subgraph, of: _TouchSegment.self) {
+                        let tag = traits.value(TagTraitKey.self)
+                        return _TouchSegment(isSelected: context.isSelected(tag), select: { context.select(tag) }, selection: segments)
+                    }
+                }
+            }, layout: AnyLayout(_SegmentedLayout()))
+            .font(.system(size: 13, weight: .medium))
+            .lineLimit(1)
+            .padding(2)
+            .background(Capsule().fill(Color.segmentTrack))
+        case .radioGroup, .inline:
+            VStack(alignment: .leading, spacing: 0) { options }
+        case .wheel:
+            _TouchWheel(options: content, selection: context)
+        case .navigationLink:
+            NavigationLink { _TouchPickerScreen(title: _labelName(label) ?? "", options: options) } label: {
+                _FormLabeledRow { _TouchLabel(content: label) } control: { choice.foregroundStyle(.secondary) }
+            }
+        default:
+            // Alone, a picker is only its choice; a list's row names it.
+            if isInForm, !labelsHidden {
+                _FormLabeledRow { _TouchLabel(content: label) } control: { menuButton.foregroundStyle(.secondary) }
+            } else {
+                menuButton
+            }
+        }
+    }
+
+    private var options: some View {
+        let context = SelectionContext.single(selection)
+        return _OptionRows(content: content, isSelected: context.isSelected, select: context.select)
+    }
+
+    private var choice: some View {
+        _ListTransformView(content: content, transform: { list, inputs in
+            list.filtered(in: inputs.subgraph) { AnyHashable(selection.wrappedValue) }
+        }, layout: AnyLayout(_ZStackLayout(alignment: .trailing)))
+    }
+
+    private var menuButton: some View {
+        let context = SelectionContext.single(selection)
+        return Button { menuPresented = true } label: { _TouchPickerLabel(choice: choice) }
+            .environment(\.buttonStyle, isInForm ? .plain : .borderless)
+            .environment(\.customButtonStyle, nil)
+            .environment(\._fillsRow, true)
+            ._named(after: label)
+            .modifier(_SheetModifier(isPresented: $menuPresented, onDismiss: nil, content: {
+                _ListTransformView(content: content, transform: { list, inputs in
+                    list.wrapped(in: inputs.subgraph) { traits, subgraph in
+                        makeObservedAttribute(subgraph, of: _MenuOptionModifier.self) {
+                            let tag = traits.value(TagTraitKey.self)
+                            return _MenuOptionModifier(isSelected: context.isSelected(tag), select: { context.select(tag) })
+                        }
+                    }
+                }, layout: AnyLayout(_VStackLayout(alignment: .leading, spacing: 0)))
+                .frame(minWidth: 140, alignment: .leading)
+            }, kind: .menu))
+    }
+    #else
     public var body: some View {
         if isInForm, !labelsHidden, style != .radioGroup, style != .inline, style != .segmented {
             // Grouped form row: label leading, a borderless pop-up trailing.
@@ -1190,7 +1390,35 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
                 }, kind: .menu))
             }
     }
+    #endif
 }
+
+#if os(iOS)
+/// A picker's choices as list rows (or stacked, outside a list), the chosen one checked.
+struct _OptionRows<Content: View>: View {
+    let content: Content
+    let isSelected: @MainActor (AnyHashable?) -> Bool
+    let select: @MainActor (AnyHashable?) -> Void
+    var body: Never { primitiveBody(Self.self) }
+
+    private static func rows(view: _GraphValue<Self>, inputs: _ViewListInputs) -> ViewList {
+        Content._makeViewList(view: view.project(inputs) { $0.content }, inputs: inputs).list.wrapped(in: inputs.subgraph) { traits, subgraph in
+            makeObservedAttribute(subgraph, of: _TouchInlineOption.self) {
+                let tag = traits.value(TagTraitKey.self), view = view.attribute.value
+                return _TouchInlineOption(isSelected: view.isSelected(tag), select: { view.select(tag) })
+            }
+        }
+    }
+
+    static func _makeViewList(view: _GraphValue<Self>, inputs: _ViewListInputs) -> _ViewListOutputs {
+        _ViewListOutputs(list: rows(view: view, inputs: inputs))
+    }
+
+    static func _makeView(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs {
+        inputs.makeLayoutContainer(layout: inputs.constant(_VStackLayout(alignment: .leading, spacing: 12)), list: rows(view: view, inputs: inputs.listInputs))
+    }
+}
+#endif
 
 /// Pop-up pickers are bordered, except in grouped forms (a borderless 16pt pop-up).
 struct _PickerButtonStyle: ViewModifier {
@@ -1277,6 +1505,16 @@ public struct TabView<SelectionValue: Hashable, Content: View>: View {
         self.content = content()
     }
 
+    #if os(iOS)
+    public var body: some View {
+        let selection = self.selection
+        _TouchTabView(content: content, selection: selection.map { selection in
+            (get: { AnyHashable(selection.wrappedValue) }, set: { tag in
+                if let value = tag.base as? SelectionValue { selection.wrappedValue = value }
+            })
+        }, style: style)
+    }
+    #else
     public var body: some View {
         let context: SelectionContext
         if let selection {
@@ -1338,6 +1576,7 @@ public struct TabView<SelectionValue: Hashable, Content: View>: View {
             }
         }
     }
+    #endif
 }
 
 extension TabView where SelectionValue == Int {
@@ -1418,6 +1657,9 @@ public struct Tab<Value: Hashable, Content: View>: View {
                 else if let systemImage { Image(systemName: systemImage) }
             }
             .modifier(_OptionalTag(value: value))
+            #if os(iOS)
+            .modifier(_TraitWritingModifier<TabRoleTraitKey>(value: role))
+            #endif
     }
 }
 

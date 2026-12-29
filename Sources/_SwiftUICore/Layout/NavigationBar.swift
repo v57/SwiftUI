@@ -16,6 +16,8 @@ public struct NavigationBarContents: Equatable {
     /// `toolbar(.hidden, for: .navigationBar)`
     public var isHidden = false
     public var isBackgroundHidden = false
+    /// `toolbar(.hidden, for: .bottomBar)`
+    public var isBottomHidden = false
     public init() {}
 }
 
@@ -26,12 +28,33 @@ public protocol NavigationBarHost: AnyObject {
     var view: AnyObject { get }
     /// Lays the bar out and says how much of the container it takes.
     func layout(width: CGFloat) -> CGFloat
+    /// The title is large, under the bar.
+    var showsLargeTitle: Bool { get }
+    /// The bar along the container's bottom edge (`ToolbarItemPlacement.bottomBar`)
+    var bottomView: AnyObject { get }
+    func layoutBottom(width: CGFloat) -> CGFloat
     func show(_ contents: NavigationBarContents)
     /// Set by core: the bar needs another height.
     var heightChanged: (@MainActor () -> Void)? { get set }
 }
 
+#if os(iOS)
+/// A navigation container's bar, and in the environment whether its title is large: lists start right under one.
+struct _NavigationBar: ViewModifier {
+    @State private var isUnderLargeTitle = false
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\._isUnderLargeTitle, isUnderLargeTitle)
+            .modifier(_NavigationBarSpace(isUnderLargeTitle: $isUnderLargeTitle))
+    }
+}
+#endif
+
 struct _NavigationBarSpace: ViewModifier {
+    #if os(iOS)
+    let isUnderLargeTitle: Binding<Bool>
+    #endif
     typealias Body = Never
 
     static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
@@ -39,17 +62,37 @@ struct _NavigationBarSpace: ViewModifier {
         // A view of its own, so the bar knows what is under it.
         var inputs = inputs
         inputs.render = inputs.makePlatformNode(content: inputs.constant(.effect(.group)))
+        let margin = inputs.navigationBarMargin
         let whole = inputs.geometry, tracer = inputs.tracer, host = inputs.host
         let version = Attribute<Int>(inputs.subgraph, value: 0, isEqual: { $0 == $1 })
         let height = Attribute<CGFloat>(inputs.subgraph, isEqual: { $0 == $1 }) {
             _ = version.value
-            return bar.layout(width: whole.value.size.width)
+            return margin + bar.layout(width: whole.value.size.width)
+        }
+        let bottomHeight = Attribute<CGFloat>(inputs.subgraph, isEqual: { $0 == $1 }) {
+            _ = version.value
+            return bar.layoutBottom(width: whole.value.size.width)
         }
         var count = 0
         bar.heightChanged = { [weak version] in
             count += 1
             version?.setValue(count)
         }
+
+        #if os(iOS)
+        let modifier = modifier.attribute
+        let isLarge = Attribute<Bool>(inputs.subgraph, isEqual: { $0 == $1 }) {
+            _ = version.value
+            return bar.showsLargeTitle
+        }
+        isLarge.onChange = { [weak modifier] isLarge in
+            host.enqueueAfterUpdate {
+                guard let modifier, !modifier.isDestroyed else { return }
+                AnyAttribute.withoutDependencies { modifier.value }.isUnderLargeTitle.wrappedValue = isLarge
+            }
+        }
+        isLarge.isEager = true
+        #endif
 
         let containerInputs = inputs
         let requesting = containerInputs.requesting(NavigationTitleKey.self).requesting(NavigationSubtitleKey.self).requesting(ToolbarItemsKey.self)
@@ -64,16 +107,24 @@ struct _NavigationBarSpace: ViewModifier {
             }
             return body(inner)
         }) { child, path in
-            NavigationBarSpaceComputer(height: height, child: child, path: path, tracer: tracer)
+            NavigationBarSpaceComputer(height: height, bottomHeight: bottomHeight, child: child, path: path, tracer: tracer)
         }
 
         var barInputs = inputs
         barInputs.accessibility = nil
         barInputs.geometry = Attribute<ViewGeometry>(inputs.subgraph, isEqual: { $0 == $1 }) {
-            let frame = whole.value.frame, size = CGSize(width: frame.width, height: height.value)
-            return ViewGeometry(origin: frame.origin, size: size, proposal: ProposedViewSize(size))
+            let frame = whole.value.frame, size = CGSize(width: frame.width, height: height.value - margin)
+            return ViewGeometry(origin: CGPoint(x: frame.minX, y: frame.minY + margin), size: size, proposal: ProposedViewSize(size))
         }
         barInputs.makePlatformNode(content: inputs.constant(.platformView(PlatformViewToken(object: bar.view, version: 0))))
+
+        var bottomInputs = inputs
+        bottomInputs.accessibility = nil
+        bottomInputs.geometry = Attribute<ViewGeometry>(inputs.subgraph, isEqual: { $0 == $1 }) {
+            let frame = whole.value.frame, size = CGSize(width: frame.width, height: bottomHeight.value)
+            return ViewGeometry(origin: CGPoint(x: frame.minX, y: frame.maxY - size.height), size: size, proposal: ProposedViewSize(size))
+        }
+        bottomInputs.makePlatformNode(content: inputs.constant(.platformView(PlatformViewToken(object: bar.bottomView, version: 0))))
 
         let subgraph = inputs.subgraph
         let title = outputs.preferences.attribute(for: NavigationTitleKey.self, in: subgraph)
@@ -87,6 +138,7 @@ struct _NavigationBarSpace: ViewModifier {
             contents.title = title?.value?.plainString
             contents.subtitle = subtitle?.value
             contents.isHidden = window?.value.isToolbarHidden == true
+            contents.isBottomHidden = window?.value.isBottomBarHidden == true
             contents.isBackgroundHidden = window?.value.isToolbarBackgroundHidden == true
             return contents
         }
@@ -100,7 +152,7 @@ struct _NavigationBarSpace: ViewModifier {
         outputs.preferences[NavigationChromeKey.self] = inputs.constant(NavigationChrome())
         outputs.preferences[WindowConfigurationKey.self] = Attribute<WindowConfiguration>(subgraph, isEqual: { $0 == $1 }) {
             var value = window?.value ?? WindowConfiguration()
-            (value.isToolbarHidden, value.isToolbarBackgroundHidden) = (nil, nil)
+            (value.isToolbarHidden, value.isToolbarBackgroundHidden, value.isBottomBarHidden) = (nil, nil, nil)
             return value
         }
         return outputs
@@ -110,9 +162,11 @@ struct _NavigationBarSpace: ViewModifier {
 /// The content below the bar.
 private final class NavigationBarSpaceComputer: UnaryLayoutComputer {
     private let height: Attribute<CGFloat>
+    private let bottomHeight: Attribute<CGFloat>
 
-    init(height: Attribute<CGFloat>, child: LayoutComputer, path: ViewPath, tracer: UpdateTracer) {
+    init(height: Attribute<CGFloat>, bottomHeight: Attribute<CGFloat>, child: LayoutComputer, path: ViewPath, tracer: UpdateTracer) {
         self.height = height
+        self.bottomHeight = bottomHeight
         super.init(child: child, path: path, tracer: tracer)
     }
 
@@ -122,7 +176,7 @@ private final class NavigationBarSpaceComputer: UnaryLayoutComputer {
 
     override func placeChild(in geometry: ViewGeometry, child: LayoutComputer) -> ViewGeometry {
         let bar = min(height.value, geometry.size.height)
-        let size = CGSize(width: geometry.size.width, height: geometry.size.height - bar)
+        let size = CGSize(width: geometry.size.width, height: max(0, geometry.size.height - bar - bottomHeight.value))
         let proposal = ProposedViewSize(size), fits = child.sizeThatFits(proposal)
         return ViewGeometry(
             origin: CGPoint(x: geometry.origin.x + (size.width - fits.width) / 2, y: geometry.origin.y + bar + (size.height - fits.height) / 2),

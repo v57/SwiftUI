@@ -373,8 +373,31 @@ struct _IconAndTitle<Icon: View, Title: View>: View {
     let title: Title
     @Environment(\._labelIconSpacing) private var spacing
     @Environment(\._labelReservedIconWidth) private var reservedWidth
+    #if os(iOS)
+    @Environment(\.listContext) private var listContext
+    @Environment(\._listLabelTint) private var itemTint
+    #endif
 
     var body: some View {
+        #if os(iOS)
+        if listContext != nil {
+            // The icons of a list stand in a column of their own, and the line under the row starts at the title.
+            HStack(spacing: spacing ?? 16) {
+                icon.accessibilityHidden(true)
+                    .imageScale(.large)
+                    .foregroundStyle(itemTint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.tint))
+                    .frame(width: reservedWidth ?? 24, height: 20)
+                title.alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+            }
+        } else {
+            row
+        }
+        #else
+        row
+        #endif
+    }
+
+    private var row: some View {
         HStack(spacing: spacing) {
             // The title says it all, as in SwiftUI.
             if let reservedWidth { icon.accessibilityHidden(true).frame(width: reservedWidth) } else { icon.accessibilityHidden(true) }
@@ -516,7 +539,11 @@ public struct Link<Label: View>: View {
     public var body: some View {
         let button = Button { openURL(destination) } label: { label }
         if customStyle == nil, style == .automatic {
+            #if os(iOS)
+            button.buttonStyle(.borderless)
+            #else
             button.buttonStyle(.link)
+            #endif
         } else {
             button
         }
@@ -542,6 +569,9 @@ public struct Stepper<Label: View>: View {
     /// `format:` steppers show the value in an editable field.
     var valueField: AnyView?
     var onEditingChanged: (Bool) -> Void = { _ in }
+    /// Whether the value can go on (iOS dims a stepper's halves).
+    var canIncrement: @MainActor () -> Bool = { true }
+    var canDecrement: @MainActor () -> Bool = { true }
     @Environment(\._controlDesign) private var design
     @Environment(\.controlSize) private var controlSize
     @Environment(\.labelsHidden) private var labelsHidden
@@ -557,6 +587,8 @@ public struct Stepper<Label: View>: View {
         self.label = label()
         self.onIncrement = { value.wrappedValue = min(value.wrappedValue.advanced(by: step), bounds.upperBound) }
         self.onDecrement = { value.wrappedValue = max(value.wrappedValue.advanced(by: -step), bounds.lowerBound) }
+        self.canIncrement = { value.wrappedValue < bounds.upperBound }
+        self.canDecrement = { value.wrappedValue > bounds.lowerBound }
     }
 
     public init<V: Strideable>(value: Binding<V>, step: V.Stride = 1, @ViewBuilder label: () -> Label) {
@@ -578,6 +610,20 @@ public struct Stepper<Label: View>: View {
     }
 
     public var body: some View {
+        #if os(iOS)
+        let control = HStack(spacing: 8) {
+            if let valueField { valueField.multilineTextAlignment(.trailing).frame(width: 60) }
+            _StepperControl(canIncrement: { onIncrement != nil && canIncrement() }, canDecrement: { onDecrement != nil && canDecrement() }, increment: onIncrement, decrement: onDecrement)
+                ._named(after: label)
+        }
+        // In a list the row stays as high as its text.
+        if labelsHidden { control } else { _FormLabeledRow { _TouchLabel(content: label) } control: { control.frame(height: isInForm ? 20.33 : nil) } }
+        #else
+        bezelBody
+        #endif
+    }
+
+    @ViewBuilder private var bezelBody: some View {
         if isInForm, !labelsHidden {
             // Grouped form row: a mini (classic) or small (modern) stepper trailing.
             _FormLabeledRow { label } control: {
@@ -928,12 +974,21 @@ public struct DatePicker<Label: View>: View {
         self.init(selection: selection, in: Date.distantPast...range.upperBound, displayedComponents: displayedComponents, label: label)
     }
 
+    #if os(iOS)
+    @Environment(\.datePickerStyle) private var style
+    #endif
+
     public var body: some View {
+        #if os(iOS)
+        let control = _DatePickerControl(selection: selection, components: components, range: range)._named(after: label)
+        if labelsHidden || style == .graphical || style == .wheel { control } else { _FormLabeledRow { _TouchLabel(content: label) } control: { control } }
+        #else
         HStack {
             if !labelsHidden { label }
             if isInForm { Spacer(minLength: 8) }
             _DatePickerControl(selection: selection, components: components, range: range)
         }
+        #endif
     }
 }
 
@@ -999,11 +1054,16 @@ public struct ColorPicker<Label: View>: View {
     }
 
     public var body: some View {
+        #if os(iOS)
+        let well = _ColorWell(selection: selection)._named(after: label)
+        if labelsHidden { well } else { _FormLabeledRow { _TouchLabel(content: label) } control: { well } }
+        #else
         HStack {
             if !labelsHidden { label }
             if isInForm { Spacer(minLength: 8) }
             _ColorWell(selection: selection)
         }
+        #endif
     }
 }
 

@@ -175,6 +175,19 @@ extension _EnvironmentTransformModifier: _EnvironmentApplying {
     func _apply(to environment: inout EnvironmentValues) { transform(&environment[keyPath: keyPath]) }
 }
 
+extension _ConditionalContent: _MenuLabelConvertible where TrueContent: View, FalseContent: View {
+    var _menuLabel: (String, String?) {
+        switch storage {
+        case .trueContent(let view): MenuItems.title(of: view)
+        case .falseContent(let view): MenuItems.title(of: view)
+        }
+    }
+}
+
+extension Optional: _MenuLabelConvertible where Wrapped: View {
+    var _menuLabel: (String, String?) { map { MenuItems.title(of: $0) } ?? ("", nil) }
+}
+
 extension ToggleStyleConfiguration.Label: _MenuLabelConvertible {
     var _menuLabel: (String, String?) { MenuItems.title(of: content) }
 }

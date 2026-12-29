@@ -118,6 +118,11 @@ public final class ViewGraph: AttributeGraphDelegate {
             let insets = Attribute<SafeAreaInsets>(rootSubgraph, value: SafeAreaInsets(), isEqual: { $0 == $1 })
             safeAreaInsets = insets
             inputs.providesNavigationBar = true
+            // The content starts in the safe area, global coordinates in the window's corner.
+            inputs.coordinateSpaces = CoordinateSpaces(scrollTransform: Attribute<CGPoint>(rootSubgraph, isEqual: { $0 == $1 }) {
+                CGPoint(x: insets.value.container.leading, y: insets.value.container.top)
+            }, parent: nil)
+            inputs.coordinateSpaces?.isWindow = true
             inputs.safeArea = Attribute<SafeArea>(rootSubgraph, isEqual: { $0 == $1 }) {
                 SafeArea(rect: CGRect(origin: .zero, size: proposal.value.replacingUnspecifiedDimensions(by: .zero)), insets: insets.value)
             }

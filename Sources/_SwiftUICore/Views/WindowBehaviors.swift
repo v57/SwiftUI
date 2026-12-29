@@ -29,6 +29,9 @@ public struct WindowConfiguration: Equatable, @unchecked Sendable {
     /// `containerBackground(_:for: .window)`.
     public var background: Color?
     public var isToolbarHidden: Bool?
+    /// `toolbar(.hidden, for: .tabBar)`
+    var isTabBarHidden: Bool?
+    var isBottomBarHidden: Bool?
     public var isToolbarBackgroundHidden: Bool?
     public var toolbarColorScheme: ColorScheme?
     /// `preferredColorScheme`: the window's appearance (nil: the system's).
@@ -49,6 +52,7 @@ public struct WindowConfiguration: Equatable, @unchecked Sendable {
         lhs.resizeBehavior == rhs.resizeBehavior && lhs.minimizeBehavior == rhs.minimizeBehavior && lhs.dismissBehavior == rhs.dismissBehavior
             && lhs.fullScreenBehavior == rhs.fullScreenBehavior && lhs.toolbarFullScreenVisibility == rhs.toolbarFullScreenVisibility
             && lhs.resizeAnchor == rhs.resizeAnchor && lhs.representedURL == rhs.representedURL && lhs.background == rhs.background
+            && lhs.isTabBarHidden == rhs.isTabBarHidden && lhs.isBottomBarHidden == rhs.isBottomBarHidden
             && lhs.isToolbarHidden == rhs.isToolbarHidden && lhs.isToolbarBackgroundHidden == rhs.isToolbarBackgroundHidden
             && lhs.toolbarColorScheme == rhs.toolbarColorScheme && lhs.allowsActivationEvents == rhs.allowsActivationEvents
             && lhs.preferredColorScheme == rhs.preferredColorScheme && lhs.isMenuBarHidden == rhs.isMenuBarHidden
@@ -68,6 +72,8 @@ public struct WindowConfiguration: Equatable, @unchecked Sendable {
         representedURL = next.representedURL ?? representedURL
         background = next.background ?? background
         isToolbarHidden = next.isToolbarHidden ?? isToolbarHidden
+        isTabBarHidden = next.isTabBarHidden ?? isTabBarHidden
+        isBottomBarHidden = next.isBottomBarHidden ?? isBottomBarHidden
         isToolbarBackgroundHidden = next.isToolbarBackgroundHidden ?? isToolbarBackgroundHidden
         toolbarColorScheme = next.toolbarColorScheme ?? toolbarColorScheme
         preferredColorScheme = next.preferredColorScheme ?? preferredColorScheme
@@ -128,10 +134,10 @@ extension View {
     }
 
     public func toolbar(_ visibility: Visibility, for bars: ToolbarPlacement...) -> some View {
-        _windowConfiguration { if bars.includeTopBar, visibility != .automatic { $0.isToolbarHidden = visibility == .hidden } }
+        _toolbarVisibility(visibility, for: bars)
     }
     public func toolbarVisibility(_ visibility: Visibility, for bars: ToolbarPlacement...) -> some View {
-        _windowConfiguration { if bars.includeTopBar, visibility != .automatic { $0.isToolbarHidden = visibility == .hidden } }
+        _toolbarVisibility(visibility, for: bars)
     }
     public func toolbarBackground(_ visibility: Visibility, for bars: ToolbarPlacement...) -> some View {
         _windowConfiguration { if bars.includeTopBar, visibility != .automatic { $0.isToolbarBackgroundHidden = visibility == .hidden } }
@@ -145,6 +151,19 @@ extension View {
     }
     public func toolbarColorScheme(_ colorScheme: ColorScheme?, for bars: ToolbarPlacement...) -> some View {
         _windowConfiguration { if bars.includeTopBar { $0.toolbarColorScheme = colorScheme } }
+    }
+}
+
+extension View {
+    fileprivate func _toolbarVisibility(_ visibility: Visibility, for bars: [ToolbarPlacement]) -> some View {
+        _windowConfiguration {
+            guard visibility != .automatic else { return }
+            if bars.includeTopBar { $0.isToolbarHidden = visibility == .hidden }
+            #if os(iOS)
+            if bars.contains(.tabBar) { $0.isTabBarHidden = visibility == .hidden }
+            if bars.contains(.bottomBar) { $0.isBottomBarHidden = visibility == .hidden }
+            #endif
+        }
     }
 }
 

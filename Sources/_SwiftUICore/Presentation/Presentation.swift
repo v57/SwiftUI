@@ -126,7 +126,7 @@ extension _ViewInputs {
         // A view's geometry is its place in its scroll view's content, if it is in one.
         let geometry = self.geometry, spaces = coordinateSpaces
         let frame = Attribute<CGRect>(subgraph, isEqual: { $0 == $1 }) {
-            let offset = spaces?.globalOffset() ?? .zero
+            let offset = spaces?.globalOffset(inWindow: false) ?? .zero
             return geometry.value.frame.offsetBy(dx: offset.x, dy: offset.y)
         }
         let entry = PresentationEntry(id: id, kind: kind, subgraph: subgraph, environment: contentEnvironment, anchor: frame, dismiss: dismiss, make: make)
@@ -215,6 +215,15 @@ struct _PresentationContent: View {
         if isSheet { contentInputs = contentInputs.requesting(ToolbarItemsKey.self) }
         #if os(iOS)
         if isSheet { contentInputs = contentInputs.requesting(NavigationTitleKey.self) }
+        if entry.kind == .sheet { contentInputs.navigationBarMargin = 16 }
+        if entry.kind == .sheet, let safeArea = inputs.safeArea {
+            // Only its bottom reaches the screen's edge.
+            contentInputs.safeArea = Attribute<SafeArea>(inputs.subgraph, isEqual: { $0 == $1 }) {
+                var area = safeArea.value
+                area.insets.container = EdgeInsets(top: 0, leading: 0, bottom: area.insets.container.bottom, trailing: 0)
+                return area
+            }
+        }
         #endif
         var outputs = entry.make(contentInputs)
         let host = inputs.host
@@ -274,10 +283,7 @@ struct _PresentationChrome: View {
         #if os(iOS)
         case .sheet: _TouchSheet(entry: entry)
         case .fullScreenCover:
-            VStack(spacing: 0) {
-                _SheetTopBar(entry: entry, showsGrabber: false)
-                _PresentationContent(entry: entry).frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
+            _PresentationContent(entry: entry).frame(maxWidth: .infinity, maxHeight: .infinity)
             .background { Rectangle().fill(appearance.background ?? AnyShapeStyle(BackgroundStyle())).ignoresSafeArea() }
             .transition(.move(edge: .bottom))
         #else
@@ -627,6 +633,9 @@ public struct Menu<Label: View, Content: View>: View {
             }
             .foregroundStyle(.primary)
         } else {
+            #if os(iOS)
+            label
+            #else
             let (title, symbol) = MenuItems.title(of: label)
             HStack(spacing: 0) {
                 if let symbol {
@@ -638,6 +647,7 @@ public struct Menu<Label: View, Content: View>: View {
                 if indicator != .hidden { _MenuIndicator() }
             }
             .lineLimit(1)
+            #endif
         }
     }
 }

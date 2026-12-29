@@ -18,6 +18,8 @@ final class EffectNodeView: NodeView {
     private var isFocusable = false
     private var edgeBar: ScrollEdgeBar?
     private var wantsFocus = false
+    private var row: ListRowShape?
+    private var rowHighlight: CALayer?
 
     private var actions: RenderActions? { node?.actions }
     private var takesPointer: Bool { isTapTarget || actions?.pointer != nil || actions?.pressed != nil || actions?.primary != nil }
@@ -31,6 +33,7 @@ final class EffectNodeView: NodeView {
         var clip: CGPath?, blend: BlendMode = .normal, focusable = false, edgeBar: Edge?
         isTapTarget = false
         hitShape = nil
+        row = nil
         switch effect {
         case .opacity(let value): alpha = CGFloat(value)
         case .clip(let path): clip = path.cgPath
@@ -47,6 +50,7 @@ final class EffectNodeView: NodeView {
         case .blendMode(let mode): blend = mode
         case .contentShape(let path): hitShape = path.cgPath
         case .scrollEdgeBar(let edge): edgeBar = edge
+        case .listRow(let shape): row = shape
         }
         if edgeBar != self.edgeBar?.edge { self.edgeBar = edgeBar.map { ScrollEdgeBar(view: self, edge: $0) } }
         baseAlpha = alpha
@@ -179,8 +183,62 @@ final class EffectNodeView: NodeView {
         let inside = contentShapeContains(point)
         if inside == false { return nil }
         if let hit = childHit(point, with: event) { return hit }
+        if row != nil, bounds.contains(point), let button = rowButton { return button }
         let takes = takesPointer || isFocusable || actions?.secondaryClick != nil || actions?.dragItem != nil || actions?.drop != nil
         return takes && (inside ?? bounds.contains(point)) ? self : nil
+    }
+
+    // MARK: List rows
+
+    /// The button that fills this row.
+    private var rowButton: ButtonNodeView? {
+        func find(_ view: UIView) -> ButtonNodeView? {
+            for child in view.subviews {
+                if let button = child as? ButtonNodeView { if button.fillsRow { return button } else { continue } }
+                if let found = find(child) { return found }
+            }
+            return nil
+        }
+        return find(self)
+    }
+
+    var isListRow: Bool { row != nil }
+
+    /// The row lights up under a finger that presses it.
+    func setRowPressed(_ pressed: Bool) {
+        guard let row, pressed != (rowHighlight != nil) else { return }
+        guard pressed else {
+            rowHighlight?.removeFromSuperlayer()
+            rowHighlight = nil
+            return
+        }
+        let highlight = CALayer()
+        highlight.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.14) : UIColor(white: 0, alpha: 0.1) }.resolvedColor(with: traitCollection).cgColor
+        highlight.frame = bounds
+        highlight.cornerCurve = .continuous
+        highlight.cornerRadius = row.radius
+        highlight.maskedCorners = [row.top ? [.layerMinXMinYCorner, .layerMaxXMinYCorner] : [], row.bottom ? [.layerMinXMaxYCorner, .layerMaxXMaxYCorner] : []]
+        layer.addSublayer(highlight)
+        rowHighlight = highlight
+    }
+
+    private var swipeRecognizer: UIPanGestureRecognizer?
+
+    @objc private func swiped(_ recognizer: UIPanGestureRecognizer) {
+        let phase: HorizontalPan.Phase
+        switch recognizer.state {
+        case .began: phase = .began
+        case .changed: phase = .changed
+        case .ended, .cancelled, .failed: phase = .ended
+        default: return
+        }
+        actions?.horizontalPan?(HorizontalPan(phase: phase, translation: recognizer.translation(in: self).x, velocity: recognizer.velocity(in: self).x, width: bounds.width))
+    }
+
+    override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+        guard recognizer === swipeRecognizer, let pan = swipeRecognizer else { return super.gestureRecognizerShouldBegin(recognizer) }
+        let velocity = pan.velocity(in: self)
+        return abs(velocity.x) > abs(velocity.y) * 1.5
     }
 
     // MARK: Touches
@@ -355,6 +413,18 @@ final class EffectNodeView: NodeView {
     private func updateInteractions() {
         isMultipleTouchEnabled = actions?.pointer != nil
         let drags = actions?.dragItem != nil
+        if (actions?.horizontalPan != nil) != (swipeRecognizer != nil) {
+            if let swipeRecognizer {
+                removeGestureRecognizer(swipeRecognizer)
+                self.swipeRecognizer = nil
+            } else {
+                let pan = UIPanGestureRecognizer(target: self, action: #selector(swiped))
+                pan.delegate = self
+                pan.maximumNumberOfTouches = 1
+                addGestureRecognizer(pan)
+                swipeRecognizer = pan
+            }
+        }
         if (actions?.secondaryClick != nil) != (holdRecognizer != nil) {
             if let holdRecognizer, let clickRecognizer {
                 removeGestureRecognizer(holdRecognizer)

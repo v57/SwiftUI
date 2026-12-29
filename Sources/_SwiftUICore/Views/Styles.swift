@@ -87,6 +87,9 @@ public protocol GroupBoxStyle {
 public struct DefaultGroupBoxStyle: GroupBoxStyle {
     public init() {}
     public func makeBody(configuration: Configuration) -> some View {
+        #if os(iOS)
+        _TouchGroupBox(configuration: configuration)
+        #else
         _GroupBoxLayout {
             configuration.label.font(.system(size: 11))
             RoundedRectangle(cornerRadius: 5).fill(Color.groupBoxFill)
@@ -94,6 +97,7 @@ public struct DefaultGroupBoxStyle: GroupBoxStyle {
                 .padding(0.5)
             VStack(alignment: .leading) { configuration.content }
         }
+        #endif
     }
 }
 
@@ -171,6 +175,13 @@ struct _AutomaticLabeledContent: View {
     @Environment(\.labelsHidden) private var labelsHidden
     @Environment(\.isInForm) private var isInForm
     var body: some View {
+        #if os(iOS)
+        if labelsHidden {
+            configuration.content.foregroundStyle(.secondary)
+        } else {
+            _FormLabeledRow { _TouchLabel(content: configuration.label) } control: { configuration.content.foregroundStyle(.secondary) }
+        }
+        #else
         if isInForm, !labelsHidden {
             _FormLabeledRow { configuration.label } control: { configuration.content.foregroundStyle(.secondary) }
         } else {
@@ -182,6 +193,7 @@ struct _AutomaticLabeledContent: View {
             }
             .modifier(_ControlSpacingLayout())
         }
+        #endif
     }
 }
 
@@ -221,6 +233,9 @@ public protocol DisclosureGroupStyle {
 public struct AutomaticDisclosureGroupStyle: DisclosureGroupStyle {
     public init() {}
     public func makeBody(configuration: Configuration) -> some View {
+        #if os(iOS)
+        _TouchDisclosureGroup(configuration: configuration)
+        #else
         let expanded = configuration.$isExpanded
         VStack(alignment: .leading, spacing: 6) {
             Button {
@@ -239,6 +254,7 @@ public struct AutomaticDisclosureGroupStyle: DisclosureGroupStyle {
                     .padding(.leading, 16)
             }
         }
+        #endif
     }
 }
 
@@ -295,10 +311,18 @@ struct _DefaultProgressView: View {
     @Environment(\.controlSize) private var controlSize
 
     var body: some View {
+        #if os(iOS)
+        _TouchProgressView(configuration: configuration, circular: circular)
+        #else
+        bar
+        #endif
+    }
+
+    private var bar: some View {
         let small = controlSize == .small || controlSize == .mini
         let linear = configuration.fractionCompleted != nil && !circular
         // Measured (linear): label, 18pt bar and an 11pt current value label without gaps.
-        VStack(alignment: .leading, spacing: linear ? 0 : 4) {
+        return VStack(alignment: .leading, spacing: linear ? 0 : 4) {
             if let label = configuration.label { label }
             if let fraction = configuration.fractionCompleted, !circular {
                 _LinearProgressBar(fraction: fraction, height: small ? 12 : 18)
@@ -370,6 +394,9 @@ public struct AccessoryLinearCapacityGaugeStyle: GaugeStyle {
 struct _LinearCapacityGauge: View {
     let configuration: GaugeStyleConfiguration
     var body: some View {
+        #if os(iOS)
+        _TouchBarGauge(configuration: configuration)
+        #else
         VStack {
             configuration.label
             HStack(spacing: 8) {
@@ -379,6 +406,7 @@ struct _LinearCapacityGauge: View {
             }
             if let current = configuration.currentValueLabel { current }
         }
+        #endif
     }
 }
 
@@ -403,6 +431,9 @@ struct _LevelIndicatorBar: View {
 public struct AccessoryLinearGaugeStyle: GaugeStyle {
     public init() {}
     public func makeBody(configuration: Configuration) -> some View {
+        #if os(iOS)
+        _TouchLineGauge(configuration: configuration)
+        #else
         HStack(spacing: 4) {
             if let minimum = configuration.minimumValueLabel { minimum.font(.caption) }
             GeometryReader { proxy in
@@ -416,6 +447,7 @@ public struct AccessoryLinearGaugeStyle: GaugeStyle {
             .frame(height: 8)
             if let maximum = configuration.maximumValueLabel { maximum.font(.caption) }
         }
+        #endif
     }
 }
 
@@ -446,12 +478,16 @@ public struct AccessoryCircularCapacityGaugeStyle: GaugeStyle {
 public struct AccessoryCircularGaugeStyle: GaugeStyle {
     public init() {}
     public func makeBody(configuration: Configuration) -> some View {
+        #if os(iOS)
+        _TouchRingGauge(configuration: configuration)
+        #else
         ZStack {
             Circle().trim(from: 0.125, to: 0.875).stroke(Color.secondary.opacity(0.3), lineWidth: 4).rotationEffect(.degrees(90))
             Circle().trim(from: 0.125, to: 0.125 + 0.75 * max(0, min(1, configuration.value))).stroke(Color.accentColor, lineWidth: 4).rotationEffect(.degrees(90))
             configuration.currentValueLabel?.font(.caption)
         }
         .frame(width: 44, height: 44)
+        #endif
     }
 }
 
@@ -490,7 +526,11 @@ public protocol ControlGroupStyle {
 public struct AutomaticControlGroupStyle: ControlGroupStyle {
     public init() {}
     public func makeBody(configuration: Configuration) -> some View {
+        #if os(iOS)
+        _TouchControlGroup(content: configuration.content)
+        #else
         HStack(spacing: 1) { configuration.content }.buttonStyle(.bordered)
+        #endif
     }
 }
 
@@ -695,7 +735,12 @@ extension EnvironmentValues {
 
 // MARK: - TabView
 
-public enum TabViewStyleKind: Hashable, Sendable { case automatic, grouped, tabBarOnly, sidebarAdaptable }
+public enum TabViewStyleKind: Hashable, Sendable {
+    case automatic, grouped, tabBarOnly, sidebarAdaptable
+    #if os(iOS)
+    case page(PageIndexDisplay)
+    #endif
+}
 
 public protocol TabViewStyle { var _kind: TabViewStyleKind { get } }
 public struct DefaultTabViewStyle: TabViewStyle { public init() {}; public var _kind: TabViewStyleKind { .automatic } }

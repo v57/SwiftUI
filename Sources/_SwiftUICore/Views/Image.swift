@@ -211,7 +211,16 @@ final class ImageLayoutComputer: LayoutComputer {
         super.init(path: path, tracer: tracer)
     }
 
-    override var computedSpacing: ViewSpacing { textSpacing.map(ViewSpacing.text) ?? .default }
+    override var computedSpacing: ViewSpacing {
+        guard let textSpacing else { return .default }
+        #if os(iOS)
+        var spacing = ViewSpacing.text(textSpacing)
+        spacing.bottomEdge.isSymbol = true
+        return spacing
+        #else
+        return .text(textSpacing)
+        #endif
+    }
 
     override func computeSize(_ proposal: ProposedViewSize) -> CGSize {
         image.isResizable ? proposal.replacingUnspecifiedDimensions(by: intrinsic) : intrinsic

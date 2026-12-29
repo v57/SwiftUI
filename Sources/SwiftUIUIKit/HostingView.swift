@@ -171,6 +171,7 @@ open class GraphHostingView: UIView {
     private var hasLaidOut = false
     /// The keyboard's frame on the screen
     private static var keyboardFrame: CGRect?
+    var isKeyboardShown: Bool { Self.keyboardFrame != nil }
 
     open override func layoutSubviews() {
         super.layoutSubviews()

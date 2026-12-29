@@ -174,7 +174,8 @@ public struct HorizontalAlignment: Equatable, Sendable {
     public static let leading = HorizontalAlignment(LeadingAlignment.self)
     public static let center = HorizontalAlignment(HCenterAlignment.self)
     public static let trailing = HorizontalAlignment(TrailingAlignment.self)
-    public static let listRowSeparatorLeading = HorizontalAlignment(LeadingAlignment.self)
+    public static let listRowSeparatorLeading = HorizontalAlignment(ListRowSeparatorLeading.self)
+    public static let listRowSeparatorTrailing = HorizontalAlignment(ListRowSeparatorTrailing.self)
 }
 
 public struct VerticalAlignment: Equatable, Sendable {
@@ -229,6 +230,8 @@ extension LayoutComputer {
 }
 
 enum LeadingAlignment: _BuiltinAlignmentID { static func defaultValue(in d: ViewDimensions) -> CGFloat { 0 } }
+enum ListRowSeparatorLeading: _BuiltinAlignmentID { static func defaultValue(in d: ViewDimensions) -> CGFloat { 0 } }
+enum ListRowSeparatorTrailing: _BuiltinAlignmentID { static func defaultValue(in d: ViewDimensions) -> CGFloat { d.width } }
 enum HCenterAlignment: _BuiltinAlignmentID { static func defaultValue(in d: ViewDimensions) -> CGFloat { d.width / 2 } }
 enum TrailingAlignment: _BuiltinAlignmentID { static func defaultValue(in d: ViewDimensions) -> CGFloat { d.width } }
 enum TopAlignment: _BuiltinAlignmentID { static func defaultValue(in d: ViewDimensions) -> CGFloat { 0 } }
@@ -282,6 +285,8 @@ public struct ViewSpacing: Equatable, Sendable {
         var text: CGFloat?
         /// Gap when text on this edge meets text (the lower text's leading on its top edge).
         var textToText: CGFloat = 0
+        /// The text is a symbol, which text follows without a gap (iOS).
+        var isSymbol = false
 
         static func plain(_ value: CGFloat) -> EdgeSpacing { EdgeSpacing(value: value, text: nil) }
 
@@ -289,6 +294,7 @@ public struct ViewSpacing: Equatable, Sendable {
             value = Self.maxOptional(value, other.value)
             text = Self.maxOptional(text, other.text)
             textToText = max(textToText, other.textToText)
+            isSymbol = isSymbol && other.isSymbol
         }
 
         private static func maxOptional(_ a: CGFloat?, _ b: CGFloat?) -> CGFloat? {
@@ -307,7 +313,7 @@ public struct ViewSpacing: Equatable, Sendable {
             if let a = value, let b = next.value { consider(max(a, b)) }
             if let a = text, next.value != nil { consider(a) }
             if value != nil, let b = next.text { consider(b) }
-            if text != nil, next.text != nil { consider(next.textToText) }
+            if text != nil, next.text != nil { consider(isSymbol ? 0 : next.textToText) }
             return result ?? 0
         }
     }

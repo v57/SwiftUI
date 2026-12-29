@@ -5,7 +5,24 @@ import _SwiftUICore
 /// A button: its bezel, press state and label (the children).
 final class ButtonNodeView: NodeView {
     private var info: ResolvedButton?
-    private var isPressed = false { didSet { if isPressed != oldValue { updateLook() } } }
+    private var glass: BackdropView?
+    private var isPressed = false {
+        didSet {
+            guard isPressed != oldValue else { return }
+            if fillsRow { row?.setRowPressed(isPressed) }
+            updateLook()
+        }
+    }
+    /// Touches anywhere on its list row press it.
+    var fillsRow: Bool { info?.fillsRow == true && info?.isEnabled == true && canTakeTouches }
+    private var row: EffectNodeView? {
+        var view = superview
+        while let current = view {
+            if let effect = current as? EffectNodeView, effect.isListRow { return effect }
+            view = current.superview
+        }
+        return nil
+    }
     private var touch: UITouch?
     private var start = CGPoint.zero
     private var repeatTimer: Timer?
@@ -29,12 +46,31 @@ final class ButtonNodeView: NodeView {
         guard let info else { return }
         var fill: UIColor?
         switch info.style {
-        case .automatic, .bordered: fill = info.tint.map { UIColor(filtered($0)).withAlphaComponent(info.isOn ? 0.3 : 0.18) } ?? (info.isOn ? .secondarySystemFill : .tertiarySystemFill)
-        case .borderedProminent: fill = info.tint.map { UIColor(filtered($0)) } ?? tintColor
+        case .automatic, .bordered: fill = (info.isEnabled ? info.tint : nil).map { UIColor(filtered($0)).withAlphaComponent(0.25) } ?? (info.isOn ? .secondarySystemFill : .tertiarySystemFill)
+        case .borderedProminent: fill = !info.isEnabled ? .tertiarySystemFill : info.tint.map { UIColor(filtered($0)) } ?? tintColor
         case .plain, .borderless, .link: fill = nil
         }
+        if #available(iOS 26.0, *), info.isGlass {
+            let view = glass ?? BackdropView()
+            if glass == nil {
+                insertSubview(view, at: 0)
+                glass = view
+            }
+            let isProminent = info.style == .borderedProminent && info.isEnabled
+            var tint = info.tint.map(filtered)
+            if isProminent, tint == nil {
+                var (red, green, blue, alpha): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+                tintColor.resolvedColor(with: traitCollection).getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+                tint = Color.Resolved(red: Float(red), green: Float(green), blue: Float(blue), opacity: Float(alpha))
+            }
+            view.show(ResolvedBackdrop(kind: .glass, isDark: traitCollection.userInterfaceStyle == .dark, tint: isProminent ? tint : nil))
+            fill = nil
+        } else {
+            glass?.removeFromSuperview()
+            glass = nil
+        }
         layer.backgroundColor = fill?.resolvedColor(with: traitCollection).cgColor
-        baseAlpha = !info.isEnabled ? 0.4 : isPressed ? (hasBezel ? 0.75 : 0.45) : 1
+        baseAlpha = !info.isEnabled && info.style == .plain ? 0.4 : isPressed && !(fillsRow && row != nil) ? (hasBezel ? 0.75 : 0.45) : 1
     }
 
     private func filtered(_ color: Color.Resolved) -> Color.Resolved { colorFilter?.apply(color) ?? color }
@@ -50,6 +86,7 @@ final class ButtonNodeView: NodeView {
         case .capsule, .circle, .automatic: layer.cornerRadius = half
         case .roundedRectangle(let radius): layer.cornerRadius = min(radius ?? 10, half)
         }
+        glass?.layAsBezel(in: bounds, radius: layer.cornerRadius)
     }
 
     override func traitCollectionDidChange(_ previous: UITraitCollection?) {
@@ -64,6 +101,7 @@ final class ButtonNodeView: NodeView {
 
     private func isInside(_ touch: UITouch) -> Bool {
         let slop: CGFloat = touch.type == .indirectPointer ? 0 : 60
+        if fillsRow, let row { return row.bounds.insetBy(dx: 0, dy: -slop / 3).contains(touch.location(in: row)) }
         return bounds.insetBy(dx: -slop, dy: -slop).contains(touch.location(in: self))
     }
 
@@ -236,6 +274,122 @@ final class SliderNodeView: ControlNodeView {
     @objc private func ended() { node?.actions.editingChanged?(false) }
 }
 
+final class StepperNodeView: ControlNodeView {
+    private let stepper = UIStepper()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        stepper.stepValue = 1
+        stepper.addTarget(self, action: #selector(changed), for: .valueChanged)
+        control = stepper
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func apply(_ content: RenderContent, backend: UIKitBackend) {
+        guard case .stepper(let model) = content else { return }
+        // It stands at 0 and says only which half was pressed.
+        stepper.minimumValue = model.canDecrement ? -1 : 0
+        stepper.maximumValue = model.canIncrement ? 1 : 0
+        stepper.isEnabled = model.isEnabled
+    }
+
+    override func layoutContents() {
+        let size = stepper.intrinsicContentSize
+        stepper.frame = CGRect(x: bounds.width - size.width, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
+    }
+
+    @objc private func changed() {
+        let change = stepper.value
+        stepper.value = 0
+        if change != 0 { node?.actions.setDouble?(change) }
+    }
+}
+
+/// The tab bar along the bottom edge: the node goes to the end of the screen, behind the keyboard too.
+final class TabBarNodeView: ControlNodeView, UITabBarDelegate {
+    private let bar = UITabBar()
+    private var model: ResolvedTabBar?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        bar.delegate = self
+        control = bar
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func apply(_ content: RenderContent, backend: UIKitBackend) {
+        guard case .tabBar(let model) = content else { return }
+        if model.items.map(\.title) != self.model?.items.map(\.title) || model.items.map(\.systemImage) != self.model?.items.map(\.systemImage) || model.items.map(\.image) != self.model?.items.map(\.image) {
+            bar.setItems(model.items.map(Self.item), animated: false)
+        }
+        self.model = model
+        for (item, resolved) in zip(bar.items ?? [], model.items) where item.badgeValue != resolved.badge { item.badgeValue = resolved.badge }
+        bar.tintColor = model.tint.map { UIColor(colorFilter?.apply($0) ?? $0) }
+        showSelection()
+    }
+
+    private static func item(_ item: ResolvedTabBar.Item) -> UITabBarItem {
+        // The bar shows filled symbols.
+        let symbol = item.systemImage.flatMap { UIImage(systemName: $0 + ".fill") ?? UIImage(systemName: $0) }
+        return UITabBarItem(title: item.title.isEmpty ? nil : item.title, image: symbol ?? item.image.flatMap { UIImage(named: $0) }, selectedImage: nil)
+    }
+
+    private func showSelection() {
+        let items = bar.items ?? []
+        let selected = model?.selected.flatMap { items.indices.contains($0) ? items[$0] : nil }
+        if bar.selectedItem !== selected { bar.selectedItem = selected }
+    }
+
+    func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
+        guard let index = tabBar.items?.firstIndex(of: item) else { return }
+        node?.actions.setDouble?(Double(index))
+        // The app may have refused.
+        DispatchQueue.main.async { [weak self] in self?.showSelection() }
+    }
+
+    override func layoutContents() {
+        let below = window.map { max(0, min($0.safeAreaInsets.bottom, convert(bounds, to: $0).maxY - ($0.bounds.maxY - $0.safeAreaInsets.bottom))) } ?? 0
+        let height = min(bounds.height, 49 + below)
+        bar.frame = CGRect(x: 0, y: bounds.height - height, width: bounds.width, height: height)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        layoutContents()
+    }
+}
+
+final class ActivityNodeView: ControlNodeView {
+    private let indicator = UIActivityIndicatorView(style: .medium)
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        indicator.hidesWhenStopped = false
+        control = indicator
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func apply(_ content: RenderContent, backend: UIKitBackend) {
+        guard case let .activityIndicator(size, tint) = content else { return }
+        let style: UIActivityIndicatorView.Style = size > 20 ? .large : .medium
+        if indicator.style != style { indicator.style = style }
+        indicator.color = tint.map { UIColor(colorFilter?.apply($0) ?? $0) } ?? .secondaryLabel
+        indicator.transform = size < 20 ? CGAffineTransform(scaleX: size / 20, y: size / 20) : .identity
+        if !indicator.isAnimating { indicator.startAnimating() }
+    }
+
+    override func layoutContents() { indicator.center = CGPoint(x: bounds.midX, y: bounds.midY) }
+
+    /// Animations stop with the window.
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil, !indicator.isAnimating { indicator.startAnimating() }
+    }
+}
+
 final class DatePickerNodeView: ControlNodeView {
     private let picker = UIDatePicker()
 
@@ -261,7 +415,7 @@ final class DatePickerNodeView: ControlNodeView {
 
     @objc private func changed() { node?.actions.setDate?(picker.date) }
 
-    static func nativeStyle(_ style: DatePickerStyleKind) -> UIDatePickerStyle { style == .graphical ? .inline : .compact }
+    static func nativeStyle(_ style: DatePickerStyleKind) -> UIDatePickerStyle { style == .graphical ? .inline : style == .wheel ? .wheels : .compact }
 }
 
 final class ColorWellNodeView: ControlNodeView {

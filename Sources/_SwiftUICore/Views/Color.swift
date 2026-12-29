@@ -180,6 +180,7 @@ public struct Color: Hashable, Sendable, CustomStringConvertible {
     static let controlBackground = dynamic(rgb(1, 1, 1), rgb(0, 0, 0))
     /// Raised over the page, so not black on black
     static let sheetBackground = dynamic(rgb(1, 1, 1), rgb(0.11, 0.11, 0.118))
+    static func sheetBackground(grouped: Bool) -> Color { grouped ? dynamic(rgb(0.949, 0.949, 0.969), rgb(0.11, 0.11, 0.118)) : sheetBackground }
     #else
     static let controlBackground = dynamic(rgb(1, 1, 1), rgb(0.118, 0.118, 0.118))
     #endif
@@ -227,10 +228,17 @@ public protocol ShapeStyle: Sendable {
     func _resolvePaint(in environment: EnvironmentValues) -> ResolvedPaint
     /// A drop shadow drawn with the shape (`.shadow(_:)` styles).
     func _resolveShadow(in environment: EnvironmentValues) -> ResolvedShadow?
+    #if os(iOS)
+    /// The blur or glass a material draws (nil: a paint).
+    func _resolveBackdrop(in environment: EnvironmentValues) -> ResolvedBackdrop?
+    #endif
 }
 
 extension ShapeStyle {
     public func _resolveShadow(in environment: EnvironmentValues) -> ResolvedShadow? { nil }
+    #if os(iOS)
+    public func _resolveBackdrop(in environment: EnvironmentValues) -> ResolvedBackdrop? { nil }
+    #endif
 }
 
 /// Shadows of shape styles (`.fill(.blue.shadow(.drop(radius: 4)))`).
@@ -426,6 +434,9 @@ public struct AnyShapeStyle: ShapeStyle, Equatable {
     }
     public func _resolvePaint(in environment: EnvironmentValues) -> ResolvedPaint { base._resolvePaint(in: environment) }
     public func _resolveShadow(in environment: EnvironmentValues) -> ResolvedShadow? { base._resolveShadow(in: environment) }
+    #if os(iOS)
+    public func _resolveBackdrop(in environment: EnvironmentValues) -> ResolvedBackdrop? { base._resolveBackdrop(in: environment) }
+    #endif
 }
 
 extension AnyShapeStyle: _GraphComparable {

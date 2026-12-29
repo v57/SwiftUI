@@ -45,6 +45,9 @@ public final class UIKitBackend: RenderBackend {
         case .colorWell: view = ColorWellNodeView()
         case .drawing: view = CanvasNodeView()
         case .platformView: view = RepresentableHostView()
+        case .stepper: view = StepperNodeView()
+        case .activityIndicator: view = ActivityNodeView()
+        case .tabBar: view = TabBarNodeView()
         }
         view.node = node
         view.nodeFrame = node.frame
@@ -176,12 +179,24 @@ public final class UIKitBackend: RenderBackend {
         return UIKitText.ceilToPixel(UIKitText.font(text.font).ascender) + raise
     }
 
-    /// The AppKit backend's measured formula; iOS's text styles have no leading of their own.
+    /// The AppKit backend's measured formula. A text is as far from the one above as its style's leading says; a font of
+    /// a given size has none.
     public func textSpacing(_ font: Font.Resolved) -> TextSpacing? {
         let uiFont = UIKitText.font(font)
         let steps = max(0, ((font.size - 8.5) / 4.25 + 1 + 1e-9).rounded(.down))
         let above = 1 - uiFont.descender + 0.5 * steps
-        return TextSpacing(above: above, below: above + uiFont.ascender - uiFont.capHeight, leading: 0)
+        return TextSpacing(above: above, below: above + uiFont.ascender - uiFont.capHeight, leading: font.textStyle.map(Self.leading) ?? 0)
+    }
+
+    private static func leading(_ style: Font.TextStyle) -> CGFloat {
+        switch style {
+        case .largeTitle, .title: 2.0 / 3
+        case .title3: 4.0 / 3
+        case .subheadline: 7.0 / 3
+        case .footnote: 8.0 / 3
+        case .caption2: 0
+        default: 2
+        }
     }
 
     public func imageSize(_ image: ResolvedImage) -> CGSize {
@@ -290,14 +305,14 @@ enum UIKitApplication {
 @MainActor
 enum UIKitControls {
     static let switchSize = UISwitch().intrinsicContentSize
-    private static let sliderHeight = max(28, UISlider().intrinsicContentSize.height)
+    private static let sliderHeight: CGFloat = 31
     private static let fieldHeight: CGFloat = 34
 
     /// UIKit's button heights (`UIButton.Configuration.Size`).
     private static let buttonSizes: [ControlSize: ControlMetrics.SizeVariant] = [
-        .mini: .init(height: 28, horizontalInset: 10), .small: .init(height: 28, horizontalInset: 10),
-        .regular: .init(height: 34, horizontalInset: 12), .large: .init(height: 50, horizontalInset: 20),
-        .extraLarge: .init(height: 58, horizontalInset: 24),
+        .mini: .init(height: 28, horizontalInset: 10, verticalInset: 5), .small: .init(height: 28, horizontalInset: 10, verticalInset: 5),
+        .regular: .init(height: 34, horizontalInset: 12, verticalInset: 7), .large: .init(height: 50, horizontalInset: 20, verticalInset: 15),
+        .extraLarge: .init(height: 50, horizontalInset: 20, verticalInset: 15),
     ]
 
     static func metrics(_ control: ControlKind) -> ControlMetrics {

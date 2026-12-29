@@ -51,14 +51,17 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate, Navigati
 
     /// It lies under the bar, over the content, and scrolls away with it; then the bar shows the title itself.
     private var largeTitle: UILabel?
+    private let barContainer = PassthroughView()
     private var largeTitleClip: UIView?
     private weak var scroller: ScrollNodeView?
     private static let barHeight: CGFloat = 54, largeTitleHeight: CGFloat = 52
 
     private var wantsLargeTitle: Bool {
-        guard toolbar.chrome.hasNavigation, shownTitle != nil, !toolbar.items.contains(where: { $0.placement == .principal }) else { return false }
+        guard toolbar.chrome.hasNavigation, shownTitle != nil else { return false }
         return ![.inline, .inlineLarge].contains(toolbar.chrome.titleDisplayMode ?? .automatic)
     }
+
+    var showsLargeTitle: Bool { largeTitle != nil }
 
     private func showLargeTitle() {
         guard isShown, wantsLargeTitle else {
@@ -113,9 +116,11 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate, Navigati
     }
 
     private func rebuild() {
+        showBottom()
         guard isShown else {
             if let bar {
                 bar.removeFromSuperview()
+                barContainer.removeFromSuperview()
                 searchHost?.removeFromSuperview()
                 self.bar = nil
                 edgeBar = nil
@@ -130,14 +135,15 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate, Navigati
             let bar = UINavigationBar()
             bar.delegate = self
             bar.setItems([item], animated: false)
-            barView.addSubview(bar)
-            edgeBar = ScrollEdgeBar(view: bar, edge: .top)
+            barContainer.addSubview(bar)
+            barView.addSubview(barContainer)
+            edgeBar = ScrollEdgeBar(view: barContainer, edge: .top)
             self.bar = bar
             applyBackground()
             heightChanged?()
         }
-        let entries = toolbar.items.filter { $0.search == nil && !($0.id == Self.backID && toolbar.chrome.hidesBackButton) }
-        let kept = Set(entries.map(\.id))
+        let entries = toolbar.items.filter { $0.search == nil && !Self.isAtBottom($0) && $0.placement != .keyboard && !($0.id == Self.backID && toolbar.chrome.hidesBackButton) }
+        let kept = Set(toolbar.items.map(\.id))
         hosted = hosted.filter { kept.contains($0.key) }
         var leading = entries.filter { Self.leading.contains($0.placement) }.map(barItem)
         if toolbar.chrome.hasSidebar, !toolbar.chrome.removesSidebarToggle, let toggle = toolbar.chrome.toggleSidebar {
@@ -154,7 +160,7 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate, Navigati
             item.title = shownTitle
         }
         refreshSubtitle()
-        showSearch(toolbar.items.first { $0.search != nil })
+        showSearch(searchIsAtBottom ? nil : toolbar.items.first { $0.search != nil })
     }
 
     private func refreshSubtitle() {
@@ -171,7 +177,96 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate, Navigati
         bar.compactAppearance = appearance
     }
 
+    // MARK: The bottom bar
+
+    private let bottomBarView = NavigationBarView()
+    var bottomView: AnyObject { bottomBarView }
+    private var bottomBar: UIToolbar?
+    private var bottomEdgeBar: ScrollEdgeBar?
+    private var bottomSearchHost: GraphHostingView?
+
+    private static func isAtBottom(_ entry: ToolbarEntry) -> Bool { entry.placement == .bottomBar || entry.placement == .status }
+    private var bottomEntries: [ToolbarEntry] { contents.isBottomHidden ? [] : toolbar.items.filter { $0.search == nil && Self.isAtBottom($0) } }
+    /// On a phone the search field is at the bottom, where nothing else is and the app doesn't want it under the title.
+    private var searchIsAtBottom: Bool {
+        guard #available(iOS 26.0, *), let search = toolbar.items.first(where: { $0.search != nil })?.search else { return false }
+        return !search.isInDrawer && host?.traitCollection.horizontalSizeClass == .compact && bottomEntries.isEmpty && !contents.isBottomHidden
+    }
+
+    private func showBottom() {
+        let entries = bottomEntries, wasShown = bottomBar != nil || bottomSearchHost != nil
+        if entries.isEmpty {
+            bottomBar?.removeFromSuperview()
+            bottomBar = nil
+        } else {
+            let bar = bottomBar ?? UIToolbar()
+            if bottomBar == nil {
+                bottomBar = bar
+                bottomBarView.addSubview(bar)
+            }
+            func space() -> UIBarButtonItem { UIBarButtonItem(systemItem: .flexibleSpace) }
+            var items: [UIBarButtonItem] = []
+            let status = entries.filter { $0.placement == .status }, others = entries.filter { $0.placement == .bottomBar }
+            if others.contains(where: { $0.space == .flexible }) || others.count == 1 && status.isEmpty {
+                items = others.map(barItem)
+            } else {
+                // Items without room of the app's between them are spread along the bar, the status in the middle.
+                let half = status.isEmpty ? others.count : (others.count + 1) / 2
+                let groups = others.prefix(half).map { [$0] } + (status.isEmpty ? [] : [status]) + others.dropFirst(half).map { [$0] }
+                if others.isEmpty { items.append(space()) }
+                for (index, group) in groups.enumerated() {
+                    if index > 0 { items.append(space()) }
+                    items += group.map(barItem)
+                }
+                if others.isEmpty || !status.isEmpty && others.count == 1 { items.append(space()) }
+            }
+            bar.setItems(items, animated: false)
+        }
+        if searchIsAtBottom, let entry = toolbar.items.first(where: { $0.search != nil }) {
+            let content = AnyView(entry.content.environment(\.self, entry.environment).padding(.horizontal, 28))
+            if let bottomSearchHost { bottomSearchHost.graph.setRootView(content) } else {
+                let view = GraphHostingView { ViewGraph(rootView: content, backend: $0) }
+                view.tracksSafeArea = false
+                view.backgroundColor = .clear
+                bottomBarView.addSubview(view)
+                bottomSearchHost = view
+            }
+        } else {
+            bottomSearchHost?.removeFromSuperview()
+            bottomSearchHost = nil
+        }
+        let isShown = bottomBar != nil || bottomSearchHost != nil
+        guard isShown != wasShown else { return }
+        // The field's own glass is enough over what scrolls under it.
+        bottomEdgeBar = bottomBar != nil ? ScrollEdgeBar(view: bottomBarView, edge: .bottom) : nil
+        heightChanged?()
+    }
+
+    func layoutBottom(width: CGFloat) -> CGFloat {
+        guard bottomBar != nil || bottomSearchHost != nil else { return 0 }
+        let room: CGFloat = 52
+        // Measured: the buttons reach a little into the room of the home indicator.
+        let center = room - (host.map { $0.safeAreaInsets.bottom > 0 && !$0.isKeyboardShown } == true ? 18 : 26)
+        if let bottomBar {
+            let height = max(44, bottomBar.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
+            // At a rounded screen's bottom the items are further in than the window's margins, which the bar keeps by itself.
+            let side: CGFloat = max(16, (host?.layoutMargins.left ?? 0) - (host?.safeAreaInsets.left ?? 0)) + ((host?.safeAreaInsets.bottom ?? 0) > 0 ? 12 : 0)
+            bottomBar.frame = CGRect(x: side, y: center - height / 2, width: width - 2 * side, height: height)
+        }
+        bottomSearchHost?.frame = CGRect(x: 0, y: center - 24, width: width, height: 48)
+        bottomBarView.bounds.size = CGSize(width: width, height: room)
+        return room
+    }
+
     private func barItem(_ entry: ToolbarEntry) -> UIBarButtonItem {
+        switch entry.space {
+        case .flexible?: return UIBarButtonItem(systemItem: .flexibleSpace)
+        case .fixed?:
+            let item = UIBarButtonItem(systemItem: .fixedSpace)
+            item.width = 8
+            return item
+        case nil: break
+        }
         guard let button = entry.button else { return UIBarButtonItem(customView: contentView(entry)) }
         let action = UIAction(title: button.systemImage == nil ? button.title ?? "" : "", image: button.systemImage.flatMap { UIImage(systemName: $0) }) { [weak self] _ in
             button.action()
@@ -181,12 +276,15 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate, Navigati
         item.isEnabled = button.isEnabled
         item.accessibilityLabel = button.title ?? button.help
         item.accessibilityHint = button.help
-        if entry.placement == .confirmationAction { item.style = .done }
+        if entry.placement == .confirmationAction { item.setTitleTextAttributes([.font: UIFont.systemFont(ofSize: 17, weight: .semibold)], for: .normal) }
         return item
     }
 
     private func contentView(_ entry: ToolbarEntry) -> UIView {
-        let content = AnyView(entry.content.environment(\.self, entry.environment))
+        // Words in a bar are a little heavier than on the page.
+        var environment = entry.environment
+        if environment.font == nil { environment.font = .body.weight(.medium) }
+        let content = AnyView(entry.content.environment(\.self, environment))
         if let view = hosted[entry.id] {
             view.graph.setRootView(content)
             view.invalidateIntrinsicContentSize()
@@ -223,12 +321,16 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate, Navigati
         guard let bar else { return 0 }
         // Measured: the bar's items take 44 points of its 54.
         let height = max(44, bar.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
-        bar.frame = CGRect(x: 0, y: 0, width: width, height: height)
+        // A bar keeps its items out of the window's margins, wherever it is itself: away from the window's edges they
+        // would lie at its own. Inside the margins it adds nothing.
+        let side = max(16, (host?.layoutMargins.left ?? 0) - (host?.safeAreaInsets.left ?? 0))
+        barContainer.frame = CGRect(x: 0, y: 0, width: width, height: height)
+        bar.frame = barContainer.bounds.insetBy(dx: side, dy: 0)
         var bottom = max(Self.barHeight, height)
         if largeTitle != nil { bottom += Self.largeTitleHeight }
         if let searchHost {
-            let fits = max(36, searchHost.sizeThatFits(ProposedViewSize(width: width, height: nil)).height)
-            searchHost.frame = CGRect(x: 0, y: bottom, width: width, height: fits + 8)
+            let fits = max(44, searchHost.sizeThatFits(ProposedViewSize(width: width, height: nil)).height)
+            searchHost.frame = CGRect(x: 0, y: bottom, width: width, height: max(54, fits + 8))
             bottom = searchHost.frame.maxY
         }
         barView.bounds.size = CGSize(width: width, height: bottom)
@@ -253,5 +355,12 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate, Navigati
     var container: UIView? { barView.superview?.superview }
 
     var canGoBack: Bool { back != nil && barView.window != nil }
+}
+/// Touches on it go on to what is under it; its subviews take theirs.
+final class PassthroughView: UIView {
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let hit = super.hitTest(point, with: event)
+        return hit === self ? nil : hit
+    }
 }
 #endif

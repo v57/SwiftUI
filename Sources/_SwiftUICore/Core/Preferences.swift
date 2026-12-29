@@ -398,6 +398,8 @@ final class CoordinateSpaces {
     let parent: CoordinateSpaces?
     /// A named space's size (`GeometryProxy.bounds(of:)`): the view's, or a scroll view's visible size.
     let size: Attribute<CGSize>?
+    /// The host's content starts in its safe area: `scrollTransform` goes on to the window's corner.
+    var isWindow = false
 
     init(name: AnyHashable, origin: Attribute<CGPoint>, size: Attribute<CGSize>? = nil, parent: CoordinateSpaces?) {
         self.name = name
@@ -454,12 +456,13 @@ final class CoordinateSpaces {
         return nil
     }
 
-    /// Offset converting a point in the current space to the window (host) space.
-    func globalOffset() -> CGPoint {
+    /// Offset converting a point in the current space to the window (host) space, or with `inWindow` false to the
+    /// space of the host's content.
+    func globalOffset(inWindow: Bool = true) -> CGPoint {
         var total = CGPoint.zero
         var current: CoordinateSpaces? = self
         while let space = current {
-            if let transform = space.scrollTransform {
+            if let transform = space.scrollTransform, inWindow || !space.isWindow {
                 let value = transform.value
                 total.x += value.x
                 total.y += value.y

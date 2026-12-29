@@ -277,18 +277,35 @@ extension DatePickerStyle where Self == DefaultDatePickerStyle { public static v
 extension DatePickerStyle where Self == FieldDatePickerStyle { public static var field: FieldDatePickerStyle { .init() } }
 extension DatePickerStyle where Self == StepperFieldDatePickerStyle { public static var stepperField: StepperFieldDatePickerStyle { .init() } }
 extension DatePickerStyle where Self == CompactDatePickerStyle { public static var compact: CompactDatePickerStyle { .init() } }
+#if os(iOS)
+public struct WheelDatePickerStyle: DatePickerStyle { public init() {}; public var _kind: DatePickerStyleKind { .wheel } }
+extension DatePickerStyle where Self == WheelDatePickerStyle { public static var wheel: WheelDatePickerStyle { .init() } }
+#endif
 extension DatePickerStyle where Self == GraphicalDatePickerStyle { public static var graphical: GraphicalDatePickerStyle { .init() } }
 
-/// macOS 26 Liquid Glass description (rendered as a translucent material).
-public struct Glass: Sendable {
+/// Liquid Glass: native on iOS 26, elsewhere a translucent material.
+public struct Glass: Equatable, Sendable {
+    enum Variant { case regular, clear, identity }
+    var variant = Variant.regular
     var tint: Color?
     var isInteractive = false
     public static let regular = Glass()
-    public static let clear = Glass()
-    public static let identity = Glass()
+    public static let clear = Glass(variant: .clear)
+    public static let identity = Glass(variant: .identity)
     public func tint(_ color: Color?) -> Glass { var copy = self; copy.tint = color; return copy }
     public func interactive(_ isEnabled: Bool = true) -> Glass { var copy = self; copy.isInteractive = isEnabled; return copy }
 }
+
+#if os(iOS)
+struct _GlassStyle: ShapeStyle {
+    let glass: Glass
+    func _resolvePaint(in environment: EnvironmentValues) -> ResolvedPaint { Material.regularMaterial._resolvePaint(in: environment) }
+    func _resolveBackdrop(in environment: EnvironmentValues) -> ResolvedBackdrop? {
+        ResolvedBackdrop(kind: glass.variant == .clear ? .clearGlass : .glass, isDark: environment.colorScheme == .dark,
+                         tint: glass.tint?.resolve(in: environment), isInteractive: glass.isInteractive)
+    }
+}
+#endif
 
 public struct GlassEffectContainer<Content: View>: View {
     let content: Content
@@ -342,10 +359,16 @@ extension View {
 
     public func glassEffect<S: Shape>(_ glass: Glass = .regular, in shape: S) -> some View {
         background {
-            ZStack {
-                shape.fill(.regularMaterial)
-                if let tint = glass.tint { shape.fill(tint.opacity(0.25)) }
-                shape.stroke(Color.white.opacity(0.15), lineWidth: 0.5)
+            if glass.variant != .identity {
+                #if os(iOS)
+                shape.fill(_GlassStyle(glass: glass))
+                #else
+                ZStack {
+                    shape.fill(.regularMaterial)
+                    if let tint = glass.tint { shape.fill(tint.opacity(0.25)) }
+                    shape.stroke(Color.white.opacity(0.15), lineWidth: 0.5)
+                }
+                #endif
             }
         }
     }

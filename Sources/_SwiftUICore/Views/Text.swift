@@ -210,7 +210,12 @@ public struct Font: Hashable, Sendable {
             (size, resolvedWeight) = Font.metrics(textStyle)
             style = textStyle
         case .system(let pointSize): (size, resolvedWeight) = (pointSize, .regular); scales = false
-        case .defaultBody: (size, resolvedWeight) = Font.metrics(.body)
+        case .defaultBody:
+            (size, resolvedWeight) = Font.metrics(.body)
+            #if os(iOS)
+            // The default font is the body style there, its leading too.
+            style = .body
+            #endif
         case .custom(_, let pointSize, let relativeTo): (size, resolvedWeight) = (pointSize, .regular); scales = relativeTo != nil
         }
         if scales, dynamicType != .large { size = (size * dynamicType._scale).rounded() }

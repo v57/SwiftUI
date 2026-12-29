@@ -33,6 +33,12 @@ public enum RenderContent: Equatable {
     case drawing([DrawCommand])
     /// An embedded native view (representables).
     case platformView(PlatformViewToken)
+    #if os(iOS)
+    case stepper(ResolvedStepper)
+    case tabBar(ResolvedTabBar)
+    /// Its size and color (nil: gray)
+    case activityIndicator(CGFloat, Color.Resolved?)
+    #endif
 }
 
 public struct ResolvedDatePicker: Equatable, Sendable {
@@ -44,7 +50,12 @@ public struct ResolvedDatePicker: Equatable, Sendable {
 }
 
 /// Date picker presentations (`datePickerStyle`).
-public enum DatePickerStyleKind: Hashable, Sendable { case automatic, compact, field, stepperField, graphical }
+public enum DatePickerStyleKind: Hashable, Sendable {
+    case automatic, compact, field, stepperField, graphical
+    #if os(iOS)
+    case wheel
+    #endif
+}
 
 public struct ResolvedShape: Equatable, Sendable {
     public var path: Path
@@ -58,7 +69,27 @@ public struct ResolvedShape: Equatable, Sendable {
     /// Size the path was built for; backends scale it to the node's current (possibly animating)
     /// frame. Zero means "draw as is".
     public var pathSize: CGSize = .zero
+    #if os(iOS)
+    /// The shape is filled with a blur of what is behind it, or with glass.
+    public var backdrop: ResolvedBackdrop?
+    #endif
 }
+
+#if os(iOS)
+public struct ResolvedBackdrop: Equatable, Sendable {
+    public enum Kind: Hashable, Sendable { case ultraThin, thin, regular, thick, bar, glass, clearGlass }
+    public var kind: Kind
+    public var isDark: Bool
+    public var tint: Color.Resolved?
+    public var isInteractive = false
+    /// Nil: the shape isn't a rounded rectangle.
+    public var corners: RectangleCornerRadii?
+
+    public init(kind: Kind, isDark: Bool, tint: Color.Resolved? = nil, isInteractive: Bool = false, corners: RectangleCornerRadii? = nil) {
+        (self.kind, self.isDark, self.tint, self.isInteractive, self.corners) = (kind, isDark, tint, isInteractive, corners)
+    }
+}
+#endif
 
 public struct ResolvedButton: Equatable, Sendable {
     public var style: ButtonStyleKind
@@ -69,6 +100,12 @@ public struct ResolvedButton: Equatable, Sendable {
     public var borderShape = ButtonBorderShape.automatic
     /// A `.button`-style toggle that is on: drawn with the selected (darker) bezel.
     public var isOn = false
+    #if os(iOS)
+    /// Touches anywhere on its list row press it.
+    public var fillsRow = false
+    /// The bezel is glass (`buttonStyle(.glass)`).
+    public var isGlass = false
+    #endif
 }
 
 public struct ResolvedToggle: Equatable, Sendable {
@@ -216,6 +253,8 @@ public enum DisplayEffect: Equatable, Sendable {
     #if os(iOS)
     /// A bar at an edge that content scrolls under (`safeAreaBar`): the content fades there.
     case scrollEdgeBar(Edge)
+    /// A list row: touches anywhere on it reach the button that fills it.
+    case listRow(ListRowShape)
     #endif
 }
 
@@ -298,6 +337,10 @@ public struct RenderActions {
     public var platformInput: (@MainActor (Any) -> Bool)?
     /// Called once with the node's platform view when the backend has made it (UIKit: a gesture recognizer is added).
     public var attached: (@MainActor (AnyObject) -> Void)?
+    #if os(iOS)
+    /// A finger moving sideways (swipe actions).
+    public var horizontalPan: (@MainActor (HorizontalPan) -> Void)?
+    #endif
     public init() {}
 }
 
@@ -395,9 +438,12 @@ public struct ControlMetrics: Hashable, Sendable {
     public struct SizeVariant: Hashable, Sendable {
         public var height: CGFloat
         public var horizontalInset: CGFloat
-        public init(height: CGFloat, horizontalInset: CGFloat) {
+        /// Above and below the label; nil: the regular size's, scaled with the height.
+        public var verticalInset: CGFloat?
+        public init(height: CGFloat, horizontalInset: CGFloat, verticalInset: CGFloat? = nil) {
             self.height = height
             self.horizontalInset = horizontalInset
+            self.verticalInset = verticalInset
         }
     }
 

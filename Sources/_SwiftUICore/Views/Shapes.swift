@@ -82,13 +82,12 @@ public struct Path: Equatable, Sendable {
         }
         func mix(_ circular: CGFloat, _ continuous: CGFloat, _ t: CGFloat) -> CGFloat { circular + (continuous - circular) * t }
         /// A corner at `corner`: `from` and `to` are the unit vectors along the sides it joins, away from it.
-        func add(_ corner: CGPoint, _ from: CGVector, _ to: CGVector, _ radius: CGFloat, _ first: CGFloat, _ second: CGFloat, starts: Bool = false) {
+        func add(_ corner: CGPoint, _ from: CGVector, _ to: CGVector, _ radius: CGFloat, _ first: CGFloat, _ second: CGFloat) {
             func point(_ along: CGFloat, _ across: CGFloat) -> CGPoint {
                 CGPoint(x: corner.x + (from.dx * along + to.dx * across) * radius, y: corner.y + (from.dy * along + to.dy * across) * radius)
             }
-            guard radius > 0 else { return starts ? move(to: corner) : addLine(to: corner) }
-            let start = point(mix(1, reach, first), 0)
-            if starts { move(to: start) } else { addLine(to: start) }
+            guard radius > 0 else { return addLine(to: corner) }
+            addLine(to: point(mix(1, reach, first), 0))
             addCurve(to: point(mix(0.6319, 0.63149399, first), mix(0.0702, 0.07491100, first)),
                      control1: point(mix(0.8741, 1.08849323, first), 0),
                      control2: point(mix(0.7490, 0.86840689, first), mix(0.0239, 0, first)))
@@ -103,10 +102,12 @@ public struct Path: Equatable, Sendable {
         let r = radii
         let top = smoothness(rect.width, r.topLeading, r.topTrailing), bottom = smoothness(rect.width, r.bottomLeading, r.bottomTrailing)
         let leading = smoothness(rect.height, r.topLeading, r.bottomLeading), trailing = smoothness(rect.height, r.topTrailing, r.bottomTrailing)
-        add(CGPoint(x: rect.maxX, y: rect.minY), left, down, r.topTrailing, top, trailing, starts: true)
+        // Like Apple's, from the middle of the trailing side, downwards (what `trim` starts from).
+        move(to: CGPoint(x: rect.maxX, y: rect.midY))
         add(CGPoint(x: rect.maxX, y: rect.maxY), up, left, r.bottomTrailing, trailing, bottom)
         add(CGPoint(x: rect.minX, y: rect.maxY), right, up, r.bottomLeading, bottom, leading)
         add(CGPoint(x: rect.minX, y: rect.minY), down, right, r.topLeading, leading, top)
+        add(CGPoint(x: rect.maxX, y: rect.minY), left, down, r.topTrailing, top, trailing)
         closeSubpath()
     }
     #endif
@@ -118,15 +119,16 @@ public struct Path: Equatable, Sendable {
         if cornerSize.width == cornerSize.height { rx = min(rx, ry); ry = rx }
         guard rx > 0, ry > 0 else { return addRect(rect) }
         let k: CGFloat = 0.5523 // circle approximation constant
-        move(to: CGPoint(x: rect.minX + rx, y: rect.minY))
-        addLine(to: CGPoint(x: rect.maxX - rx, y: rect.minY))
-        addCurve(to: CGPoint(x: rect.maxX, y: rect.minY + ry), control1: CGPoint(x: rect.maxX - rx + rx * k, y: rect.minY), control2: CGPoint(x: rect.maxX, y: rect.minY + ry - ry * k))
+        // Like Apple's, from the middle of the trailing side, downwards (what `trim` starts from).
+        move(to: CGPoint(x: rect.maxX, y: rect.midY))
         addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - ry))
         addCurve(to: CGPoint(x: rect.maxX - rx, y: rect.maxY), control1: CGPoint(x: rect.maxX, y: rect.maxY - ry + ry * k), control2: CGPoint(x: rect.maxX - rx + rx * k, y: rect.maxY))
         addLine(to: CGPoint(x: rect.minX + rx, y: rect.maxY))
         addCurve(to: CGPoint(x: rect.minX, y: rect.maxY - ry), control1: CGPoint(x: rect.minX + rx - rx * k, y: rect.maxY), control2: CGPoint(x: rect.minX, y: rect.maxY - ry + ry * k))
         addLine(to: CGPoint(x: rect.minX, y: rect.minY + ry))
         addCurve(to: CGPoint(x: rect.minX + rx, y: rect.minY), control1: CGPoint(x: rect.minX, y: rect.minY + ry - ry * k), control2: CGPoint(x: rect.minX + rx - rx * k, y: rect.minY))
+        addLine(to: CGPoint(x: rect.maxX - rx, y: rect.minY))
+        addCurve(to: CGPoint(x: rect.maxX, y: rect.minY + ry), control1: CGPoint(x: rect.maxX - rx + rx * k, y: rect.minY), control2: CGPoint(x: rect.maxX, y: rect.minY + ry - ry * k))
         closeSubpath()
     }
 
@@ -452,6 +454,14 @@ public struct _ShapeView<S: Shape, Style: ShapeStyle>: View {
             case .gradient(let g): gradient = g
             }
             let shadow = shapeView.style._resolveShadow(in: environment.value)
+            #if os(iOS)
+            if shapeView.stroke == nil, var backdrop = shapeView.style._resolveBackdrop(in: environment.value) {
+                backdrop.corners = _cornerRadii(of: shape.value, size: size)
+                var resolved = ResolvedShape(path: path, fill: nil, stroke: nil, lineWidth: 0, shadow: shadow, pathSize: size)
+                resolved.backdrop = backdrop
+                return .shape(resolved)
+            }
+            #endif
             if let stroke = shapeView.stroke {
                 return .shape(ResolvedShape(path: path, fill: nil, stroke: color, lineWidth: stroke.lineWidth, gradient: gradient, strokeStyle: stroke, shadow: shadow, pathSize: size))
             }
@@ -463,6 +473,25 @@ public struct _ShapeView<S: Shape, Style: ShapeStyle>: View {
         return _ViewOutputs(layout: layout)
     }
 }
+
+#if os(iOS)
+/// The corners of a shape that is a rounded rectangle: effects draw those themselves, other shapes need a mask.
+func _cornerRadii(of shape: any Shape, size: CGSize) -> RectangleCornerRadii? {
+    func uniform(_ radius: CGFloat) -> RectangleCornerRadii {
+        let radius = min(radius, size.width / 2, size.height / 2)
+        return RectangleCornerRadii(topLeading: radius, bottomLeading: radius, bottomTrailing: radius, topTrailing: radius)
+    }
+    switch shape {
+    case is Rectangle: return RectangleCornerRadii()
+    case is Capsule: return uniform(.infinity)
+    case is Circle where abs(size.width - size.height) < 0.5: return uniform(.infinity)
+    case let shape as RoundedRectangle where shape.cornerSize.width == shape.cornerSize.height: return uniform(shape.cornerSize.width)
+    case let shape as UnevenRoundedRectangle: return shape.cornerRadii
+    case let shape as ConcentricRectangle: return shape.corners
+    default: return nil
+    }
+}
+#endif
 
 final class ShapeLayoutComputer<S: Shape>: LayoutComputer {
     let shape: S

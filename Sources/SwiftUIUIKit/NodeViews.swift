@@ -498,6 +498,7 @@ final class ShapeNodeView: NodeView {
     private var shapeLayer: CAShapeLayer { layer as! CAShapeLayer }
     private var gradientLayer: CAGradientLayer?
     private let gradientMask = CAShapeLayer()
+    private var backdrop: BackdropView?
     private var shape: ResolvedShape?
 
     /// The shape's path scaled from the size it was built for to the current bounds.
@@ -537,12 +538,24 @@ final class ShapeNodeView: NodeView {
             gradientLayer?.removeFromSuperlayer()
             gradientLayer = nil
         }
+        if let value = shape.backdrop {
+            let view = backdrop ?? BackdropView()
+            if backdrop == nil {
+                insertSubview(view, at: 0)
+                backdrop = view
+            }
+            view.show(value)
+        } else if backdrop != nil {
+            backdrop?.removeFromSuperview()
+            backdrop = nil
+        }
         layoutContents()
     }
 
     override func layoutContents() {
         guard let shape else { return }
         let path = scaledPath(shape)
+        backdrop?.lay(in: bounds, path: path)
         shapeLayer.path = path
         guard let gradientLayer else { return }
         gradientLayer.frame = bounds
@@ -564,6 +577,76 @@ extension CAShapeLayer {
         lineDashPattern = style.flatMap { $0.dash.isEmpty ? nil : $0.dash.map { NSNumber(value: Double($0)) } }
         lineDashPhase = style?.dashPhase ?? 0
         miterLimit = style?.miterLimit ?? 10
+    }
+}
+
+/// A material or glass.
+final class BackdropView: UIVisualEffectView {
+    private var value: ResolvedBackdrop?
+    private let shapeMask = CAShapeLayer()
+
+    init() {
+        super.init(effect: nil)
+        isUserInteractionEnabled = false
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(_ value: ResolvedBackdrop) {
+        guard value != self.value else { return }
+        let old = self.value
+        self.value = value
+        overrideUserInterfaceStyle = value.isDark ? .dark : .light
+        guard old?.kind != value.kind || old?.tint != value.tint || old?.isInteractive != value.isInteractive else { return }
+        effect = Self.effect(value)
+    }
+
+    private static func effect(_ value: ResolvedBackdrop) -> UIVisualEffect {
+        let style: UIBlurEffect.Style = switch value.kind {
+        case .ultraThin: .systemUltraThinMaterial
+        case .thin: .systemThinMaterial
+        case .regular, .glass, .clearGlass: .systemMaterial
+        case .thick: .systemThickMaterial
+        case .bar: .systemChromeMaterial
+        }
+        if #available(iOS 26.0, *), value.kind == .glass || value.kind == .clearGlass {
+            let glass = UIGlassEffect(style: value.kind == .clearGlass ? .clear : .regular)
+            glass.tintColor = value.tint.map { UIColor($0) }
+            glass.isInteractive = value.isInteractive
+            return glass
+        }
+        return UIBlurEffect(style: style)
+    }
+
+    func layAsBezel(in bounds: CGRect, radius: CGFloat) {
+        value?.corners = RectangleCornerRadii(topLeading: radius, bottomLeading: radius, bottomTrailing: radius, topTrailing: radius)
+        lay(in: bounds, path: UIBezierPath(rect: bounds).cgPath)
+    }
+
+    func lay(in bounds: CGRect, path: CGPath) {
+        if frame != bounds { frame = bounds }
+        guard let corners = value?.corners else {
+            shapeMask.path = path
+            if layer.mask !== shapeMask { layer.mask = shapeMask }
+            return
+        }
+        if layer.mask != nil { layer.mask = nil }
+        if #available(iOS 26.0, *) {
+            clipsToBounds = !(effect is UIGlassEffect)
+            cornerConfiguration = .corners(topLeftRadius: .fixed(corners.topLeading), topRightRadius: .fixed(corners.topTrailing),
+                                           bottomLeftRadius: .fixed(corners.bottomLeading), bottomRightRadius: .fixed(corners.bottomTrailing))
+        } else {
+            let radius = max(corners.topLeading, corners.topTrailing, corners.bottomLeading, corners.bottomTrailing)
+            layer.cornerCurve = .continuous
+            layer.cornerRadius = radius
+            var masked: CACornerMask = []
+            if corners.topLeading > 0 { masked.insert(.layerMinXMinYCorner) }
+            if corners.topTrailing > 0 { masked.insert(.layerMaxXMinYCorner) }
+            if corners.bottomLeading > 0 { masked.insert(.layerMinXMaxYCorner) }
+            if corners.bottomTrailing > 0 { masked.insert(.layerMaxXMaxYCorner) }
+            layer.maskedCorners = masked
+            clipsToBounds = true
+        }
     }
 }
 

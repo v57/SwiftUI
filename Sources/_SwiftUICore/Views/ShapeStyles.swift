@@ -195,7 +195,7 @@ public struct EllipticalGradient: ShapeStyle {
     }
 }
 
-/// Materials need platform blur, which is excluded; they resolve to translucent fills.
+/// A blur of what is behind on iOS; elsewhere, where the platforms have none, a translucent fill.
 public struct Material: ShapeStyle, Hashable {
     let opacity: Float
 
@@ -211,6 +211,19 @@ public struct Material: ShapeStyle, Hashable {
             ? Color.Resolved(red: 0.17, green: 0.17, blue: 0.18, opacity: opacity)
             : Color.Resolved(red: 0.96, green: 0.96, blue: 0.97, opacity: opacity))
     }
+
+    #if os(iOS)
+    public func _resolveBackdrop(in environment: EnvironmentValues) -> ResolvedBackdrop? {
+        let thickness: ResolvedBackdrop.Kind = switch self {
+        case .ultraThinMaterial: .ultraThin
+        case .thinMaterial: .thin
+        case .thickMaterial, .ultraThickMaterial: .thick
+        case .bar: .bar
+        default: .regular
+        }
+        return ResolvedBackdrop(kind: thickness, isDark: environment.colorScheme == .dark)
+    }
+    #endif
 }
 
 extension ShapeStyle where Self == Material {

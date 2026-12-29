@@ -4,7 +4,8 @@
 # Builds an app's own Xcode project for the iOS simulator with this SwiftUI in place of Apple's, and prints the app's
 # path. Nothing in the project changes: a settings file puts this package's modules ahead of the SDK's and links them as
 # one library. SKIP_LIBRARY=1 takes the library as it was built last. `build-app --library "" <scratch> ""` builds only
-# the library: an app built before loads it at its next launch, as long as no public API changed.
+# the library: an app built before loads it at its next launch, as long as no public API changed. V57_LIBRARY=<folder>
+# puts it elsewhere, so a build under way keeps the one it has.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 project=$1 scheme=$2 scratch=$3 derived=$4
@@ -12,7 +13,7 @@ shift 4
 sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
 target=arm64-apple-ios17.0-simulator
 products="$scratch/out/Products/Debug-iphonesimulator"
-library="$scratch/ios/library"
+library="${V57_LIBRARY:-$scratch/ios/library}"
 
 if [ -z "${SKIP_LIBRARY:-}" ]; then
   for module in SwiftUI SwiftUICharts; do

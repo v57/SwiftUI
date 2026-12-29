@@ -169,7 +169,7 @@ public struct NavigationStack<Root: View>: View {
         }
         #if os(iOS)
         .transformPreference(NavigationChromeKey.self) { $0.hasNavigation = true }
-        .modifier(_NavigationBarSpace())
+        .modifier(_NavigationBar())
         #endif
         .environment(\.navigationContext, context)
     }
@@ -180,6 +180,10 @@ public struct NavigationStack<Root: View>: View {
             .opacity(index == depth ? 1 : 0)
             .allowsHitTesting(index == depth)
             .modifier(_NavigationLevel(isTop: index == depth))
+            #if os(iOS)
+            .modifier(_EditModeScope())
+            .modifier(_ScreenPresenceScope(isTop: index == depth))
+            #endif
             .transition(.opacity)
     }
 }
@@ -214,10 +218,16 @@ public struct NavigationLink<Label: View, Destination: View>: View {
                 HStack {
                     label
                     Spacer(minLength: 0)
+                    #if os(iOS)
+                    if listContext?.style.isSidebar == false { _RowChevron() }
+                    #endif
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            #if os(iOS)
+            .environment(\._fillsRow, true)
+            #endif
         } else {
             // Outside lists, a navigation link is a regular button.
             Button { activate() } label: { label }
@@ -397,7 +407,7 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>: V
         .animation(.default, value: shown)
         #if os(iOS)
         .transformPreference(NavigationChromeKey.self) { $0.hasNavigation = true }
-        .modifier(_NavigationBarSpace())
+        .modifier(_NavigationBar())
         #endif
     }
 
@@ -408,6 +418,9 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>: V
             .allowsHitTesting(isTop)
             .accessibilityHidden(!isTop)
             .modifier(_NavigationLevel(isTop: isTop))
+            #if os(iOS)
+            .modifier(_ScreenPresenceScope(isTop: isTop))
+            #endif
             .transition(.move(edge: .trailing))
     }
 
@@ -487,7 +500,7 @@ struct _ColumnBar: ViewModifier {
                 chrome.hasSidebar = toggleSidebar != nil
                 chrome.toggleSidebar = toggleSidebar
             }
-            .modifier(_NavigationBarSpace())
+            .modifier(_NavigationBar())
     }
 }
 #endif
@@ -502,7 +515,7 @@ struct _NavigationLevel: ViewModifier {
             .transformPreference(ToolbarItemsKey.self) { if !isTop { $0 = [] } }
             #if os(iOS)
             .transformPreference(NavigationChromeKey.self) { if !isTop { ($0.titleDisplayMode, $0.hidesBackButton, $0.removesTitle) = (nil, false, false) } }
-            .transformPreference(WindowConfigurationKey.self) { if !isTop { ($0.isToolbarHidden, $0.isToolbarBackgroundHidden) = (nil, nil) } }
+            .transformPreference(WindowConfigurationKey.self) { if !isTop { ($0.isToolbarHidden, $0.isToolbarBackgroundHidden, $0.isBottomBarHidden, $0.isTabBarHidden) = (nil, nil, nil, nil) } }
             #endif
     }
 }

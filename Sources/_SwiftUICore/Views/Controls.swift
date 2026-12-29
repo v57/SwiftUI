@@ -11,7 +11,7 @@ public enum ToggleStyleKind: Hashable, Sendable {
     /// A radio button (radio group pickers).
     case radio
 }
-public enum ButtonRole: Hashable, Sendable { case cancel, destructive }
+public enum ButtonRole: Hashable, Sendable { case cancel, destructive, close, confirm }
 
 public struct ButtonStyleConfiguration {
     public struct Label: View {
@@ -47,10 +47,13 @@ public protocol PrimitiveButtonStyle {
     typealias Configuration = PrimitiveButtonStyleConfiguration
     @ViewBuilder func makeBody(configuration: Configuration) -> Body
     var _builtinKind: ButtonStyleKind? { get }
+    /// The style's bezel is glass.
+    var _isGlass: Bool { get }
 }
 
 extension PrimitiveButtonStyle {
     public var _builtinKind: ButtonStyleKind? { nil }
+    public var _isGlass: Bool { false }
 }
 
 public struct DefaultButtonStyle: PrimitiveButtonStyle {
@@ -89,6 +92,28 @@ public struct LinkButtonStyle: PrimitiveButtonStyle {
     public func makeBody(configuration: Configuration) -> some View { configuration.label }
 }
 
+/// A bordered button whose bezel is Liquid Glass (iOS 26; elsewhere the platform's bezel).
+public struct GlassButtonStyle: PrimitiveButtonStyle {
+    let glass: Glass
+    public init() { glass = .regular }
+    public init(_ glass: Glass) { self.glass = glass }
+    public var _builtinKind: ButtonStyleKind? { .bordered }
+    public var _isGlass: Bool { true }
+    public func makeBody(configuration: Configuration) -> some View { configuration.label }
+}
+
+public struct GlassProminentButtonStyle: PrimitiveButtonStyle {
+    public init() {}
+    public var _builtinKind: ButtonStyleKind? { .borderedProminent }
+    public var _isGlass: Bool { true }
+    public func makeBody(configuration: Configuration) -> some View { configuration.label }
+}
+
+extension PrimitiveButtonStyle where Self == GlassButtonStyle {
+    public static var glass: GlassButtonStyle { .init() }
+    public static func glass(_ glass: Glass) -> GlassButtonStyle { .init(glass) }
+}
+extension PrimitiveButtonStyle where Self == GlassProminentButtonStyle { public static var glassProminent: GlassProminentButtonStyle { .init() } }
 extension PrimitiveButtonStyle where Self == DefaultButtonStyle { public static var automatic: DefaultButtonStyle { .init() } }
 extension PrimitiveButtonStyle where Self == BorderedButtonStyle { public static var bordered: BorderedButtonStyle { .init() } }
 extension PrimitiveButtonStyle where Self == BorderedProminentButtonStyle { public static var borderedProminent: BorderedProminentButtonStyle { .init() } }
@@ -126,6 +151,9 @@ extension View {
             if let kind = style._builtinKind {
                 environment.buttonStyle = kind
                 environment.customButtonStyle = nil
+                #if os(iOS)
+                environment._buttonIsGlass = style._isGlass
+                #endif
             } else {
                 environment.customButtonStyle = AnyButtonStyleBox(make: { action, label, role in
                     AnyView(style.makeBody(configuration: PrimitiveButtonStyleConfiguration(role: role, label: .init(content: label), action: action)))
@@ -279,11 +307,21 @@ public struct _PlatformButton<Label: View>: View {
         let content = makeObservedAttribute(inputs.subgraph, of: RenderContent.self, isEqual: { $0 == $1 }) {
             let env = environment.value
             let isDestructive = view.attribute.value.role == .destructive
+            #if os(iOS)
+            // A bordered button is gray, whatever it does, unless it has a tint.
+            let tint = isDestructive && style.value == .borderedProminent ? Color.red.resolve(in: env) : env.tint?.resolve(in: env)
+            #else
             let tint = isDestructive ? Color.red.resolve(in: env) : env.tint?.resolve(in: env)
+            #endif
             // In inactive windows, accent-colored prominent buttons draw as plain bordered ones.
             var drawnStyle = style.value
             if drawnStyle == .borderedProminent, tint == nil, !env.appearsActive { drawnStyle = .bordered }
-            return .button(ResolvedButton(style: drawnStyle, isEnabled: env.isEnabled, tint: tint, repeats: env._buttonRepeats, borderShape: env.buttonBorderShape, isOn: env._toggleButtonIsOn))
+            var button = ResolvedButton(style: drawnStyle, isEnabled: env.isEnabled, tint: tint, repeats: env._buttonRepeats, borderShape: env.buttonBorderShape, isOn: env._toggleButtonIsOn)
+            #if os(iOS)
+            button.isGlass = env._buttonIsGlass && (style.value == .bordered || style.value == .borderedProminent)
+            button.fillsRow = env._fillsRow || env.buttonStyle == .automatic && env.listContext != nil
+            #endif
+            return .button(button)
         }
         var actions = RenderActions()
         let viewAttribute = view.attribute
@@ -313,6 +351,10 @@ public struct _PlatformButton<Label: View>: View {
             case .borderedProminent:
                 if env.appearsActive || env.tint != nil || role == .destructive { env.foregroundStyle = AnyShapeStyle(Color.white) }
             case .link: env.foregroundStyle = AnyShapeStyle(env.tint ?? .link)
+            #if os(iOS)
+            case .bordered:
+                if env.foregroundStyle == nil, role != .destructive { env.foregroundStyle = env._buttonIsGlass ? AnyShapeStyle(HierarchicalShapeStyle.primary) : AnyShapeStyle(env.tint ?? .accentColor) }
+            #endif
             case .borderless:
                 if env.foregroundStyle == nil, role != .destructive { env.foregroundStyle = AnyShapeStyle(env.tint ?? .accentColor) }
             default: break
@@ -320,6 +362,10 @@ public struct _PlatformButton<Label: View>: View {
             if role == .destructive, env.buttonStyle != .borderedProminent {
                 env.foregroundStyle = AnyShapeStyle(Color.red)
             }
+            #if os(iOS)
+            // Disabled, a button is gray, whatever its colours are.
+            if !env.isEnabled, env.buttonStyle != .plain { env.foregroundStyle = AnyShapeStyle(Color.disabledLabel) }
+            #endif
             if env.font == nil, let font = Font.controlFont(env.controlSize) { env.font = font }
             return env
         }
@@ -359,7 +405,7 @@ extension ControlMetrics {
         if let table = sizeTable {
             if let variant = table[size] {
                 copy.minSize.height = variant.height
-                let vertical = max(0, contentInsets.top * variant.height / max(minSize.height, 1)).rounded()
+                let vertical = variant.verticalInset ?? max(0, contentInsets.top * variant.height / max(minSize.height, 1)).rounded()
                 copy.contentInsets = EdgeInsets(top: vertical, leading: variant.horizontalInset, bottom: vertical, trailing: variant.horizontalInset)
             }
             return copy
@@ -578,11 +624,26 @@ public struct Toggle<Label: View>: View {
         if let customStyle {
             customStyle.make(ToggleStyleConfiguration(label: .init(content: AnyView(label)), isOn: isOn, isMixed: isMixed?() ?? false))
         } else if kind == .button {
+            #if os(iOS)
+            _TouchToggleButton(isOn: isOn, label: label)
+            #else
             // A bordered button drawn selected while on (measured: a darker bezel, not the accent).
             Button { isOn.wrappedValue.toggle() } label: { label }
                 .environment(\.buttonStyle, .bordered)
                 .environment(\._toggleButtonIsOn, isOn.wrappedValue)
-        } else if isInForm && (kind == .switch || kind == .automatic) {
+            #endif
+        } else {
+            #if os(iOS)
+            let control = _ToggleControl(isOn: isOn)._named(after: label).environment(\.toggleStyle, .switch)
+            if labelsHidden { control } else { _FormLabeledRow { _TouchLabel(content: label) } control: { control.frame(height: isInForm ? 20.33 : nil) } }
+            #else
+            plainToggle
+            #endif
+        }
+    }
+
+    @ViewBuilder private var plainToggle: some View {
+        if isInForm && (kind == .switch || kind == .automatic) {
             // Grouped form row: a mini switch trailing.
             if labelsHidden {
                 _ToggleControl(isOn: isOn)._named(after: label).environment(\.toggleStyle, .switch).controlSize(.mini)
@@ -944,7 +1005,13 @@ struct _TextInput: View {
             }
             // macOS SwiftUI: one text line plus the style's insets (rounded borders are a fixed
             // 22pt); the ideal width is the prompt's plus the insets, whole points when bezeled.
-            metrics.minSize.height = metrics.fixedHeight ?? max(metrics.minSize.height, lineHeight + metrics.contentInsets.vertical)
+            #if os(iOS)
+            // A text field is a little higher than its line.
+            let fieldLine = lineHeight.rounded(.up) + 1
+            #else
+            let fieldLine = lineHeight
+            #endif
+            metrics.minSize.height = metrics.fixedHeight ?? max(metrics.minSize.height, fieldLine + metrics.contentInsets.vertical)
             let prompt = view.attribute.value.prompt
             if kind == .secure {
                 metrics.idealWidth = 0
@@ -988,6 +1055,13 @@ final class VerticalTextFieldLayoutComputer: LayoutComputer {
         return other.metrics == metrics && other.text == text && other.lineHeight == lineHeight && other.minimumLines == minimumLines
     }
 }
+
+#if os(iOS)
+/// A form's fields show their titles as placeholders (macOS sets them beside the field).
+let _usesFormLabels = false
+#else
+let _usesFormLabels = true
+#endif
 
 public struct TextField<Label: View>: View {
     let text: Binding<String>
@@ -1038,7 +1112,7 @@ public struct TextField<Label: View>: View {
     }
 
     public var body: some View {
-        if isInForm && !labelsHidden {
+        if _usesFormLabels && isInForm && !labelsHidden {
             // Grouped form row: the title labels the row; the borderless field's text is trailing.
             _FormLabeledRow {
                 if let labelView { labelView } else if let title { title }
@@ -1145,7 +1219,7 @@ public struct SecureField<Label: View>: View {
     }
 
     public var body: some View {
-        if isInForm && !labelsHidden {
+        if _usesFormLabels && isInForm && !labelsHidden {
             _FormLabeledRow {
                 if let labelView { labelView } else if let title { title }
             } control: {
@@ -1192,13 +1266,21 @@ struct _FormLabeledRow<Label: View, Control: View>: View {
 }
 
 struct _FormRowLayout: Layout {
+    #if os(iOS)
+    static let controlFraction: CGFloat = 0.75
+    #else
     static let controlFraction: CGFloat = 0.55
+    #endif
     static let spacing: CGFloat = 8
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard subviews.count == 2 else { return .zero }
         let width = proposal.width ?? (subviews[0].sizeThatFits(.unspecified).width + Self.spacing + subviews[1].sizeThatFits(.unspecified).width)
         let (labelSize, controlSize) = sizes(width: width, subviews)
+        #if os(iOS)
+        // The control keeps its size, however narrow the row.
+        return CGSize(width: max(width, controlSize.width + Self.spacing), height: max(labelSize.height, controlSize.height))
+        #endif
         return CGSize(width: width, height: max(labelSize.height, controlSize.height))
     }
 
@@ -1294,6 +1376,19 @@ public struct Slider<Label: View>: View {
     @Environment(\.isInForm) private var isInForm
 
     public var body: some View {
+        #if os(iOS)
+        // The label is for the screen reader.
+        HStack(spacing: 8) {
+            if let minimumLabel { minimumLabel }
+            _SliderControl(value: value, range: range, step: step, onEditingChanged: onEditingChanged)._named(after: label)
+            if let maximumLabel { maximumLabel }
+        }
+        #else
+        labeledBody
+        #endif
+    }
+
+    @ViewBuilder private var labeledBody: some View {
         if isInForm, let label, !labelsHidden {
             _FormLabeledRow { label } control: {
                 HStack(spacing: 6) {
@@ -1390,12 +1485,14 @@ struct _SliderControl: View {
             var metrics = services.controlMetrics(.slider)
             // SwiftUI's slider heights — classic: regular 20, small 16, mini 12, 19 in grouped
             // form rows; modern: regular 16, small 14, mini 12.
+            #if !os(iOS)
             let modern = environment.value._controlDesign == .modern
             switch environment.value.controlSize {
             case .small: metrics.minSize.height = modern ? 14 : 16
             case .mini: metrics.minSize.height = 12
             default: metrics.minSize.height = modern ? 16 : environment.value.isInForm ? 19 : 20
             }
+            #endif
             return ControlLayoutComputer(metrics: metrics, path: path, tracer: tracer)
         })
     }

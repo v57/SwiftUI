@@ -277,9 +277,14 @@ struct _Searchable<Content: View>: View {
             } else {
                 var entry = ToolbarEntry(
                     id: "search.\(ObjectIdentifier(token).hashValue)", placement: .primaryAction,
-                    content: AnyView(field.environment(\._searchFieldInToolbar, true).frame(width: 324)), environment: environment, button: nil
+                    content: Self.toolbarField(field, isEditing: isFieldFocused) {
+                        text.wrappedValue = ""
+                        focus.wrappedValue = false
+                        isPresented?.wrappedValue = false
+                    }, environment: environment, button: nil
                 )
                 entry.search = ToolbarSearchField(prompt: prompt, text: text.wrappedValue)
+                entry.search?.isInDrawer = placement == .navigationBarDrawer
                 items.append(entry)
             }
         }
@@ -289,6 +294,29 @@ struct _Searchable<Content: View>: View {
         .onChange(of: isPresented?.wrappedValue ?? false) { _, presented in
             if presented != isFieldFocused { isFieldFocused = presented }
         }
+    }
+}
+
+extension _Searchable {
+    private static func toolbarField(_ field: some View, isEditing: Bool, cancel: @escaping @MainActor () -> Void) -> AnyView {
+        #if os(iOS)
+        // While it is edited a button beside the field leaves the search.
+        AnyView(HStack(spacing: 8) {
+            field
+            if isEditing {
+                Button("Close", systemImage: "xmark", action: cancel)
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.plain)
+                    .font(.system(size: 17, weight: .medium))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
+                    .glassEffect(.regular.interactive(), in: Circle())
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: isEditing))
+        #else
+        AnyView(field.environment(\._searchFieldInToolbar, true).frame(width: 324))
+        #endif
     }
 }
 
@@ -303,11 +331,32 @@ struct _SearchField: View {
     @Environment(\._searchFieldInToolbar) private var inToolbar
 
     var body: some View {
+        #if os(iOS)
+        let text = self.text
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").fontWeight(.medium)
+            _SearchFieldInput(prompt: prompt, text: text)
+            if !text.wrappedValue.isEmpty {
+                Button { text.wrappedValue = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear")
+            }
+        }
+        .padding(.horizontal, 13)
+        .frame(height: 44)
+        .contentShape(Capsule())
+        .glassEffect(.regular.interactive(), in: Capsule())
+        #else
+        bezelBody
+        #endif
+    }
+
+    private var bezelBody: some View {
         let text = self.text
         let modern = design == .modern
         // Classic fields draw their icons in the label color (measured), modern ones secondary.
         let iconStyle = modern ? HierarchicalShapeStyle.secondary : .primary
-        HStack(spacing: modern ? 5 : 4) {
+        return HStack(spacing: modern ? 5 : 4) {
             Image(systemName: "magnifyingglass").foregroundStyle(iconStyle)
             _SearchFieldInput(prompt: prompt, text: text)
             if !text.wrappedValue.isEmpty {

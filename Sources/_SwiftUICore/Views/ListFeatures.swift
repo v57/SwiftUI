@@ -67,9 +67,16 @@ public enum MoveTokenTraitKey: _ViewTraitKey {
     public static var defaultValue: Int { 0 }
 }
 
+/// One `swipeActions` of a row.
+public struct SwipeActionGroup {
+    let edge: HorizontalEdge
+    let allowsFullSwipe: Bool
+    let view: AnyView
+}
+
 /// Swipe actions (macOS offers them in the row's context menu).
 public enum SwipeActionsTraitKey: _ViewTraitKey {
-    public static var defaultValue: [AnyView] { [] }
+    public static var defaultValue: [SwipeActionGroup] { [] }
 }
 
 public enum SectionActionsTraitKey: _ViewTraitKey {
@@ -161,10 +168,10 @@ extension View {
         modifier(_TraitWritingModifier<MoveDisabledTraitKey>(value: isDisabled))
     }
 
-    /// Swipe actions; on macOS they are offered in the row's context menu.
+    /// Actions shown as the row is swiped aside (iOS); elsewhere they are in the row's context menu.
     public func swipeActions<T: View>(edge: HorizontalEdge = .trailing, allowsFullSwipe: Bool = true, @ViewBuilder content: () -> T) -> some View {
-        let view = AnyView(content())
-        return _transformTrait(SwipeActionsTraitKey.self) { $0.append(view) }
+        let group = SwipeActionGroup(edge: edge, allowsFullSwipe: allowsFullSwipe, view: AnyView(content()))
+        return _transformTrait(SwipeActionsTraitKey.self) { $0.append(group) }
     }
 
     /// Typing this text selects the row (List type-select).
@@ -303,7 +310,7 @@ struct _ListRowBadge: View {
 
 /// Context menu of a row: swipe actions, then Delete.
 struct _RowContextMenu: ViewModifier {
-    let swipeActions: [AnyView]
+    let swipeActions: [SwipeActionGroup]
     let delete: (@MainActor () -> Void)?
 
     func body(content: Content) -> some View {
@@ -311,7 +318,7 @@ struct _RowContextMenu: ViewModifier {
             content
         } else {
             content.contextMenu {
-                ForEach(Array(swipeActions.enumerated()), id: \.offset) { $0.element }
+                ForEach(Array(swipeActions.enumerated()), id: \.offset) { $0.element.view }
                 if let delete { Button("Delete", role: .destructive, action: delete) }
             }
         }
