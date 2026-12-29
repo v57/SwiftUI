@@ -96,6 +96,9 @@ screen are written in the core under `#if os(iOS)` (`TouchList`, `TouchTable`, `
   (`NavigationBar.swift`), and the page's scroll view gets its height as a content inset. The bar's glass items are
   UIKit's own bar buttons when an item is a plain button, menu or toggle, else hosted views (`BarItems.swift`). The
   blur under a bar is `ScrollEdgeBar`. Tab bars, bottom toolbars, search and keyboard toolbars work the same way.
+* **Pages** slide in from the trailing edge with their large titles over the page below, which moves a third aside under
+  a 10% dim, keeps its layout and is transparent once covered (`_SlidingPage`). A page has a ground of its own except in
+  a column, sheet, popover or inspector, whose ground shows through.
 * **Lists and forms** are drawn by the core with the system's metrics (cards 16pt from the edges, rows at least 52pt,
   separators, headers, swipe actions, edit mode, reordering). A dragged row lands on the row the finger is over.
 * **iPad**: a split view shows its sidebar at 320pt (three columns: 280 and 340), the detail runs on under it, the tab
@@ -116,7 +119,8 @@ iOS/scripts/build-app <App.xcworkspace> <scheme> <scratch path> <derived data pa
 
 `build-app` builds an app's own Xcode project for the Simulator with this package's modules ahead of the SDK's and
 prints the app's path. The app loads the library from where it was built, so a change inside this package needs only
-`build-app --library "" <scratch path> ""` and a relaunch; after a change to a public type, build the app again.
+`build-app --library "" <scratch path> ""` and a relaunch; after a change to a public type, build the app again. `V57_CONFIGURATION=release` builds an optimised library, for judging
+speed; the app has to be built against it too.
 
 ### Checking it against Apple's
 
@@ -126,6 +130,7 @@ pictures. Run the same steps on the app built with Apple's SwiftUI and compare t
 
 ### Not there yet
 
+The build scripts make Simulator builds only: no builds for devices or the App Store yet. Also missing:
 `UIHostingConfiguration`, `sidebarAdaptable` tab views, dragging a split view's dividers, `tabViewBottomAccessory` and
 `tabBarMinimizeBehavior`, pinned headers in plain lists, merging in `GlassEffectContainer`, the zoom navigation
 transition, the back swipe following the finger, and right-to-left layouts.
