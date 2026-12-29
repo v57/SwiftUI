@@ -539,8 +539,13 @@ public struct ScrollGeometry: Equatable, Sendable {
     public var contentOffset: CGPoint
     public var contentSize: CGSize
     public var contentInsets: EdgeInsets
+    /// The scroll view's size, less the insets (a list's: all of it, as in Apple's)
     public var containerSize: CGSize
-    public var visibleRect: CGRect { CGRect(origin: contentOffset, size: containerSize) }
+    /// The scroll view's whole size
+    var viewSize: CGSize
+    /// The offset from where the scroll view starts at rest
+    var scrolled: CGPoint { CGPoint(x: contentOffset.x + contentInsets.leading, y: contentOffset.y + contentInsets.top) }
+    public var visibleRect: CGRect { CGRect(origin: contentOffset, size: viewSize) }
     public var bounds: CGRect { CGRect(origin: contentOffset, size: containerSize) }
 }
 

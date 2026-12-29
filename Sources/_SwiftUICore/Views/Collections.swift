@@ -785,8 +785,8 @@ public struct List<SelectionValue: Hashable, Content: View>: View {
         // A sidebar list shows a pending `.sidebar` search field as its first row.
         let search = style.isSidebar ? sidebarSearch : nil
         let background = self.background
-        ScrollView {
-            _ListRows(content: content, accessory: search?.field)
+        ScrollView(
+            listContent: _ListRows(content: content, accessory: search?.field)
                 .padding(EdgeInsets(top: 0, leading: insets.leading, bottom: insets.bottom, trailing: insets.trailing))
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 // Sidebar rows use the body text style (stacked texts get its leading).
@@ -795,7 +795,7 @@ public struct List<SelectionValue: Hashable, Content: View>: View {
                 .transformEnvironment(\.foregroundStyle) { foreground in
                     if style.isSidebar, !appearsActive, foreground == nil { foreground = AnyShapeStyle(HierarchicalShapeStyle.secondary) }
                 }
-        }
+        )
         .background(background)
         .environment(\.sidebarSearchField, nil)
         .environment(\._onSidebarMaterial, background == .classicSidebar)

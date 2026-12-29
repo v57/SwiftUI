@@ -696,7 +696,7 @@ public struct Toggle<Label: View>: View {
         } else {
             #if os(iOS)
             let control = _ToggleControl(isOn: isOn)._named(after: label).environment(\.toggleStyle, .switch)
-            if labelsHidden { control } else { _FormLabeledRow { _TouchLabel(content: label) } control: { control.frame(height: isInForm ? 20.33 : nil) } }
+            if labelsHidden { control } else { _FormLabeledRow { _TouchLabel(content: label) } control: { control.frame(height: isInForm ? 20.33 : nil) }.modifier(_ControlSpacingLayout()) }
             #else
             plainToggle
             #endif

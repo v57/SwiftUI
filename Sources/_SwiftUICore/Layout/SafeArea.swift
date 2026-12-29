@@ -135,12 +135,13 @@ extension EdgeInsets {
 }
 
 extension ScrollGeometry {
-    /// As apps see it: at rest the content's offset is minus the bars' insets.
-    func inside(_ bars: EdgeInsets?) -> ScrollGeometry {
-        guard let bars, bars != EdgeInsets() else { return self }
-        return ScrollGeometry(
-            contentOffset: CGPoint(x: contentOffset.x - bars.leading, y: contentOffset.y - bars.top), contentSize: contentSize,
-            contentInsets: contentInsets.adding(bars), containerSize: containerSize)
+    /// As apps see it: at rest the content's offset is minus the insets, which are the bars' and the content's margins.
+    init(scrolled: CGPoint, contentSize: CGSize, viewSize: CGSize, margins: EdgeInsets, bars: EdgeInsets?, isList: Bool) {
+        contentInsets = margins.adding(bars)
+        contentOffset = CGPoint(x: scrolled.x - contentInsets.leading, y: scrolled.y - contentInsets.top)
+        self.contentSize = contentSize
+        self.viewSize = viewSize
+        containerSize = isList ? viewSize : CGSize(width: max(0, viewSize.width - contentInsets.horizontal), height: max(0, viewSize.height - contentInsets.vertical))
     }
 }
 

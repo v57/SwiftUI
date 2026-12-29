@@ -361,6 +361,14 @@ public struct ViewSpacing: Equatable, Sendable {
         return spacing
     }
 
+    /// In a frame that has a say in the height: the usual distance above and below, not a text's (measured on iOS and macOS).
+    var inFrame: ViewSpacing {
+        guard !isSpacer else { return self }
+        var spacing = self
+        (spacing.topEdge, spacing.bottomEdge) = (Self.default.topEdge, Self.default.bottomEdge)
+        return spacing
+    }
+
     public func distance(to next: ViewSpacing, along axis: Axis) -> CGFloat {
         if isSpacer || next.isSpacer { return 0 }
         return axis == .horizontal ? trailingEdge.distance(to: next.leadingEdge) : bottomEdge.distance(to: next.topEdge)

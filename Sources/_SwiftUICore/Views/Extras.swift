@@ -353,8 +353,8 @@ extension View where Self: Equatable {
 
 extension View {
     public func safeAreaInset<V: View>(edge: VerticalEdge, alignment: HorizontalAlignment = .center, spacing: CGFloat? = nil, @ViewBuilder content: () -> V) -> some View {
-        let inset = content()
-        return VStack(alignment: alignment, spacing: spacing ?? 0) {
+        let inset = ZStack { content() }
+        return VStack(alignment: alignment, spacing: spacing) {
             // Over what scrolls under it
             if edge == .top { inset.zIndex(1) }
             _safeAreaContent.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -363,8 +363,8 @@ extension View {
     }
 
     public func safeAreaInset<V: View>(edge: HorizontalEdge, alignment: VerticalAlignment = .center, spacing: CGFloat? = nil, @ViewBuilder content: () -> V) -> some View {
-        let inset = content()
-        return HStack(alignment: alignment, spacing: spacing ?? 0) {
+        let inset = ZStack { content() }
+        return HStack(alignment: alignment, spacing: spacing) {
             if edge == .leading { inset.zIndex(1) }
             _safeAreaContent.frame(maxWidth: .infinity, maxHeight: .infinity)
             if edge == .trailing { inset }

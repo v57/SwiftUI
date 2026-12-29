@@ -9,11 +9,18 @@ public struct ScrollView<Content: View>: View {
     public var content: Content
     public var axes: Axis.Set
     public var showsIndicators: Bool
+    var isList = false
 
     public init(_ axes: Axis.Set = .vertical, showsIndicators: Bool = true, @ViewBuilder content: () -> Content) {
         self.axes = axes
         self.showsIndicators = showsIndicators
         self.content = content()
+    }
+
+    /// A list's: its geometry counts the insets as part of the container.
+    init(listContent: Content) {
+        self.init { listContent }
+        isList = true
     }
 
     public var body: Never { primitiveBody(Self.self) }
@@ -68,7 +75,7 @@ public struct ScrollView<Content: View>: View {
         actions.scrollPhase = { phase in
             let (observers, scrollGeometry) = AnyAttribute.withoutDependencies {
                 (environment.value.scrollPhaseObservers,
-                 ScrollGeometry(contentOffset: offset.value, contentSize: contentGeometry.value.size, contentInsets: environment.value.scrollConfiguration.contentMargins, containerSize: geometry.value.size).inside(under?.value))
+                 ScrollGeometry(scrolled: offset.value, contentSize: contentGeometry.value.size, viewSize: geometry.value.size, margins: environment.value.scrollConfiguration.contentMargins, bars: under?.value, isList: view.attribute.value.isList))
             }
             for observer in observers where observer.phase != phase {
                 let old = observer.phase
@@ -177,7 +184,7 @@ public struct ScrollView<Content: View>: View {
         }
         // onScrollGeometryChange: observers get the live geometry after each update.
         let geometryReporter = Attribute<ScrollGeometry>(inputs.subgraph, isEqual: { $0 == $1 }) {
-            ScrollGeometry(contentOffset: offset.value, contentSize: contentGeometry.value.size, contentInsets: EdgeInsets(), containerSize: geometry.value.size).inside(under?.value)
+            ScrollGeometry(scrolled: offset.value, contentSize: contentGeometry.value.size, viewSize: geometry.value.size, margins: environment.value.scrollConfiguration.contentMargins, bars: under?.value, isList: view.attribute.value.isList)
         }
         geometryReporter.onChange = { [weak targets] scrollGeometry in
             let (observers, visibilityObservers) = AnyAttribute.withoutDependencies {
@@ -189,8 +196,7 @@ public struct ScrollView<Content: View>: View {
             if !visibilityObservers.isEmpty, let targets {
                 host.enqueueAfterUpdate {
                     // In the content's own space, where it starts below the bars
-                    let bars = scrollGeometry.contentInsets
-                    let viewport = scrollGeometry.visibleRect.offsetBy(dx: bars.leading, dy: bars.top)
+                    let viewport = CGRect(origin: scrollGeometry.scrolled, size: scrollGeometry.viewSize)
                     let frames = targets.positionIDs.compactMap { id in targets.frame(for: id).map { (id, $0) } }
                         .sorted { ($0.1.minY, $0.1.minX) < ($1.1.minY, $1.1.minX) }
                     for observer in visibilityObservers {

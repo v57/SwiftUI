@@ -424,6 +424,10 @@ public struct _ZStackLayout: Layout, Equatable {
         return result
     }
 
+    public func spacing(subviews: Subviews, cache: inout Void) -> ViewSpacing {
+        subviews.reduce(into: ViewSpacing.empty) { $0.formUnion($1.spacing) }
+    }
+
     public func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) -> CGSize {
         Self.union(alignedFrames(subviews, proposal: proposal))?.size ?? .zero
     }
@@ -443,7 +447,8 @@ public struct _ZStackLayout: Layout, Equatable {
 
 @MainActor
 private func stackSpacing(_ subviews: LayoutSubviews, axis: Axis, cache: _StackLayoutCache? = nil) -> ViewSpacing {
-    guard !subviews.isEmpty else { return .zero }
+    // An empty stack asks for no distance (measured).
+    guard !subviews.isEmpty else { return .empty }
     // Children's spacings come from the cache when it has them (a new computer for one changed
     // child asked all of them again).
     cache?.prepare(subviews)

@@ -164,6 +164,8 @@ final class FrameComputer: UnaryLayoutComputer {
         return CGSize(width: width ?? childSize.width, height: height ?? childSize.height)
     }
 
+    override var computedSpacing: ViewSpacing { height == nil ? child.spacing : child.spacing.inFrame }
+
     /// The content's own guides count through a frame (measured): a text in one still lines up by its baseline.
     override func explicitAlignment(_ key: AlignmentKey, in size: CGSize) -> CGFloat? {
         alignment(key, in: size, proposal: ProposedViewSize(width: width ?? size.width, height: height ?? size.height), alignment: alignment)
@@ -235,6 +237,10 @@ final class FlexFrameComputer: UnaryLayoutComputer {
             width: Self.resolve(proposal.width, child: childSize.width, min: l.minWidth, ideal: l.idealWidth, max: l.maxWidth),
             height: Self.resolve(proposal.height, child: childSize.height, min: l.minHeight, ideal: l.idealHeight, max: l.maxHeight)
         )
+    }
+
+    override var computedSpacing: ViewSpacing {
+        layout.minHeight == nil && layout.idealHeight == nil && layout.maxHeight == nil ? child.spacing : child.spacing.inFrame
     }
 
     override func explicitAlignment(_ key: AlignmentKey, in size: CGSize) -> CGFloat? {

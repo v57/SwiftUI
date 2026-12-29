@@ -522,22 +522,22 @@ struct _ScrollPositionBindingModifier: ViewModifier {
     private func perform() {
         guard let targets = box.targets, let geometry else { return }
         lastRequest = position.request
-        let size = geometry.containerSize
+        let size = geometry.viewSize
         let content = geometry.contentSize
         var frame: CGRect?
         var targetAnchor: UnitPoint? = .topLeading
         switch position.target {
         case .none: return
-        case .edge(.top): frame = CGRect(x: geometry.contentOffset.x, y: 0, width: 1, height: 1)
-        case .edge(.bottom): frame = CGRect(x: geometry.contentOffset.x, y: max(0, content.height - 1), width: 1, height: 1); targetAnchor = .bottom
-        case .edge(.leading): frame = CGRect(x: 0, y: geometry.contentOffset.y, width: 1, height: 1)
-        case .edge(.trailing): frame = CGRect(x: max(0, content.width - 1), y: geometry.contentOffset.y, width: 1, height: 1); targetAnchor = .trailing
+        case .edge(.top): frame = CGRect(x: geometry.scrolled.x, y: 0, width: 1, height: 1)
+        case .edge(.bottom): frame = CGRect(x: geometry.scrolled.x, y: max(0, content.height - 1), width: 1, height: 1); targetAnchor = .bottom
+        case .edge(.leading): frame = CGRect(x: 0, y: geometry.scrolled.y, width: 1, height: 1)
+        case .edge(.trailing): frame = CGRect(x: max(0, content.width - 1), y: geometry.scrolled.y, width: 1, height: 1); targetAnchor = .trailing
         case .id(let id, let anchor):
             frame = targets.frame(for: id)
             targetAnchor = anchor ?? self.anchor
         case .point(let point): frame = CGRect(origin: point, size: size)
-        case .x(let x): frame = CGRect(x: x, y: geometry.contentOffset.y, width: size.width, height: size.height)
-        case .y(let y): frame = CGRect(x: geometry.contentOffset.x, y: y, width: size.width, height: size.height)
+        case .x(let x): frame = CGRect(x: x, y: geometry.scrolled.y, width: size.width, height: size.height)
+        case .y(let y): frame = CGRect(x: geometry.scrolled.x, y: y, width: size.width, height: size.height)
         }
         guard let frame else { return }
         targets.scroll?(frame, targetAnchor)

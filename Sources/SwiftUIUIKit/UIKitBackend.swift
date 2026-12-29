@@ -193,8 +193,9 @@ public final class UIKitBackend: RenderBackend {
     /// a given size has none.
     public func textSpacing(_ font: Font.Resolved) -> TextSpacing? {
         let uiFont = UIKitText.font(font)
-        let steps = max(0, ((font.size - 8.5) / 4.25 + 1 + 1e-9).rounded(.down))
-        let above = 1 - uiFont.descender + 0.5 * steps
+        // In whole pixels: thirds of a point on an iPhone, halves on an iPad (as on the Mac)
+        let pixels = UIScreen.main.scale == 3 ? max(0, ((font.size - 5.5) / 2.8 + 1e-9).rounded(.down)) / 3 : max(0, ((font.size - 8.5) / 4.25 + 1 + 1e-9).rounded(.down)) / 2
+        let above = 1 - uiFont.descender + pixels
         return TextSpacing(above: above, below: above + uiFont.ascender - uiFont.capHeight, leading: font.textStyle.map(Self.leading) ?? 0)
     }
 
