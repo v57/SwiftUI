@@ -321,13 +321,23 @@ extension View {
         transformEnvironment(\._fontOverrides) { $0.design = design }
     }
 
-    /// macOS 26 bar-style safe area inset (laid out like `safeAreaInset`).
+    /// A bar the content scrolls under: laid out like `safeAreaInset`, and the content fades there (iOS 26).
     public func safeAreaBar<V: View>(edge: VerticalEdge, alignment: HorizontalAlignment = .center, spacing: CGFloat? = nil, @ViewBuilder content: () -> V) -> some View {
-        safeAreaInset(edge: edge, alignment: alignment, spacing: spacing, content: content)
+        #if os(iOS)
+        let inset = content().modifier(_ScrollEdgeBarEffect(edge: edge == .top ? .top : .bottom))
+        #else
+        let inset = content()
+        #endif
+        return safeAreaInset(edge: edge, alignment: alignment, spacing: spacing, content: { inset })
     }
 
     public func safeAreaBar<V: View>(edge: HorizontalEdge, alignment: VerticalAlignment = .center, spacing: CGFloat? = nil, @ViewBuilder content: () -> V) -> some View {
-        safeAreaInset(edge: edge, alignment: alignment, spacing: spacing, content: content)
+        #if os(iOS)
+        let inset = content().modifier(_ScrollEdgeBarEffect(edge: edge == .leading ? .leading : .trailing))
+        #else
+        let inset = content()
+        #endif
+        return safeAreaInset(edge: edge, alignment: alignment, spacing: spacing, content: { inset })
     }
 
     public func glassEffect<S: Shape>(_ glass: Glass = .regular, in shape: S) -> some View {

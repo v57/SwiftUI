@@ -2,46 +2,50 @@
 import UIKit
 import _SwiftUICore
 
-/// Holds the bar, the large title and the search field under it, in the outermost navigation container's node.
+/// Holds the bar, the large title and the search field under it, in the navigation container's node.
 final class NavigationBarView: UIView {
+    fileprivate(set) weak var controller: NavigationBarController?
+
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         subviews.contains { $0.isUserInteractionEnabled && $0.frame.contains(point) }
     }
 }
 
-/// The native navigation bar over a root with navigation: its title, back button and toolbar items. Apps that draw
+/// The native navigation bar over a navigation container: its title, back button and toolbar items. Apps that draw
 /// their own bar hide it (`toolbar(.hidden, for: .navigationBar)`).
 @MainActor
-final class NavigationBarController: NSObject, UINavigationBarDelegate {
-    private unowned let host: GraphHostingView
-    private var toolbar = WindowToolbar()
-    let view: NavigationBarView
+final class NavigationBarController: NSObject, UINavigationBarDelegate, NavigationBarHost {
+    private weak var host: GraphHostingView?
+    private var contents = NavigationBarContents()
+    private var toolbar: WindowToolbar { contents.toolbar }
+    private let barView = NavigationBarView()
+    var view: AnyObject { barView }
+    var heightChanged: (@MainActor () -> Void)?
     private var bar: UINavigationBar?
+    private var edgeBar: ScrollEdgeBar?
     private let item = UINavigationItem()
     private var searchHost: GraphHostingView?
     private var hosted: [String: GraphHostingView] = [:]
-    private var backRecognizer: UIScreenEdgePanGestureRecognizer?
 
-    var title: String? { didSet { if title != oldValue { rebuild() } } }
-    var subtitle: String? { didSet { if subtitle != oldValue { refreshSubtitle() } } }
-    var isHidden = false { didSet { if isHidden != oldValue { rebuild() } } }
-    var isBackgroundHidden = false { didSet { if isBackgroundHidden != oldValue { applyBackground() } } }
-
-    init(host: GraphHostingView, view: NavigationBarView) {
+    init(host: GraphHostingView?) {
         self.host = host
-        self.view = view
+        super.init()
+        barView.controller = self
+        host?.navigationBars.add(self)
     }
 
     private static let backID = "navigation.back"
     private static let leading: Set<ToolbarItemPlacement> = [.navigation, .cancellationAction, .topBarLeading]
 
-    func show(_ toolbar: WindowToolbar) {
-        self.toolbar = toolbar
+    func show(_ contents: NavigationBarContents) {
+        let old = self.contents
+        self.contents = contents
         rebuild()
+        if contents.isBackgroundHidden != old.isBackgroundHidden { applyBackground() }
     }
 
-    private var shownTitle: String? { toolbar.chrome.removesTitle || title?.isEmpty == true ? nil : title }
-    private var isShown: Bool { !isHidden && toolbar.chrome.hasNavigation && (!toolbar.isEmpty || shownTitle != nil) }
+    private var shownTitle: String? { toolbar.chrome.removesTitle || contents.title?.isEmpty == true ? nil : contents.title }
+    private var isShown: Bool { !contents.isHidden && toolbar.chrome.hasNavigation && (!toolbar.isEmpty || shownTitle != nil) }
 
     // MARK: The large title
 
@@ -58,7 +62,7 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate {
 
     private func showLargeTitle() {
         guard isShown, wantsLargeTitle else {
-            if largeTitle != nil { host.setNeedsLayout() }
+            if largeTitle != nil { heightChanged?() }
             largeTitleClip?.removeFromSuperview()
             (largeTitle, largeTitleClip) = (nil, nil)
             return
@@ -70,9 +74,9 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate {
             label.font = UIFontMetrics(forTextStyle: .largeTitle).scaledFont(for: .systemFont(ofSize: 34, weight: .bold), maximumPointSize: 53)
             label.accessibilityTraits = .header
             clip.addSubview(label)
-            view.insertSubview(clip, at: 0)
+            barView.insertSubview(clip, at: 0)
             (largeTitle, largeTitleClip) = (label, clip)
-            host.setNeedsLayout()
+            heightChanged?()
         }
         largeTitle?.text = shownTitle
         // The screen under the title may be another one.
@@ -89,13 +93,14 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate {
 
     private func placeLargeTitle() {
         guard let largeTitle, let clip = largeTitleClip else { return }
-        if scroller?.window == nil { scroller = host.scrollViewUnderBar() }
+        guard let host else { return }
+        if scroller?.window == nil { scroller = container.flatMap { host.scrollView(at: .top, of: barView, in: $0) } as? ScrollNodeView }
         let offset = scroller?.scrolledOffset.y ?? 0
         let side = max(16, host.layoutMargins.left - host.safeAreaInsets.left)
-        let size = largeTitle.sizeThatFits(CGSize(width: view.bounds.width - 2 * side, height: .greatestFiniteMagnitude))
-        largeTitle.frame = CGRect(x: side, y: (Self.largeTitleHeight - size.height) / 2 - 2 - offset, width: min(size.width, view.bounds.width - 2 * side), height: size.height)
+        let size = largeTitle.sizeThatFits(CGSize(width: barView.bounds.width - 2 * side, height: .greatestFiniteMagnitude))
+        largeTitle.frame = CGRect(x: side, y: (Self.largeTitleHeight - size.height) / 2 - 2 - offset, width: min(size.width, barView.bounds.width - 2 * side), height: size.height)
         // Pulled down it stays whole; scrolled up it goes under the bar.
-        clip.frame = CGRect(x: 0, y: Self.barHeight, width: view.bounds.width, height: Self.largeTitleHeight - min(0, offset))
+        clip.frame = CGRect(x: 0, y: Self.barHeight, width: barView.bounds.width, height: Self.largeTitleHeight - min(0, offset))
         let isGone = offset > Self.largeTitleHeight * 0.7
         let inBar = isGone ? shownTitle : nil
         guard item.title != inBar else { return }
@@ -108,16 +113,16 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate {
     }
 
     private func rebuild() {
-        updateBackSwipe()
         guard isShown else {
             if let bar {
                 bar.removeFromSuperview()
                 searchHost?.removeFromSuperview()
                 self.bar = nil
+                edgeBar = nil
                 searchHost = nil
                 showLargeTitle()
                 hosted = [:]
-                host.setNeedsLayout()
+                heightChanged?()
             }
             return
         }
@@ -125,12 +130,13 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate {
             let bar = UINavigationBar()
             bar.delegate = self
             bar.setItems([item], animated: false)
-            view.addSubview(bar)
+            barView.addSubview(bar)
+            edgeBar = ScrollEdgeBar(view: bar, edge: .top)
             self.bar = bar
             applyBackground()
-            host.setNeedsLayout()
+            heightChanged?()
         }
-        let entries = toolbar.items.filter { $0.search == nil }
+        let entries = toolbar.items.filter { $0.search == nil && !($0.id == Self.backID && toolbar.chrome.hidesBackButton) }
         let kept = Set(entries.map(\.id))
         hosted = hosted.filter { kept.contains($0.key) }
         var leading = entries.filter { Self.leading.contains($0.placement) }.map(barItem)
@@ -153,13 +159,13 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate {
 
     private func refreshSubtitle() {
         guard #available(iOS 26.0, *) else { return }
-        item.subtitle = subtitle
+        item.subtitle = contents.subtitle
     }
 
     private func applyBackground() {
         guard let bar else { return }
         let appearance = UINavigationBarAppearance()
-        if isBackgroundHidden { appearance.configureWithTransparentBackground() } else { appearance.configureWithDefaultBackground() }
+        if contents.isBackgroundHidden { appearance.configureWithTransparentBackground() } else { appearance.configureWithDefaultBackground() }
         bar.standardAppearance = appearance
         bar.scrollEdgeAppearance = appearance
         bar.compactAppearance = appearance
@@ -169,7 +175,7 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate {
         guard let button = entry.button else { return UIBarButtonItem(customView: contentView(entry)) }
         let action = UIAction(title: button.systemImage == nil ? button.title ?? "" : "", image: button.systemImage.flatMap { UIImage(systemName: $0) }) { [weak self] _ in
             button.action()
-            self?.host.graph.update()
+            self?.host?.graph.update()
         }
         let item = UIBarButtonItem(primaryAction: action)
         item.isEnabled = button.isEnabled
@@ -198,7 +204,7 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate {
             if searchHost != nil {
                 searchHost?.removeFromSuperview()
                 searchHost = nil
-                host.setNeedsLayout()
+                heightChanged?()
             }
             return
         }
@@ -207,9 +213,9 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate {
         let view = GraphHostingView { ViewGraph(rootView: content, backend: $0) }
         view.tracksSafeArea = false
         view.backgroundColor = .clear
-        self.view.addSubview(view)
+        barView.addSubview(view)
         searchHost = view
-        host.setNeedsLayout()
+        heightChanged?()
     }
 
     /// Lays the bar out at the top of the safe area; returns its height.
@@ -225,7 +231,7 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate {
             searchHost.frame = CGRect(x: 0, y: bottom, width: width, height: fits + 8)
             bottom = searchHost.frame.maxY
         }
-        view.bounds.size = CGSize(width: width, height: bottom)
+        barView.bounds.size = CGSize(width: width, height: bottom)
         placeLargeTitle()
         return bottom
     }
@@ -243,26 +249,9 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate {
         return true
     }
 
-    /// A swipe from the left edge goes back, unless the app draws its own bar.
-    private func updateBackSwipe() {
-        let wanted = back != nil && !isHidden
-        guard wanted != (backRecognizer != nil) else { return }
-        if let backRecognizer {
-            host.removeGestureRecognizer(backRecognizer)
-            self.backRecognizer = nil
-        } else {
-            let recognizer = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(swiped))
-            recognizer.edges = .left
-            host.addGestureRecognizer(recognizer)
-            backRecognizer = recognizer
-        }
-    }
+    /// The navigation container's view, around the bar's node
+    var container: UIView? { barView.superview?.superview }
 
-    @objc private func swiped(_ recognizer: UIScreenEdgePanGestureRecognizer) {
-        guard recognizer.state == .ended else { return }
-        let moved = recognizer.translation(in: host).x, speed = recognizer.velocity(in: host).x
-        guard moved > host.bounds.width / 3 || speed > 500 else { return }
-        if goBack() { host.graph.update() }
-    }
+    var canGoBack: Bool { back != nil && barView.window != nil }
 }
 #endif

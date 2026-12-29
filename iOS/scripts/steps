@@ -1,0 +1,13 @@
+#!/bin/bash
+# steps <simulator UDID> <derived data> <App.app or -> <steps file> <out folder>
+# Installs the app (- for one that is there) and runs the steps (see iOS/Driver/Steps/Steps.swift) against it.
+set -e
+here=$(cd "$(dirname "$0")/../Driver" && pwd); device=$1; derived=$2; app=$3; steps=$(realpath "$4"); mkdir -p "$5"; out=$(realpath "$5")
+run=$(ls "$derived"/Build/Products/*.xctestrun 2>/dev/null | head -1)
+if [ -z "$run" ] || [ -n "$(find "$here" -name '*.swift' -newer "$run")" ]; then
+  xcodebuild build-for-testing -project "$here/Driver.xcodeproj" -scheme Driver -destination "id=$device" -derivedDataPath "$derived" -quiet
+  run=$(ls "$derived"/Build/Products/*.xctestrun | head -1); touch "$run"
+fi
+[ "$app" = - ] || xcrun simctl install "$device" "$app"
+TEST_RUNNER_STEPS=$steps TEST_RUNNER_OUT=$out xcodebuild test-without-building -xctestrun "$run" -destination "id=$device" 2>&1 |
+  grep -E "STEP FAILED|Failed|failed|error:|TEST EXECUTE" | grep -v "^ *\*\* TEST EXECUTE SUCCEEDED" || true

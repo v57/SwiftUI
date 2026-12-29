@@ -20,6 +20,7 @@ struct ScrollConfiguration: Equatable, Sendable {
     var targetBehavior = ScrollTargetKind.none
     var dismissesKeyboard = false
     var flashCount = 0
+    var edgeEffects = ScrollEdgeEffects()
 }
 
 struct ScrollConfigurationKey: EnvironmentKey { static let defaultValue = ScrollConfiguration() }

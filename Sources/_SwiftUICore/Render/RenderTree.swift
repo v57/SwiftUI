@@ -185,6 +185,7 @@ public struct ResolvedScrollView: Equatable, Sendable {
     public var snaps = false
     /// Whether dragging the content puts the on-screen keyboard away (`scrollDismissesKeyboard`)
     public var dismissesKeyboard = false
+    public var edgeEffects = ScrollEdgeEffects()
 }
 
 public enum DisplayEffect: Equatable, Sendable {
@@ -212,6 +213,10 @@ public enum DisplayEffect: Equatable, Sendable {
     case blendMode(BlendMode)
     /// The hit-testing area of the content (`contentShape`), in the view's coordinates.
     case contentShape(Path)
+    #if os(iOS)
+    /// A bar at an edge that content scrolls under (`safeAreaBar`): the content fades there.
+    case scrollEdgeBar(Edge)
+    #endif
 }
 
 public struct ResolvedShadow: Equatable, Sendable {
@@ -409,8 +414,8 @@ public struct ControlMetrics: Hashable, Sendable {
 public protocol RenderBackend: PlatformServices {
     /// Whether the host's window goes on past the root's space, under bars (`ViewGraph.setSafeArea`).
     var tracksSafeArea: Bool { get }
-    /// The host's native navigation bar, which goes over what the outermost navigation container holds (iOS).
-    var navigationBar: AnyObject? { get }
+    /// A native navigation bar for a navigation container (iOS); nil: the window's toolbar shows what it asks for.
+    func makeNavigationBar() -> (any NavigationBarHost)?
     /// The view that hosts the root of the tree.
     var rootHandle: AnyObject { get }
     /// Creates a view for a platform node, configured with its current content, frame and actions.
@@ -456,7 +461,7 @@ public protocol RenderBackend: PlatformServices {
 
 extension RenderBackend {
     public var tracksSafeArea: Bool { false }
-    public var navigationBar: AnyObject? { nil }
+    public func makeNavigationBar() -> (any NavigationBarHost)? { nil }
     public func replaceChildren(of view: AnyObject, node: RenderNode, range: Range<Int>, with children: [AnyObject], all: [AnyObject]) {
         setChildren(of: view, node: node, to: all)
     }

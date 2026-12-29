@@ -71,6 +71,7 @@ final class ScrollNodeView: NodeView, UIScrollViewDelegate {
         scrollView.isScrollEnabled = model.isScrollEnabled
         scrollView.clipsToBounds = model.clipsContent
         scrollView.keyboardDismissMode = model.dismissesKeyboard ? .interactive : .none
+        applyEdgeEffects(model.edgeEffects)
         layoutScrolled()
         if model.scrollRequestID != lastRequest, let target = model.requestedOffset {
             lastRequest = model.scrollRequestID
@@ -87,6 +88,28 @@ final class ScrollNodeView: NodeView, UIScrollViewDelegate {
             lastFlash = model.flashCount
             if lastFlash > 0 { scrollView.flashScrollIndicators() }
         }
+    }
+
+    private var edgeEffects: ScrollEdgeEffects?
+
+    private func applyEdgeEffects(_ effects: ScrollEdgeEffects) {
+        guard effects != edgeEffects, #available(iOS 26.0, *) else { return }
+        edgeEffects = effects
+        let leftToRight = effectiveUserInterfaceLayoutDirection == .leftToRight
+        for (edge, effect) in [
+            (Edge.Set.top, scrollView.topEdgeEffect), (.bottom, scrollView.bottomEdgeEffect),
+            (.leading, leftToRight ? scrollView.leftEdgeEffect : scrollView.rightEdgeEffect), (.trailing, leftToRight ? scrollView.rightEdgeEffect : scrollView.leftEdgeEffect),
+        ] {
+            effect.isHidden = effects.hidden.contains(edge)
+            effect.style = effects.hard.contains(edge) ? .hard : effects.soft.contains(edge) ? .soft : .automatic
+        }
+    }
+
+    var nativeScrollView: UIScrollView { scrollView }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        ScrollEdgeBar.connectSoon()
     }
 
     private var limit: CGPoint {
@@ -130,11 +153,12 @@ final class ScrollNodeView: NodeView, UIScrollViewDelegate {
         guard offset != reportedOffset else { return }
         reportedOffset = offset
         node?.actions.scrolled?(offset)
-        firstAncestor(GraphHostingView.self)?.toolbar.scrolled(self)
+        for bar in firstAncestor(GraphHostingView.self)?.navigationBars.allObjects ?? [] { bar.scrolled(self) }
     }
 
     var scrolledOffset: CGPoint { scrollView.contentOffset }
     var scrollsVertically: Bool { model?.axes.contains(.vertical) == true }
+    var scrollsHorizontally: Bool { model?.axes.contains(.horizontal) == true }
 
     /// Scrolls just enough to show a part of the view (its coordinates).
     func reveal(_ rect: CGRect) {

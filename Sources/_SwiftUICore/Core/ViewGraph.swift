@@ -17,7 +17,6 @@ public final class ViewGraph: AttributeGraphDelegate {
     private let proposal: Attribute<ProposedViewSize>
     /// Set for a backend that tracks its window's safe area.
     private var safeAreaInsets: Attribute<SafeAreaInsets>?
-    private var barHeight: Attribute<CGFloat>?
     private let environment: Attribute<EnvironmentValues>
     private var rootOutputs: _ViewOutputs!
     private(set) var presentations: PresentationRegistry!
@@ -118,19 +117,13 @@ public final class ViewGraph: AttributeGraphDelegate {
             let proposal = self.proposal
             let insets = Attribute<SafeAreaInsets>(rootSubgraph, value: SafeAreaInsets(), isEqual: { $0 == $1 })
             safeAreaInsets = insets
+            inputs.providesNavigationBar = true
             inputs.safeArea = Attribute<SafeArea>(rootSubgraph, isEqual: { $0 == $1 }) {
                 SafeArea(rect: CGRect(origin: .zero, size: proposal.value.replacingUnspecifiedDimensions(by: .zero)), insets: insets.value)
             }
         }
         presentations = PresentationRegistry(subgraph: rootSubgraph)
-        var contentInputs = inputs
-        if backend.navigationBar != nil {
-            // The bar and the room it takes are the outermost navigation container's: what an app lays around one has
-            // the whole window, and covers the bar.
-            let bar = Attribute<CGFloat>(rootSubgraph, value: 0, isEqual: { $0 == $1 })
-            barHeight = bar
-            contentInputs.navigationBar = bar
-        }
+        let contentInputs = inputs
         rootOutputs = AnyAttribute.withoutDependencies { Root._makeView(view: _GraphValue(root), inputs: contentInputs.requesting(NavigationTitleKey.self).requesting(NavigationSubtitleKey.self).requesting(ToolbarItemsKey.self).requesting(NavigationChromeKey.self).requesting(WindowConfigurationKey.self)) }
         let titleAttribute = rootOutputs.preferences.attribute(for: NavigationTitleKey.self, in: rootSubgraph)
         let titleObserver = Attribute<String?>(rootSubgraph, isEqual: { $0 == $1 }) { titleAttribute?.value?.plainString }
@@ -210,11 +203,6 @@ public final class ViewGraph: AttributeGraphDelegate {
     /// go out there.
     public func setSafeArea(_ insets: SafeAreaInsets) {
         safeAreaInsets?.setValue(insets)
-    }
-
-    /// The height of the app's native bar at the top of the root (a navigation bar), under its presentations.
-    public func setBarHeight(_ height: CGFloat) {
-        barHeight?.setValue(height)
     }
 
     public func setEnvironment(_ transform: (inout EnvironmentValues) -> Void) {

@@ -96,6 +96,8 @@ public struct NavigationChrome: Equatable {
     public var hasNavigation = false
     /// How the visible screen shows its title there (nil: automatic).
     public var titleDisplayMode: ToolbarTitleDisplayMode?
+    /// `navigationBarBackButtonHidden`
+    public var hidesBackButton = false
 
     public init() {}
 
@@ -104,6 +106,7 @@ public struct NavigationChrome: Equatable {
             && lhs.wantsToolbar == rhs.wantsToolbar && (lhs.toggleSidebar == nil) == (rhs.toggleSidebar == nil)
             && lhs.removesSidebarToggle == rhs.removesSidebarToggle && lhs.removesTitle == rhs.removesTitle
             && lhs.hasNavigation == rhs.hasNavigation && lhs.titleDisplayMode == rhs.titleDisplayMode
+            && lhs.hidesBackButton == rhs.hidesBackButton
     }
 }
 
@@ -122,6 +125,7 @@ public struct NavigationChromeKey: PreferenceKey {
         value.removesTitle = value.removesTitle || next.removesTitle
         value.hasNavigation = value.hasNavigation || next.hasNavigation
         value.titleDisplayMode = next.titleDisplayMode ?? value.titleDisplayMode
+        value.hidesBackButton = value.hidesBackButton || next.hidesBackButton
     }
 }
 
@@ -405,7 +409,7 @@ extension View {
     public func toolbarRole(_ role: ToolbarRole) -> some View { self }
     #if os(iOS)
     public func toolbarTitleDisplayMode(_ mode: ToolbarTitleDisplayMode) -> some View {
-        transformPreference(NavigationChromeKey.self) { $0.titleDisplayMode = mode }
+        transformPreference(NavigationChromeKey.self) { if $0.titleDisplayMode == nil { $0.titleDisplayMode = mode } }
     }
     #else
     public func toolbarTitleDisplayMode(_ mode: ToolbarTitleDisplayMode) -> some View { self }

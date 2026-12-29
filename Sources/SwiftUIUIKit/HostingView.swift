@@ -10,7 +10,8 @@ open class GraphHostingView: UIView {
     public private(set) var graph: ViewGraph!
     let backend: UIKitBackend
     private let root = RootView()
-    private(set) var toolbar: NavigationBarController!
+    /// The bars of the navigation containers in the view
+    let navigationBars = NSHashTable<NavigationBarController>.weakObjects()
     /// Told about the window's configuration (status bar, colours)
     var onConfigurationChange: ((WindowConfiguration) -> Void)?
     /// Whether bars and the keyboard inset the content (off for rendering into an image).
@@ -33,8 +34,7 @@ open class GraphHostingView: UIView {
         backend = UIKitBackend(rootView: root)
         super.init(frame: .zero)
         addSubview(root)
-        let bar = NavigationBarView()
-        backend.navigationBar = bar
+        backend.host = self
         graph = makeGraph(backend)
         graph.setEnvironment {
             $0._controlDesign = .modern
@@ -44,11 +44,11 @@ open class GraphHostingView: UIView {
         graph.onNeedsUpdate = { [weak self] in self?.scheduleUpdate() }
         graph.onNeedsAnimationFrame = { [weak self] in self?.startDisplayLink() }
         graph.hoverTracker.requestWakeUp = { [weak self] delay in self?.scheduleHoverWakeUp(after: delay) }
-        toolbar = NavigationBarController(host: self, view: bar)
-        graph.onToolbarChange = { [weak self] in self?.toolbar.show($0) }
-        graph.onNavigationTitleChange = { [weak self] in self?.toolbar.title = $0 }
-        graph.onNavigationSubtitleChange = { [weak self] in self?.toolbar.subtitle = $0 }
-        graph.onWindowConfigurationChange = { [weak self] in self?.configurationChanged($0) }
+        graph.onWindowConfigurationChange = { [weak self] in self?.onConfigurationChange?($0) }
+        let back = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(swipedBack))
+        back.edges = .left
+        back.delegate = backDelegate
+        addGestureRecognizer(back)
         applyTraits()
         registerForTraitChanges(
             [UITraitUserInterfaceStyle.self, UITraitHorizontalSizeClass.self, UITraitVerticalSizeClass.self, UITraitPreferredContentSizeCategory.self,
@@ -113,27 +113,59 @@ open class GraphHostingView: UIView {
         }
     }
 
-    private func configurationChanged(_ configuration: WindowConfiguration) {
-        toolbar.isHidden = configuration.isToolbarHidden == true
-        toolbar.isBackgroundHidden = configuration.isToolbarBackgroundHidden == true
-        onConfigurationChange?(configuration)
+    // MARK: Going back
+
+    /// A swipe from the left edge goes back in the stack at the front, also where an app draws its own bar and button.
+    private final class BackDelegate: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            (recognizer.view as? GraphHostingView)?.stackToGoBack != nil
+        }
+    }
+    private let backDelegate = BackDelegate()
+
+    private var stackToGoBack: NavigationBarController? {
+        let bars = navigationBars.allObjects.filter(\.canGoBack)
+        // One a sheet or the app's own overlay covers doesn't move.
+        return bars.first { bar in
+            guard let container = bar.container else { return false }
+            let middle = convert(CGPoint(x: container.bounds.midX, y: container.bounds.midY), from: container)
+            return hitTest(middle, with: nil)?.isDescendant(of: container) != false
+        }
+    }
+
+    @objc private func swipedBack(_ recognizer: UIScreenEdgePanGestureRecognizer) {
+        guard recognizer.state == .ended else { return }
+        let moved = recognizer.translation(in: self).x, speed = recognizer.velocity(in: self).x
+        guard moved > bounds.width / 3 || speed > 500 else { return }
+        if stackToGoBack?.goBack() == true { graph.update() }
     }
 
     // MARK: Layout
 
-    /// The scroll view a navigation bar lies over: the frontmost that reaches the top.
-    func scrollViewUnderBar() -> ScrollNodeView? {
-        func search(_ view: UIView) -> ScrollNodeView? {
-            for child in view.subviews.reversed() where !child.isHidden && child.alpha > 0.01 {
-                if let scroll = child as? ScrollNodeView, scroll.scrollsVertically {
-                    let frame = scroll.convert(scroll.bounds, to: root)
-                    if frame.minY <= 1, frame.width > root.bounds.width / 2 { return scroll }
+    /// The frontmost scroll view of a container that goes on under a bar at an edge of it.
+    func scrollView(at edge: Edge, of bar: UIView, in container: UIView) -> UIView? {
+        let place = bar.convert(bar.bounds, to: root), isVertical = edge == .top || edge == .bottom
+        func isUnder(_ frame: CGRect) -> Bool {
+            guard frame.insetBy(dx: -1, dy: -1).intersects(place) else { return false }
+            return switch edge {
+            case .top: frame.maxY > place.maxY && frame.width > place.width / 2
+            case .bottom: frame.minY < place.minY && frame.width > place.width / 2
+            case .leading: frame.maxX > place.maxX && frame.height > place.height / 2
+            case .trailing: frame.minX < place.minX && frame.height > place.height / 2
+            }
+        }
+        func search(_ view: UIView) -> UIView? {
+            for child in view.subviews.reversed() where child !== bar && !child.isHidden && child.alpha > 0.01 {
+                // One of the app's own (`UIViewRepresentable`)
+                if let scroll = child as? UIScrollView, !(view is ScrollNodeView), isUnder(scroll.convert(scroll.bounds, to: root)) { return scroll }
+                if let scroll = child as? ScrollNodeView, isVertical ? scroll.scrollsVertically : scroll.scrollsHorizontally {
+                    if isUnder(scroll.convert(scroll.bounds, to: root)) { return scroll }
                 }
                 if let found = search(child) { return found }
             }
             return nil
         }
-        return search(root)
+        return search(container)
     }
 
     private var hasLaidOut = false
@@ -167,7 +199,6 @@ open class GraphHostingView: UIView {
         let frame = CGRect(x: all.leading, y: all.top, width: max(0, bounds.width - all.leading - all.trailing), height: max(0, bounds.height - all.top - all.bottom))
         root.nodeFrame = frame
         graph.setSafeArea(insets)
-        graph.setBarHeight(toolbar.layout(width: frame.width))
         graph.setProposedSize(ProposedViewSize(frame.size))
         hasLaidOut = true
         updateScheduled = false
@@ -397,7 +428,7 @@ open class GraphHostingView: UIView {
     }
 
     open override func accessibilityPerformEscape() -> Bool {
-        if graph.dismissTopPresentation() || graph.performKeyboardShortcut(.cancelAction) || toolbar.goBack() {
+        if graph.dismissTopPresentation() || graph.performKeyboardShortcut(.cancelAction) || stackToGoBack?.goBack() == true {
             graph.update()
             return true
         }

@@ -43,6 +43,7 @@ final class RepresentableHostView: NodeView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        ScrollEdgeBar.connectSoon()
         if window != nil {
             attach()
         } else if let controller, controller.parent != nil, superview == nil {

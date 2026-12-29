@@ -53,7 +53,8 @@ public struct ScrollView<Content: View>: View {
                 initialAnchor: configuration.defaultAnchor,
                 flashCount: configuration.flashCount,
                 snaps: configuration.targetBehavior != .none,
-                dismissesKeyboard: configuration.dismissesKeyboard
+                dismissesKeyboard: configuration.dismissesKeyboard,
+                edgeEffects: configuration.edgeEffects
             ))
         }
         var actions = RenderActions()

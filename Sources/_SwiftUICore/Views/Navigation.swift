@@ -39,7 +39,9 @@ extension View {
     public func navigationBarTitleDisplayMode(_ mode: NavigationBarItem.TitleDisplayMode) -> some View {
         toolbarTitleDisplayMode(mode == .inline ? .inline : mode == .large ? .large : .automatic)
     }
-    public func navigationBarBackButtonHidden(_ hidden: Bool = true) -> some View { self }
+    public func navigationBarBackButtonHidden(_ hidden: Bool = true) -> some View {
+        transformPreference(NavigationChromeKey.self) { if hidden { $0.hidesBackButton = true } }
+    }
 
     public func navigationSplitViewColumnWidth(_ width: CGFloat) -> some View {
         preference(key: ColumnWidthKey.self, value: width)
@@ -166,8 +168,8 @@ public struct NavigationStack<Root: View>: View {
             items.insert(ToolbarEntry(id: "navigation.back", placement: .navigation, content: AnyView(EmptyView()), environment: EnvironmentValues(), button: back), at: 0)
         }
         #if os(iOS)
-        .modifier(_NavigationBarSpace())
         .transformPreference(NavigationChromeKey.self) { $0.hasNavigation = true }
+        .modifier(_NavigationBarSpace())
         #endif
         .environment(\.navigationContext, context)
     }
@@ -394,8 +396,8 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>: V
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(.default, value: shown)
         #if os(iOS)
-        .modifier(_NavigationBarSpace())
         .transformPreference(NavigationChromeKey.self) { $0.hasNavigation = true }
+        .modifier(_NavigationBarSpace())
         #endif
     }
 
@@ -420,11 +422,15 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>: V
                     .frame(maxHeight: .infinity)
                     .background(design == .classic ? Color.classicSidebar : Color.sidebarBackground)
                     .onPreferenceChange(ColumnWidthKey.self) { if let width = $0 { sidebarWidth = width } }
+                    #if os(iOS)
+                    .modifier(_ColumnBar(toggleSidebar: toggleSidebar))
+                    #else
                     // The sidebar's title is not the window's; its toolbar items sit over the sidebar.
                     .transformPreference(NavigationTitleKey.self) { $0 = nil }
                     .transformPreference(ToolbarItemsKey.self) { items in
                         for index in items.indices { items[index].isSidebarItem = true }
                     }
+                    #endif
                     .transition(.move(edge: .leading))
                 _SplitDivider()
             }
@@ -435,30 +441,56 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>: V
                     .frame(width: contentWidth)
                     .frame(maxHeight: .infinity)
                     .onPreferenceChange(ColumnWidthKey.self) { if let width = $0 { contentWidth = width } }
+                    #if os(iOS)
+                    .modifier(_ColumnBar(toggleSidebar: showsSidebar ? nil : toggleSidebar))
+                    #endif
                 _SplitDivider()
             }
             // The column stays when its content is empty.
             ZStack { detail }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                #if os(iOS)
+                .modifier(_ColumnBar(toggleSidebar: showsSidebar || content != nil ? nil : toggleSidebar))
+                #else
                 .transformPreference(NavigationTitleKey.self) { if content != nil { $0 = nil } }
+                #endif
         }
-        #if os(iOS)
-        .modifier(_NavigationBarSpace())
-        #endif
         .transformPreference(NavigationChromeKey.self) { chrome in
             chrome.hasSidebar = true
             chrome.hasNavigation = true
             chrome.wantsToolbar = true
             chrome.sidebarWidth = showsSidebar ? sidebarWidth : 0
             chrome.isSidebarVisible = showsSidebar
-            chrome.toggleSidebar = {
-                withAnimation(.default) {
-                    visibility.wrappedValue = visibility.wrappedValue == .detailOnly ? .all : .detailOnly
-                }
+            chrome.toggleSidebar = toggleSidebar
+        }
+    }
+
+    private var toggleSidebar: @MainActor () -> Void {
+        let visibility = self.visibility
+        return {
+            withAnimation(.default) {
+                visibility.wrappedValue = visibility.wrappedValue == .detailOnly ? .all : .detailOnly
             }
         }
     }
 }
+
+#if os(iOS)
+/// A column of a split view has a bar of its own; the first one on the screen has the sidebar's button.
+struct _ColumnBar: ViewModifier {
+    let toggleSidebar: (@MainActor () -> Void)?
+
+    func body(content: Content) -> some View {
+        content
+            .transformPreference(NavigationChromeKey.self) { chrome in
+                chrome.hasNavigation = true
+                chrome.hasSidebar = toggleSidebar != nil
+                chrome.toggleSidebar = toggleSidebar
+            }
+            .modifier(_NavigationBarSpace())
+    }
+}
+#endif
 
 /// A screen of a stack: only the one on top has its title and items in the bar.
 struct _NavigationLevel: ViewModifier {
@@ -469,8 +501,8 @@ struct _NavigationLevel: ViewModifier {
             .transformPreference(NavigationTitleKey.self) { if !isTop { $0 = nil } }
             .transformPreference(ToolbarItemsKey.self) { if !isTop { $0 = [] } }
             #if os(iOS)
-            .transformPreference(NavigationChromeKey.self) { if !isTop { $0.titleDisplayMode = nil } }
-            .transformPreference(WindowConfigurationKey.self) { if !isTop { $0.isToolbarHidden = nil } }
+            .transformPreference(NavigationChromeKey.self) { if !isTop { ($0.titleDisplayMode, $0.hidesBackButton, $0.removesTitle) = (nil, false, false) } }
+            .transformPreference(WindowConfigurationKey.self) { if !isTop { ($0.isToolbarHidden, $0.isToolbarBackgroundHidden) = (nil, nil) } }
             #endif
     }
 }

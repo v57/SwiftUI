@@ -172,49 +172,6 @@ struct _SafeAreaContent: ViewModifier {
     }
 }
 
-extension SafeArea {
-    /// The area of what is left at `frame` of a view at `whole`.
-    func inside(_ whole: CGRect, content frame: CGRect) -> SafeArea {
-        let taken = EdgeInsets(
-            top: max(0, frame.minY - whole.minY), leading: max(0, frame.minX - whole.minX),
-            bottom: max(0, whole.maxY - frame.maxY), trailing: max(0, whole.maxX - frame.maxX))
-        // The keyboard stays the keyboard's, for the views that ignore it.
-        let keyboard = touching(whole, EdgeInsets(top: 0, leading: 0, bottom: insets.keyboard, trailing: 0)).bottom
-        return SafeArea(rect: frame, insets: SafeAreaInsets(
-            container: touching(whole, insets.container).adding(taken), keyboard: keyboard > 0 ? keyboard + taken.bottom : 0))
-    }
-}
-
-/// The navigation bar at the top of a navigation container (the outermost one), over its content, which has the room below.
-struct _NavigationBarSpace: ViewModifier {
-    typealias Body = Never
-    static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
-        guard let bar = inputs.navigationBar, let safeArea = inputs.safeArea else { return body(inputs) }
-        let whole = inputs.geometry, tracer = inputs.tracer
-        let outputs = inputs.makeUnaryLayout(component: "navigationBar", separatePlacement: false, body: { inner in
-            var inner = inner
-            let geometry = inner.geometry
-            inner.navigationBar = nil
-            inner.safeArea = Attribute<SafeArea>(inner.subgraph, isEqual: { $0 == $1 }) {
-                safeArea.value.inside(whole.value.frame, content: geometry.value.frame)
-            }
-            return body(inner)
-        }) { child, path in
-            PaddingComputer(insets: EdgeInsets(top: bar.value, leading: 0, bottom: 0, trailing: 0), child: child, path: path, tracer: tracer)
-        }
-        if let view = inputs.host.renderer.backend.navigationBar {
-            var inputs = inputs
-            inputs.accessibility = nil
-            inputs.geometry = Attribute<ViewGeometry>(inputs.subgraph, isEqual: { $0 == $1 }) {
-                let frame = whole.value.frame, size = CGSize(width: frame.width, height: bar.value)
-                return ViewGeometry(origin: frame.origin, size: size, proposal: ProposedViewSize(size))
-            }
-            inputs.makePlatformNode(content: inputs.constant(.platformView(PlatformViewToken(object: view, version: 0))))
-        }
-        return outputs
-    }
-}
-
 extension CGRect {
     func outset(by insets: EdgeInsets) -> CGRect {
         CGRect(x: minX - insets.leading, y: minY - insets.top, width: width + insets.horizontal, height: height + insets.vertical)

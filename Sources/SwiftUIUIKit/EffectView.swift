@@ -16,6 +16,7 @@ final class EffectNodeView: NodeView {
     /// `contentShape`: the area that takes touches
     private var hitShape: CGPath?
     private var isFocusable = false
+    private var edgeBar: ScrollEdgeBar?
     private var wantsFocus = false
 
     private var actions: RenderActions? { node?.actions }
@@ -27,7 +28,7 @@ final class EffectNodeView: NodeView {
             return
         }
         var alpha: CGFloat = 1, geometry = EffectGeometry.identity, filter: ColorFilter?, shadow: ResolvedShadow?
-        var clip: CGPath?, blend: BlendMode = .normal, focusable = false
+        var clip: CGPath?, blend: BlendMode = .normal, focusable = false, edgeBar: Edge?
         isTapTarget = false
         hitShape = nil
         switch effect {
@@ -45,7 +46,9 @@ final class EffectNodeView: NodeView {
         case .colorFilter(let value): filter = value
         case .blendMode(let mode): blend = mode
         case .contentShape(let path): hitShape = path.cgPath
+        case .scrollEdgeBar(let edge): edgeBar = edge
         }
+        if edgeBar != self.edgeBar?.edge { self.edgeBar = edgeBar.map { ScrollEdgeBar(view: self, edge: $0) } }
         baseAlpha = alpha
         effectGeometry = geometry
         isFocusable = focusable

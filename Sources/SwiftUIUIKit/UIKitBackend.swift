@@ -11,7 +11,8 @@ public final class UIKitBackend: RenderBackend {
     public let rootView: UIView
     public var rootHandle: AnyObject { rootView }
     public var tracksSafeArea: Bool { true }
-    public internal(set) var navigationBar: AnyObject?
+    weak var host: GraphHostingView?
+    public func makeNavigationBar() -> (any NavigationBarHost)? { NavigationBarController(host: host) }
 
     public init(rootView: UIView) {
         Self.install

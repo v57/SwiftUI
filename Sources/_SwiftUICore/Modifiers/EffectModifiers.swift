@@ -52,6 +52,16 @@ public struct _OpacityEffect: PlatformEffectModifier, Equatable {
     func effect(size: CGSize) -> DisplayEffect { .opacity(opacity) }
 }
 
+#if os(iOS)
+/// The bar of `safeAreaBar`.
+struct _ScrollEdgeBarEffect: PlatformEffectModifier, Equatable {
+    static var hasActions: Bool { false }
+    let edge: Edge
+    static var pathComponent: String { "scrollEdgeBar" }
+    func effect(size: CGSize) -> DisplayEffect { .scrollEdgeBar(edge) }
+}
+#endif
+
 /// `allowsHitTesting`: turned off, a content shape nothing is inside of.
 struct _HitTestingEffect: PlatformEffectModifier, Equatable {
     static var hasActions: Bool { false }
