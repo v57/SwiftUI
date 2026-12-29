@@ -23,6 +23,20 @@ private final class NodeScrollView: UIScrollView {
 
     private var outer: UIView? { superview?.superview }
 
+    /// A drag gesture in it that follows the finger keeps it, whatever way it goes, as in SwiftUI's own scroll views
+    /// (measured on iOS 27: a simultaneous gesture too, and one after a hold only once held).
+    override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+        guard recognizer === panGestureRecognizer, recognizer.numberOfTouches == 1 else { return super.gestureRecognizerShouldBegin(recognizer) }
+        let moved = panGestureRecognizer.translation(in: self), now = recognizer.location(in: self)
+        let distance = max(10, hypot(moved.x, moved.y))
+        var view = hitTest(CGPoint(x: now.x - moved.x, y: now.y - moved.y), with: nil)
+        while let current = view, current !== self {
+            if let drag = (current as? NodeView)?.node?.actions.dragDistance?(), drag <= distance { return false }
+            view = current.superview
+        }
+        return super.gestureRecognizerShouldBegin(recognizer)
+    }
+
     /// Buttons in it give way to a scroll, UIKit's own controls too, but sliders and switches keep their drags.
     override func touchesShouldCancel(in view: UIView) -> Bool {
         !(view is UISlider || view is UISwitch) || super.touchesShouldCancel(in: view)

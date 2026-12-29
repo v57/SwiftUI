@@ -15,6 +15,10 @@ public class _GestureRecognizer {
 
     func handle(_ event: PointerEvent) {}
 
+    /// How far the finger that is down has to go for a drag to follow it; nil where no drag would (or not yet: it
+    /// comes after a hold).
+    var dragDistance: CGFloat? { nil }
+
     /// Goes on from `previous`, the recognizer of the touch before: every touch gets a recognizer of its own (with
     /// the closures of the latest update), and a double tap takes two.
     func resume(from previous: _GestureRecognizer) {}
@@ -45,11 +49,14 @@ public protocol Gesture<Value> {
     var _takesTap: Bool { get }
     /// Whether it follows a moving finger.
     var _takesDrag: Bool { get }
+    /// How far a finger that comes down now has to go to be followed; nil without a drag.
+    var _dragDistance: CGFloat? { get }
 }
 
 extension Gesture {
     public var _takesTap: Bool { false }
     public var _takesDrag: Bool { false }
+    public var _dragDistance: CGFloat? { nil }
 }
 
 /// Where the view a gesture is on lies: a recognizer keeps the one current as it is made.
@@ -232,9 +239,11 @@ public struct DragGesture: Gesture {
         return recognizer
     }
     public var _takesDrag: Bool { true }
+    public var _dragDistance: CGFloat? { minimumDistance }
 
     final class DragRecognizer: _TypedRecognizer<Value> {
         let minimumDistance: CGFloat
+        override var dragDistance: CGFloat? { state == .active ? 0 : state == .failed ? nil : minimumDistance }
         /// Into the gesture's coordinate space: a view that moves along with the drag measures it in one that stays.
         var convert: (@MainActor (PointerEvent) -> PointerEvent)?
         var start: PointerEvent?
@@ -365,11 +374,18 @@ private func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat {
     ((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)).squareRoot()
 }
 
+@MainActor
+private func shorter(_ a: CGFloat?, _ b: CGFloat?) -> CGFloat? {
+    guard let a, let b else { return a ?? b }
+    return min(a, b)
+}
+
 // MARK: - Combinators
 
 public struct _ChangedGesture<Base: Gesture>: Gesture {
     public var _takesTap: Bool { base._takesTap }
     public var _takesDrag: Bool { base._takesDrag }
+    public var _dragDistance: CGFloat? { base._dragDistance }
     let base: Base
     let action: @MainActor (Base.Value) -> Void
     public func _makeRecognizer() -> _TypedRecognizer<Base.Value> {
@@ -382,6 +398,7 @@ public struct _ChangedGesture<Base: Gesture>: Gesture {
 public struct _EndedGesture<Base: Gesture>: Gesture {
     public var _takesTap: Bool { base._takesTap }
     public var _takesDrag: Bool { base._takesDrag }
+    public var _dragDistance: CGFloat? { base._dragDistance }
     let base: Base
     let action: @MainActor (Base.Value) -> Void
     public func _makeRecognizer() -> _TypedRecognizer<Base.Value> {
@@ -394,6 +411,7 @@ public struct _EndedGesture<Base: Gesture>: Gesture {
 public struct _MapGesture<Base: Gesture, Value>: Gesture {
     public var _takesTap: Bool { base._takesTap }
     public var _takesDrag: Bool { base._takesDrag }
+    public var _dragDistance: CGFloat? { base._dragDistance }
     let base: Base
     let transform: @MainActor (Base.Value) -> Value
     public func _makeRecognizer() -> _TypedRecognizer<Value> {
@@ -410,6 +428,7 @@ public struct _MapGesture<Base: Gesture, Value>: Gesture {
 final class _ForwardingRecognizer<Value>: _TypedRecognizer<Value> {
     let inner: _GestureRecognizer
     init(inner: _GestureRecognizer) { self.inner = inner }
+    override var dragDistance: CGFloat? { inner.dragDistance }
     override func handle(_ event: PointerEvent) {
         inner.handle(event)
         if inner.state == .failed, state != .failed { finish(.failed) }
@@ -422,6 +441,7 @@ final class _ForwardingRecognizer<Value>: _TypedRecognizer<Value> {
 public struct _UpdatingGesture<Base: Gesture, State>: Gesture {
     public var _takesTap: Bool { base._takesTap }
     public var _takesDrag: Bool { base._takesDrag }
+    public var _dragDistance: CGFloat? { base._dragDistance }
     let base: Base
     let state: GestureState<State>
     let body: @MainActor (Base.Value, inout State, inout Transaction) -> Void
@@ -447,6 +467,7 @@ public struct SimultaneousGesture<First: Gesture, Second: Gesture>: Gesture {
     let second: Second
     public var _takesTap: Bool { first._takesTap || second._takesTap }
     public var _takesDrag: Bool { first._takesDrag || second._takesDrag }
+    public var _dragDistance: CGFloat? { shorter(first._dragDistance, second._dragDistance) }
 
     public func _makeRecognizer() -> _TypedRecognizer<Value> {
         let a = first._makeRecognizer()
@@ -464,6 +485,7 @@ public struct SequenceGesture<First: Gesture, Second: Gesture>: Gesture {
     public enum Value { case first(First.Value), second(First.Value, Second.Value?) }
     let first: First
     let second: Second
+    public var _dragDistance: CGFloat? { first._dragDistance }
 
     public func _makeRecognizer() -> _TypedRecognizer<Value> {
         let a = first._makeRecognizer()
@@ -484,6 +506,7 @@ public struct ExclusiveGesture<First: Gesture, Second: Gesture>: Gesture {
     let second: Second
     public var _takesTap: Bool { first._takesTap || second._takesTap }
     public var _takesDrag: Bool { first._takesDrag || second._takesDrag }
+    public var _dragDistance: CGFloat? { shorter(first._dragDistance, second._dragDistance) }
 
     public func _makeRecognizer() -> _TypedRecognizer<Value> {
         let a = first._makeRecognizer()
@@ -505,6 +528,7 @@ final class _MultiRecognizer<Value>: _TypedRecognizer<Value> {
         self.children = children
         self.exclusive = exclusive
     }
+    override var dragDistance: CGFloat? { children.reduce(nil) { shorter($0, $1.dragDistance) } }
     override func handle(_ event: PointerEvent) {
         for child in children where child.state != .failed && child.state != .ended {
             child.handle(event)
@@ -533,17 +557,26 @@ final class _SequenceRecognizer<Value>: _TypedRecognizer<Value> {
         self.first = first
         self.second = second
     }
+    override var dragDistance: CGFloat? { first.state == .ended ? second.dragDistance : first.dragDistance }
+    private var hasBegunSecond = false
+
     override func handle(_ event: PointerEvent) {
         if first.state != .ended {
             first.handle(event)
             if first.state == .failed { finish(.failed) }
-            if first.state == .ended, event.phase != .ended {
-                second.handle(PointerEvent(phase: .began, location: event.location, timestamp: event.timestamp))
-            }
+            if first.state == .ended, event.phase != .ended { beginSecond(event) }
         } else {
+            // A hold ends by itself, between two events.
+            if !hasBegunSecond, event.phase != .began { beginSecond(event) }
+            hasBegunSecond = true
             second.handle(event)
             if second.state == .failed { finish(.failed) }
         }
+    }
+
+    private func beginSecond(_ event: PointerEvent) {
+        hasBegunSecond = true
+        second.handle(PointerEvent(phase: .began, location: event.location, timestamp: event.timestamp))
     }
     override func resume(from previous: _GestureRecognizer) {
         guard let previous = previous as? _SequenceRecognizer<Value>, previous.first.state != .ended else { return }
@@ -613,6 +646,7 @@ public struct GestureMask: OptionSet, Sendable {
 @MainActor
 final class GestureSession {
     var recognizer: _GestureRecognizer?
+    var isDown = false
 }
 
 public struct _GestureModifier<G: Gesture>: PlatformEffectModifier {
@@ -629,12 +663,21 @@ public struct _GestureModifier<G: Gesture>: PlatformEffectModifier {
         let geometry = inputs.geometry, spaces = inputs.coordinateSpaces
         let origin: _GestureSpace.Origin = { GeometryProxy(geometry: geometry.value, spaces: spaces).frame(in: $0).origin }
         actions.pointerTakesDrag = AnyAttribute.withoutDependencies { modifier.value.gesture._takesDrag }
+        actions.dragDistance = { [weak modifier] in
+            guard let modifier else { return nil }
+            return AnyAttribute.withoutDependencies {
+                guard modifier.value.isEnabled else { return nil }
+                if let recognizer = session.recognizer, recognizer.state != .ended, recognizer.state != .failed { return recognizer.dragDistance }
+                return session.isDown ? nil : modifier.value.gesture._dragDistance
+            }
+        }
         // One beside the view's own (a tooltip that hides, a list that takes the focus) isn't what the view is for.
         actions.pointerTakesTap = AnyAttribute.withoutDependencies {
             !modifier.value.isSimultaneousGesture && modifier.value.gesture._takesTap
         }
         actions.pointer = { [weak modifier] event in
             guard let modifier else { return }
+            session.isDown = event.phase == .began || event.phase == .moved
             AnyAttribute.withoutDependencies {
                 guard modifier.value.isEnabled else { session.recognizer = nil; return }
                 if event.phase == .began || session.recognizer == nil || session.recognizer?.state == .ended || session.recognizer?.state == .failed {

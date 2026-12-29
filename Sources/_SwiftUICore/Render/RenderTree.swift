@@ -319,6 +319,9 @@ public struct RenderActions {
     /// Whether `pointer` follows a moving finger (a drag, a pinch): a touch on a button or a tap target inside the view
     /// goes over to it once it moves (UIKit).
     public var pointerTakesDrag = false
+    /// How far the finger that is down, or one that comes down now, has to go for `pointer` to follow it; nil when a
+    /// scroll view around the view may take it.
+    public var dragDistance: (@MainActor () -> CGFloat?)?
     /// The button's `.keyboardShortcut` now; nil without one or while the button is disabled.
     public var keyboardShortcut: (@MainActor () -> KeyboardShortcut?)?
     /// Right click / long press (context menus).
