@@ -397,7 +397,8 @@ struct _IconAndTitle<Icon: View, Title: View>: View {
     }
 
     private var row: some View {
-        HStack(spacing: spacing) {
+        // The icon of a title of several lines stands at the first.
+        HStack(alignment: ._firstTextLineCenter, spacing: spacing) {
             // The title says it all, as in SwiftUI.
             if let reservedWidth { icon.accessibilityHidden(true).frame(width: reservedWidth) } else { icon.accessibilityHidden(true) }
             title

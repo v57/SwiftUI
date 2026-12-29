@@ -189,6 +189,8 @@ public struct VerticalAlignment: Equatable, Sendable {
     public static let bottom = VerticalAlignment(BottomAlignment.self)
     public static let firstTextBaseline = VerticalAlignment(FirstTextBaselineAlignment.self)
     public static let lastTextBaseline = VerticalAlignment(LastTextBaselineAlignment.self)
+    /// The middle of the first line's capital letters (the centre of a view without text): where a label's icon stands.
+    public static let _firstTextLineCenter = VerticalAlignment(FirstTextLineCenterAlignment.self)
 }
 
 public struct Alignment: Equatable, Sendable {
@@ -236,6 +238,7 @@ enum HCenterAlignment: _BuiltinAlignmentID { static func defaultValue(in d: View
 enum TrailingAlignment: _BuiltinAlignmentID { static func defaultValue(in d: ViewDimensions) -> CGFloat { d.width } }
 enum TopAlignment: _BuiltinAlignmentID { static func defaultValue(in d: ViewDimensions) -> CGFloat { 0 } }
 enum VCenterAlignment: _BuiltinAlignmentID { static func defaultValue(in d: ViewDimensions) -> CGFloat { d.height / 2 } }
+enum FirstTextLineCenterAlignment: _BuiltinAlignmentID { static func defaultValue(in d: ViewDimensions) -> CGFloat { d.height / 2 } }
 enum BottomAlignment: _BuiltinAlignmentID { static func defaultValue(in d: ViewDimensions) -> CGFloat { d.height } }
 enum FirstTextBaselineAlignment: _BuiltinAlignmentID { static func defaultValue(in d: ViewDimensions) -> CGFloat { d.height } }
 enum LastTextBaselineAlignment: _BuiltinAlignmentID { static func defaultValue(in d: ViewDimensions) -> CGFloat { d.height } }

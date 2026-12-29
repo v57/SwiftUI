@@ -43,6 +43,16 @@ extension View {
         transformPreference(NavigationChromeKey.self) { if hidden { $0.hidesBackButton = true } }
     }
 
+    /// On iOS a column doesn't see a width set inside `toolbar(removing:)`, `searchable` or `navigationDestination(for:)`
+    /// (measured): it has to be written outside them.
+    func _hidesColumnWidth() -> some View {
+        #if os(iOS)
+        transformPreference(ColumnWidthKey.self) { $0 = nil }
+        #else
+        self
+        #endif
+    }
+
     public func navigationSplitViewColumnWidth(_ width: CGFloat) -> some View {
         preference(key: ColumnWidthKey.self, value: width)
     }
@@ -306,7 +316,7 @@ public struct _NavigationDestinationModifier<D: Hashable, Destination: View>: Vi
 
 extension View {
     public func navigationDestination<D: Hashable, C: View>(for data: D.Type, @ViewBuilder destination: @escaping (D) -> C) -> some View {
-        modifier(_NavigationDestinationModifier(destination: destination))
+        modifier(_NavigationDestinationModifier(destination: destination))._hidesColumnWidth()
     }
 
     public func navigationDestination<V: View>(isPresented: Binding<Bool>, @ViewBuilder destination: () -> V) -> some View {

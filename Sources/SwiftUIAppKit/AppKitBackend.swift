@@ -239,6 +239,17 @@ public final class AppKitBackend: RenderBackend {
         return nsImage.size
     }
 
+    public func capHeight(_ font: Font.Resolved) -> CGFloat { AppKitText.font(font).capHeight }
+
+    /// The symbol's own capitals are in whole pixels, as in SwiftUI.
+    public func symbolLine(_ image: ResolvedImage) -> (baseline: CGFloat, center: CGFloat)? {
+        guard case .system = image.source, let symbol = AppKitImages.image(image) else { return nil }
+        let scale = NSScreen.main?.backingScaleFactor ?? 2
+        let baseline = ((imageSize(image).height - Self.symbolBaselineOffset(symbol)) * scale).rounded() / scale
+        let capitals = (NSFont.systemFont(ofSize: image.pointSize).capHeight * scale).rounded() / scale
+        return (baseline, baseline - capitals / 2)
+    }
+
     /// Content bounds of a symbol image's vector glyph (not exposed publicly; read defensively).
     static func symbolContentBounds(_ image: NSImage) -> CGRect? {
         guard let rep = image.representations.first, rep.responds(to: NSSelectorFromString("vectorGlyph")),

@@ -333,7 +333,7 @@ public struct _VStackLayout: Layout, Equatable {
 
     public func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout _StackLayoutCache) -> CGFloat? {
         // The first (last) child's text baseline is the stack's first (last) baseline.
-        guard guide == .firstTextBaseline || guide == .lastTextBaseline else { return nil }
+        guard guide == .firstTextBaseline || guide == .lastTextBaseline || guide == ._firstTextLineCenter else { return nil }
         let algorithm = StackAlgorithm(axis: .vertical, spacing: spacing, cache: cache)
         let spacings = algorithm.spacings(subviews)
         let sizes = algorithm.childSizes(ProposedViewSize(bounds.size), subviews, spacings: spacings)
@@ -343,7 +343,7 @@ public struct _VStackLayout: Layout, Equatable {
             offsets.append(y)
             y += sizes[index].height + (index < spacings.count ? spacings[index] : 0)
         }
-        let order = guide == .firstTextBaseline ? Array(subviews.indices) : subviews.indices.reversed()
+        let order = guide != .lastTextBaseline ? Array(subviews.indices) : subviews.indices.reversed()
         for index in order {
             if let baseline = subviews[index].computer.dimensions(size: sizes[index])[explicit: guide] {
                 return offsets[index] + baseline
@@ -387,7 +387,7 @@ public struct _HStackLayout: Layout, Equatable {
 
     public func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout _StackLayoutCache) -> CGFloat? {
         // Text baselines propagate out of an HStack (first child that has one).
-        guard guide == .firstTextBaseline || guide == .lastTextBaseline else { return nil }
+        guard guide == .firstTextBaseline || guide == .lastTextBaseline || guide == ._firstTextLineCenter else { return nil }
         let algorithm = StackAlgorithm(axis: .horizontal, spacing: spacing, cache: cache)
         let sizes = algorithm.childSizes(ProposedViewSize(bounds.size), subviews, spacings: algorithm.spacings(subviews))
         let line = subviews.indices.map { subviews[$0].computer.dimensions(size: sizes[$0])[alignment] }.max() ?? 0

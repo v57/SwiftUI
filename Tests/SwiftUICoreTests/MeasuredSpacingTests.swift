@@ -40,3 +40,21 @@ import Testing
         #expect(list.containerSize.height == 400)
     }
 }
+
+/// A label's icon stands at the first line of its title, as in SwiftUI, not at the middle of all of it.
+@Test @MainActor func labelIconAtFirstLine() {
+    var frames: [String: CGRect] = [:]
+    let host = TestHost(
+        Label {
+            VStack(alignment: .leading, spacing: 0) { Text("One"); Text("Two"); Text("Three") }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frames["title"] = $0 }
+        } icon: {
+            Color.red.frame(width: 10, height: 10)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frames["icon"] = $0 }
+        }
+    )
+    host.flush()
+    let title = frames["title"]!, icon = frames["icon"]!
+    #expect(icon.midY < title.minY + title.height / 3)
+    #expect(icon.midY > title.minY)
+}

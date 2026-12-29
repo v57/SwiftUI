@@ -410,6 +410,11 @@ public protocol PlatformServices: AnyObject {
     /// Distance from the top of the text to its first baseline.
     func firstBaseline(of text: ResolvedText) -> CGFloat
     func imageSize(_ image: ResolvedImage) -> CGSize
+    /// The height of a font's capital letters.
+    func capHeight(_ font: Font.Resolved) -> CGFloat
+    /// Where a symbol sits on a line of text: its baseline and the middle of the capitals beside it, from its top (nil: the
+    /// backend's symbols have no baseline, and stand by their middle).
+    func symbolLine(_ image: ResolvedImage) -> (baseline: CGFloat, center: CGFloat)?
     func controlMetrics(_ control: ControlKind) -> ControlMetrics
     /// Font-dependent vertical spacing of text (nil: plain default spacing).
     func textSpacing(_ font: Font.Resolved) -> TextSpacing?
@@ -420,6 +425,8 @@ public protocol PlatformServices: AnyObject {
 }
 
 extension PlatformServices {
+    public func capHeight(_ font: Font.Resolved) -> CGFloat { font.size * 0.7 }
+    public func symbolLine(_ image: ResolvedImage) -> (baseline: CGFloat, center: CGFloat)? { nil }
     public func textSpacing(_ font: Font.Resolved) -> TextSpacing? { nil }
     public func textLines(_ text: ResolvedText, width: CGFloat) -> [TextLine] {
         let size = measureText(text, proposal: ProposedViewSize(width: width, height: nil))

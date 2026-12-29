@@ -131,6 +131,7 @@ extension View {
             if defaultItemKind == .sidebarToggle { chrome.removesSidebarToggle = true }
             if defaultItemKind == .title { chrome.removesTitle = true }
         }
+        ._hidesColumnWidth()
     }
 
     public func toolbar(_ visibility: Visibility, for bars: ToolbarPlacement...) -> some View {

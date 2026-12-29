@@ -205,6 +205,7 @@ final class ImageLayoutComputer: LayoutComputer {
     let image: ResolvedImage
     let intrinsic: CGSize
     let textSpacing: TextSpacing?
+    private let line: (baseline: CGFloat, center: CGFloat)?
 
     init(image: ResolvedImage, services: any PlatformServices, path: ViewPath, tracer: UpdateTracer) {
         self.image = image
@@ -214,8 +215,10 @@ final class ImageLayoutComputer: LayoutComputer {
         if case .system = image.source, !image.isResizable {
             let above = max(0.5, ((intrinsic.height - 0.75 * image.pointSize) * 0.28 * 2).rounded() / 2)
             textSpacing = TextSpacing(above: above, below: above + 1, leading: 0)
+            line = services.symbolLine(image)
         } else {
             textSpacing = nil
+            line = nil
         }
         super.init(path: path, tracer: tracer)
     }
@@ -231,6 +234,13 @@ final class ImageLayoutComputer: LayoutComputer {
         #endif
     }
 
+    /// A symbol stands on the line like a letter.
+    override func explicitAlignment(_ key: AlignmentKey, in size: CGSize) -> CGFloat? {
+        guard let line, key.axis == .vertical else { return nil }
+        if key == VerticalAlignment.firstTextBaseline.key || key == VerticalAlignment.lastTextBaseline.key { return line.baseline }
+        return key == VerticalAlignment._firstTextLineCenter.key ? line.center : nil
+    }
+
     override func computeSize(_ proposal: ProposedViewSize) -> CGSize {
         image.isResizable ? proposal.replacingUnspecifiedDimensions(by: intrinsic) : intrinsic
     }
@@ -238,6 +248,7 @@ final class ImageLayoutComputer: LayoutComputer {
     override func isEquivalent(to other: LayoutComputer) -> Bool {
         guard let other = other as? ImageLayoutComputer else { return false }
         return other.intrinsic == intrinsic && other.image.isResizable == image.isResizable && other.textSpacing == textSpacing
+            && other.line?.baseline == line?.baseline && other.line?.center == line?.center
     }
 }
 

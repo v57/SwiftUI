@@ -57,7 +57,16 @@ enum UIKitImages {
         }
     }
 
-    private static func weight(_ weight: Font.Weight) -> UIImage.SymbolWeight { UIFont.Weight(rawValue: CGFloat(weight.value)).symbolWeight() }
+    /// The nearest weight: `symbolWeight()` rounds down, and UIKit's own values are a hair above the round ones (medium is
+    /// 0.23000000417), so a medium symbol came out regular.
+    static func weight(_ weight: Font.Weight) -> UIImage.SymbolWeight {
+        let weights: [(UIFont.Weight, UIImage.SymbolWeight)] = [
+            (.ultraLight, .ultraLight), (.thin, .thin), (.light, .light), (.regular, .regular), (.medium, .medium),
+            (.semibold, .semibold), (.bold, .bold), (.heavy, .heavy), (.black, .black),
+        ]
+        let value = CGFloat(weight.value)
+        return weights.min { abs($0.0.rawValue - value) < abs($1.0.rawValue - value) }!.1
+    }
 }
 
 final class ImageNodeView: NodeView {

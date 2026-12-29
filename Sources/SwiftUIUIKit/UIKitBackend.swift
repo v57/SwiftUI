@@ -186,7 +186,7 @@ public final class UIKitBackend: RenderBackend {
     public func firstBaseline(of text: ResolvedText) -> CGFloat {
         // Raised runs (`baselineOffset`) make the line taller above the baseline.
         let raise = max(0, text.baselineOffset, text.runs.map(\.baselineOffset).max() ?? 0)
-        return UIKitText.ceilToPixel(UIKitText.font(text.font).ascender) + raise
+        return (UIKitText.font(text.font).ascender * UIKitText.pixelScale).rounded() / UIKitText.pixelScale + raise
     }
 
     /// The AppKit backend's measured formula. A text is as far from the one above as its style's leading says; a font of
@@ -212,6 +212,17 @@ public final class UIKitBackend: RenderBackend {
 
     public func imageSize(_ image: ResolvedImage) -> CGSize {
         UIKitImages.image(image)?.size ?? CGSize(width: image.pointSize, height: image.pointSize)
+    }
+
+    public func capHeight(_ font: Font.Resolved) -> CGFloat { UIKitText.font(font).capHeight }
+
+    /// The symbol's own capitals are in whole pixels, as in SwiftUI.
+    public func symbolLine(_ image: ResolvedImage) -> (baseline: CGFloat, center: CGFloat)? {
+        guard let symbol = UIKitImages.image(image), let offset = symbol.baselineOffsetFromBottom else { return nil }
+        let scale = UIKitText.pixelScale
+        let baseline = ((symbol.size.height - offset) * scale).rounded() / scale
+        let capitals = (UIFont.systemFont(ofSize: image.pointSize, weight: UIFont.Weight(CGFloat(image.weight.value))).capHeight * scale).rounded() / scale
+        return (baseline, baseline - capitals / 2)
     }
 
     // MARK: Control metrics

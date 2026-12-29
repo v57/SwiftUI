@@ -142,6 +142,9 @@ final class TextLayoutComputer: LayoutComputer {
         if key == VerticalAlignment.firstTextBaseline.key {
             return services.firstBaseline(of: text)
         }
+        if key == VerticalAlignment._firstTextLineCenter.key {
+            return services.firstBaseline(of: text) - services.capHeight(text.font) / 2
+        }
         if key == VerticalAlignment.lastTextBaseline.key {
             return size.height - (naturalSize(width: nil).height - services.firstBaseline(of: text))
         }
