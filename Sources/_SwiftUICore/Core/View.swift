@@ -209,6 +209,8 @@ public struct _ViewInputs {
     var safeAreaContainer: Attribute<ViewGeometry>?
     /// Whether a navigation container here gets a native bar of its own: none is around it (iOS).
     var providesNavigationBar = false
+    /// Room over that bar (in a sheet)
+    var navigationBarMargin: CGFloat = 0
 
     var listInputs: _ViewListInputs {
         _ViewListInputs(host: host, subgraph: subgraph, environment: environment, depth: depth, path: path, modifierContent: modifierContent, animationScope: animationScope)
@@ -319,11 +321,15 @@ public struct _ViewListOutputs {
 final class ModifierContentEntry {
     let modifierType: ObjectIdentifier
     let make: @MainActor (_ViewInputs) -> _ViewOutputs
+    /// The content as a list (nil: the modifier was applied where one view is made, and its content is one).
+    let makeList: (@MainActor (_ViewListInputs) -> _ViewListOutputs)?
     let previous: ModifierContentEntry?
 
-    init(modifierType: ObjectIdentifier, make: @escaping @MainActor (_ViewInputs) -> _ViewOutputs, previous: ModifierContentEntry?) {
+    init(modifierType: ObjectIdentifier, make: @escaping @MainActor (_ViewInputs) -> _ViewOutputs,
+         makeList: (@MainActor (_ViewListInputs) -> _ViewListOutputs)? = nil, previous: ModifierContentEntry?) {
         self.modifierType = modifierType
         self.make = make
+        self.makeList = makeList
         self.previous = previous
     }
 }

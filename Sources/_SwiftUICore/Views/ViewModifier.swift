@@ -55,57 +55,18 @@ extension ViewModifier {
             // it are environment modifiers, with their own list form): no proxy to rebind.
             return _ViewListOutputs(list: applyToEach(of: body(inputs).list, modifier: modifier, inputs: inputs))
         }
-        let outer = inputs.environment
-        let proxy = Attribute<EnvironmentValues>(inputs.subgraph)
-        proxy.setLabel("modifier content environment \(inputs.path)")
-        proxy.setRule { outer.value }
-        let binding = _ContentEnvironmentBinding(outer: outer)
-        var contentListInputs = inputs
-        contentListInputs.environment = proxy
-        let content = body(contentListInputs)
-        let list = content.list.mapElements(in: inputs.subgraph) { element in
-            ViewListElement(traits: element.traits) { placement in
-                Self._makeView(modifier: modifier, inputs: inputs.instantiate(placement)) { contentInputs in
-                    let environment = contentInputs.environment
-                    if environment !== outer {
-                        binding.push(environment, proxy: proxy)
-                        contentInputs.subgraph.onDestroy { [weak proxy] in
-                            guard let proxy else { return }
-                            binding.remove(environment, proxy: proxy)
-                        }
-                    }
-                    return element.make(contentInputs)
-                }
-            }
+        // A custom one's body is evaluated once, as a list: `content` in it stands for all the views the modifier is on
+        // (`Group { A(); B() }` in an HStack in the body: both in one HStack), and what the body writes about its views
+        // (tags, list row settings) goes on to the container.
+        let path = inputs.path.appending(typeName(Self.self))
+        let modifierBody = makeBodyAttribute(view: modifier.attribute, inputs: inputs, path: path) {
+            $0.body(content: _ViewModifier_Content())
         }
-        return _ViewListOutputs(list: list)
-    }
-}
-
-/// Environments of a modifier's live elements; the content proxy forwards the newest one (or the
-/// modifier's outer environment when there is none).
-@MainActor
-final class _ContentEnvironmentBinding {
-    let outer: Attribute<EnvironmentValues>
-    private var live: [Attribute<EnvironmentValues>] = []
-    init(outer: Attribute<EnvironmentValues>) { self.outer = outer }
-
-    func push(_ environment: Attribute<EnvironmentValues>, proxy: Attribute<EnvironmentValues>) {
-        if live.last === environment { return }
-        live.removeAll { $0 === environment }
-        live.append(environment)
-        bind(proxy)
-    }
-
-    func remove(_ environment: Attribute<EnvironmentValues>, proxy: Attribute<EnvironmentValues>) {
-        let wasCurrent = live.last === environment
-        live.removeAll { $0 === environment }
-        if wasCurrent { bind(proxy) }
-    }
-
-    private func bind(_ proxy: Attribute<EnvironmentValues>) {
-        let target = live.last ?? outer
-        proxy.setRule { target.value }
+        var bodyInputs = inputs
+        bodyInputs.path = path
+        bodyInputs.modifierContent = ModifierContentEntry(
+            modifierType: ObjectIdentifier(Self.self), make: { $0.makeUnary(list: body($0.listInputs).list) }, makeList: body, previous: inputs.modifierContent)
+        return Body._makeViewList(view: _GraphValue(modifierBody), inputs: bodyInputs)
     }
 }
 
@@ -121,6 +82,16 @@ public struct _ViewModifier_Content<Modifier: ViewModifier>: View {
         var contentInputs = inputs
         contentInputs.modifierContent = entry.previous
         return entry.make(contentInputs)
+    }
+
+    public static func _makeViewList(view: _GraphValue<Self>, inputs: _ViewListInputs) -> _ViewListOutputs {
+        var entry = inputs.modifierContent
+        let target = ObjectIdentifier(Modifier.self)
+        while let current = entry, current.modifierType != target { entry = current.previous }
+        guard let entry, let makeList = entry.makeList else { return .unary(view: view, inputs: inputs) }
+        var contentInputs = inputs
+        contentInputs.modifierContent = entry.previous
+        return makeList(contentInputs)
     }
 }
 

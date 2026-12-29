@@ -282,6 +282,8 @@ final class FlatViewList {
 
     var count: Int { ids.count }
     subscript(index: Int) -> (ViewListID, ViewListElement) { (ids[index], elements[index]) }
+    /// Where each element is (made when a row first asks)
+    private(set) lazy var index = Dictionary(ids.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
 }
 
 /// Instantiates the elements of a `ViewList` as unary child views, keyed by identity.
@@ -332,6 +334,8 @@ final class ViewListContainer {
     private(set) var items: Attribute<[Item]>!
     private var live: [ViewListID: Item] = [:]
     private var indexByID: [ViewListID: Int] = [:]
+    /// A lazy container's whole list: its items are only the ones near the viewport.
+    private var flatList: Attribute<FlatViewList>?
     /// Produces the geometry of the child at an index; installed by the owning layout.
     var placement: ((Int) -> ViewGeometry)?
     /// Set when the owning layout decides which children are rendered (hidden subviews).
@@ -372,6 +376,7 @@ final class ViewListContainer {
                 return FlatViewList(flat)
             }
             flatList.setLabel("flat list \(inputs.path)")
+            self.flatList = flatList
             items.setRule { [unowned self] in
                 let flat = flatList.value
                 if !isStatic { self.inputs.tracer.record(.listUpdate, self.inputs.path) }
@@ -552,6 +557,13 @@ final class ViewListContainer {
 
     /// Where the child `id` sits among its siblings (reads the item list).
     func position(of id: ViewListID) -> ListItemPosition {
+        if let flat = flatList?.value {
+            guard let index = flat.index[id] else { return ListItemPosition() }
+            @MainActor func role(_ i: Int) -> ListElementRole? {
+                flat.elements.indices.contains(i) ? flat.elements[i].traits.value(ListElementRoleKey.self) : nil
+            }
+            return ListItemPosition(index: index, count: flat.count, previous: role(index - 1), next: role(index + 1), first: role(0))
+        }
         let items = self.items.value
         guard let index = indexByID[id] else { return ListItemPosition() }
         @MainActor func role(_ i: Int) -> ListElementRole? {
@@ -572,6 +584,8 @@ public enum ListElementRole: Hashable, Sendable {
     case row, header, footer, sectionGap
     /// A list-provided leading row (a sidebar list's search field).
     case accessory
+    /// After a section's last row, where the section has no footer (iOS: rows that follow are a card of their own).
+    case sectionEnd
 }
 
 public enum ListElementRoleKey: _ViewTraitKey {

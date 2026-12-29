@@ -182,8 +182,10 @@ nonisolated struct StackAlgorithm {
             guard !views.isEmpty else { continue }
             var available = remaining - lowerMinimums
             var used: CGFloat = 0
-            // Least flexible first: `Text` + `Spacer` gives the text everything but the spacer's minimum.
-            views.sort { (maxs[$0] - mins[$0], $0) < (maxs[$1] - mins[$1], $1) }
+            // Least flexible first: `Text` + `Spacer` gives the text everything but the spacer's minimum. Among equally
+            // flexible ones (without bound, usually) the largest minimum first, so the others share what it leaves
+            // (measured: a color beside a view at least 60 wide gets 40 of 100).
+            views.sort { (maxs[$0] - mins[$0], -mins[$0], $0) < (maxs[$1] - mins[$1], -mins[$1], $1) }
             var left = views.count
             for index in views {
                 let size: CGSize

@@ -20,6 +20,12 @@ public struct ContainerValues: @unchecked Sendable {
 
     public init() {}
 
+    var tag: AnyHashable?
+
+    /// The view's `tag(_:)`, if it has one of this type.
+    public func tag<V: Hashable>(for type: V.Type) -> V? { tag?.base as? V }
+    public func hasTag<V: Hashable>(_ tag: V) -> Bool { self.tag(for: V.self) == tag }
+
     public subscript<Key: ContainerValueKey>(key: Key.Type) -> Key.Value {
         get { storage[ObjectIdentifier(key)] as? Key.Value ?? Key.defaultValue }
         set { storage[ObjectIdentifier(key)] = newValue }
@@ -48,7 +54,13 @@ public struct Subview: View, Identifiable {
     public let id: ID
     let element: ViewListElement
 
-    public var containerValues: ContainerValues { _onMainActor { element.traits.value(ContainerValuesTraitKey.self) } }
+    public var containerValues: ContainerValues {
+        _onMainActor {
+            var values = element.traits.value(ContainerValuesTraitKey.self)
+            values.tag = element.traits.value(TagTraitKey.self)
+            return values
+        }
+    }
 
     public var body: Never { primitiveBody(Self.self) }
 
@@ -217,6 +229,7 @@ func makeSections(_ list: ViewList) -> SectionCollection {
             finish()
             sectionID = id
             header.append(subview)
+        case .sectionEnd: break
         case .sectionGap:
             finish()
             sectionID = id
