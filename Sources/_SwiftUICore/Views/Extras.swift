@@ -468,9 +468,19 @@ public struct _MaskModifier<Mask: View>: ViewModifier {
         let render = inputs.makePlatformNode(content: content, actions: RenderActions())
         var maskedInputs = inputs
         maskedInputs.render = render
-        let source = modifier.project(inputs) { ModifiedContent(content: $0.mask, modifier: _MaskSourceEffect()) }
+        let source = modifier.project(inputs) { ModifiedContent(content: $0.mask.modifier(_MaskForeground()), modifier: _MaskSourceEffect()) }
         let alignment = Attribute<Alignment>(inputs.subgraph, isEqual: { $0 == $1 }) { modifier.attribute.value.alignment }
         return makeSecondaryLayer(secondary: source, alignment: alignment, placement: .above, inputs: maskedInputs, body: body)
+    }
+}
+
+/// A mask's own foreground is opaque, whatever the masked view's is: `mask { Rectangle() }` hides nothing (measured).
+private struct _MaskForeground: ViewModifier {
+    func body(content: Content) -> some View {
+        content.transformEnvironment(\.self) {
+            $0.foregroundStyle = AnyShapeStyle(_MaskInk())
+            $0.foregroundStyleLevels = []
+        }
     }
 }
 

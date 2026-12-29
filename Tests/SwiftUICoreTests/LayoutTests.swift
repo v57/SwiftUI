@@ -192,6 +192,19 @@ struct LayoutTests {
         #expect(host.view(withText: "M")?.absoluteFrame.midX == 50)
     }
 
+    @Test func maskForegroundIsOpaque() throws {
+        // Measured: a translucent foreground around `mask { Rectangle() }` hides nothing, and secondary is half.
+        let host = TestHost(
+            Color.red.frame(width: 60, height: 40)
+                .mask { VStack(spacing: 0) { Rectangle(); Rectangle().fill(.secondary) } }
+                .foregroundStyle(.blue.opacity(0.3)),
+            size: CGSize(width: 100, height: 100))
+        let opacities = host.allViews.compactMap { node -> Double? in
+            if case .shape(let shape) = node.content { Double(shape.fill?.opacity ?? -1) } else { nil }
+        }
+        #expect(opacities == [1, 0.5], "\(opacities)")
+    }
+
     @Test func offsetChangeFromGeometryRepositionsChild() throws {
         // An offset change is invisible to the parent (equivalent layout) but must still move
         // the child: placement uses the current offset, not the retained computer's.

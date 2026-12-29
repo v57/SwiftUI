@@ -345,6 +345,11 @@ struct _InheritedForegroundStyle: ShapeStyle, Equatable {
     }
 }
 
+/// The foreground a mask's content starts with.
+struct _MaskInk: ShapeStyle {
+    func _resolvePaint(in environment: EnvironmentValues) -> ResolvedPaint { .color(Color.black.resolve(in: environment)) }
+}
+
 public struct HierarchicalShapeStyle: ShapeStyle, Hashable {
     let level: Int
     public func _resolvePaint(in environment: EnvironmentValues) -> ResolvedPaint {
@@ -363,7 +368,8 @@ public struct HierarchicalShapeStyle: ShapeStyle, Hashable {
         let alpha = alphas[min(level, alphas.count - 1)]
         if let style = environment.foregroundStyle, !(style.base is HierarchicalShapeStyle) {
             var base = style._resolveColor(in: environment)
-            base.opacity *= alpha / alphas[0]
+            // In a mask primary is solid, and the levels under it keep their own opacity (measured).
+            base.opacity *= style.base is _MaskInk ? (level == 0 ? 1 : alpha) : alpha / alphas[0]
             return .color(base)
         }
         #if os(iOS)
