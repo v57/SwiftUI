@@ -583,6 +583,18 @@ public struct Text: Equatable {
         return resolveStyle(in: environment, modifiers: modifiers)
     }
 
+    /// The colour the text's own modifiers give it, if any.
+    func ownColor(in environment: EnvironmentValues) -> Color.Resolved? {
+        for modifier in modifiers.reversed() {
+            switch modifier {
+            case .color(let color?): return color.resolve(in: environment)
+            case .style(let style): return style._resolveColor(in: environment)
+            default: continue
+            }
+        }
+        return nil
+    }
+
     private func resolveStyle(in environment: EnvironmentValues, modifiers: [Modifier]) -> ResolvedText {
         // The font first: a weight holds whichever side of `.font()` it is on.
         var font = environment._fontOverrides.font(environment.font)

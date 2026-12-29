@@ -11,6 +11,7 @@ public final class UIKitBackend: RenderBackend {
     public let rootView: UIView
     public var rootHandle: AnyObject { rootView }
     public var tracksSafeArea: Bool { true }
+    public internal(set) var navigationBar: AnyObject?
 
     public init(rootView: UIView) {
         Self.install
@@ -77,7 +78,7 @@ public final class UIKitBackend: RenderBackend {
             if effect.mask !== source { effect.mask = source }
             (source as? NodeView)?.remainderAround = effect.pixelRemainder
         }
-        let current = nodeViews(in: container)
+        let current = container.subviews
         if current.count == views.count, zip(current, views).allSatisfy({ $0 === $1 }) { return }
         let kept = Set(views.map(ObjectIdentifier.init))
         for child in current where !kept.contains(ObjectIdentifier(child)) { child.removeFromSuperview() }
@@ -88,15 +89,10 @@ public final class UIKitBackend: RenderBackend {
         }
     }
 
-    /// The root also holds the navigation bar, always last.
-    private func nodeViews(in container: UIView) -> [UIView] {
-        container === rootView ? container.subviews.filter { !($0 is NavigationBarView) } : container.subviews
-    }
-
     public func replaceChildren(of view: AnyObject, node: RenderNode, range: Range<Int>, with children: [AnyObject], all: [AnyObject]) {
         if case .effect(.mask) = node.content { return setChildren(of: view, node: node, to: all) }
         let container = (view as? NodeView)?.childContainer ?? view as! UIView
-        let current = nodeViews(in: container)
+        let current = container.subviews
         // Only when the view still holds the list the renderer last gave it.
         guard current.count - range.count + children.count == all.count, range.upperBound <= current.count else {
             return setChildren(of: view, node: node, to: all)

@@ -771,6 +771,8 @@ struct _TextInput: View {
     let text: Binding<String>
     let prompt: String
     let kind: Kind
+    /// The prompt, for a colour of its own
+    var promptText: Text? = nil
     var selection: Binding<TextSelection?>? = nil
     /// A `TextEditor` of an attributed string (`text` is its characters).
     var styledText: Binding<AttributedString>? = nil
@@ -839,6 +841,7 @@ struct _TextInput: View {
                 writingTools: env.writingToolsBehavior, showsFormattingControls: env.textInputFormattingControlVisibility == .visible,
                 alignment: env.multilineTextAlignment
             )
+            resolved.placeholderColor = field.promptText?.ownColor(in: env)
             #if !canImport(ObjectiveC)
             resolved.keyboardType = env.keyboardType.rawValue
             switch env.textInputAutocapitalization?.kind {
@@ -1029,7 +1032,7 @@ public struct TextField<Label: View>: View {
     /// The field with `textInputSuggestions` (tracking its own focus unless `focused` is set).
     private func input(_ prompt: String) -> some View {
         let editing = $isEditing
-        return _TextInput(text: text, prompt: prompt, kind: axis == .vertical ? .verticalField : .field)
+        return _TextInput(text: text, prompt: prompt, kind: axis == .vertical ? .verticalField : .field, promptText: promptText)
             .modifier(_OptionalFocus(binding: suggestions != nil && externalFocus == nil ? editing : nil))
             .modifier(_SuggestionsPopover(suggestions: suggestions, isEditing: isEditing || (externalFocus?.isFocused() ?? false), text: text) { editing.wrappedValue = false })
     }
@@ -1047,7 +1050,7 @@ public struct TextField<Label: View>: View {
         } else if suggestions != nil {
             input(prompt)
         } else {
-            _TextInput(text: text, prompt: prompt, kind: axis == .vertical ? .verticalField : .field)
+            _TextInput(text: text, prompt: prompt, kind: axis == .vertical ? .verticalField : .field, promptText: promptText)
         }
     }
 }
@@ -1146,12 +1149,12 @@ public struct SecureField<Label: View>: View {
             _FormLabeledRow {
                 if let labelView { labelView } else if let title { title }
             } control: {
-                _TextInput(text: text, prompt: promptText?.plainString ?? "", kind: .secure)
+                _TextInput(text: text, prompt: promptText?.plainString ?? "", kind: .secure, promptText: promptText)
                     .textFieldStyle(.plain)
                     .multilineTextAlignment(.trailing)
             }
         } else {
-            _TextInput(text: text, prompt: prompt, kind: .secure)
+            _TextInput(text: text, prompt: prompt, kind: .secure, promptText: promptText)
         }
     }
 }

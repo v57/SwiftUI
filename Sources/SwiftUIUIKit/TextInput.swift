@@ -91,7 +91,7 @@ final class TextFieldNodeView: ControlNodeView, UITextFieldDelegate, UITextViewD
             field.text = model.text
             if let selection, field.isFirstResponder { field.selectedTextRange = selection }
         }
-        field.attributedPlaceholder = model.placeholder.isEmpty ? nil : NSAttributedString(string: model.placeholder, attributes: [.foregroundColor: UIColor.placeholderText, .font: font])
+        field.attributedPlaceholder = model.placeholder.isEmpty ? nil : NSAttributedString(string: model.placeholder, attributes: [.foregroundColor: model.placeholderColor.map(UIColor.init) ?? .placeholderText, .font: font])
         field.isEnabled = model.isEnabled
         if field.isSecureTextEntry != model.isSecure { field.isSecureTextEntry = model.isSecure }
         field.textAlignment = UIKitText.alignment(model.alignment)
@@ -263,6 +263,7 @@ final class TextFieldNodeView: ControlNodeView, UITextFieldDelegate, UITextViewD
             placeholderLabel = label
         }
         label.text = model.placeholder
+        label.textColor = model.placeholderColor.map(UIColor.init) ?? .placeholderText
         label.font = UIKitText.font(model.font)
         label.textAlignment = UIKitText.alignment(model.alignment)
         label.isHidden = !editor.text.isEmpty

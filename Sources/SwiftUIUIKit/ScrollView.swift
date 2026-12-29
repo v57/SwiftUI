@@ -44,6 +44,7 @@ final class ScrollNodeView: NodeView, UIScrollViewDelegate {
     private final class ContentView: NodeView {}
 
     override var childContainer: UIView { content }
+    override var isAccessibilityContainer: Bool { true }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -129,7 +130,11 @@ final class ScrollNodeView: NodeView, UIScrollViewDelegate {
         guard offset != reportedOffset else { return }
         reportedOffset = offset
         node?.actions.scrolled?(offset)
+        firstAncestor(GraphHostingView.self)?.toolbar.scrolled(self)
     }
+
+    var scrolledOffset: CGPoint { scrollView.contentOffset }
+    var scrollsVertically: Bool { model?.axes.contains(.vertical) == true }
 
     /// Scrolls just enough to show a part of the view (its coordinates).
     func reveal(_ rect: CGRect) {

@@ -22,7 +22,7 @@ open class GraphHostingView: UIView {
     /// Holds the root's views, which may go out of it on every side.
     private final class RootView: NodeView {
         override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-            for child in subviews.reversed() where !(child is NavigationBarView) {
+            for child in subviews.reversed() {
                 if let hit = child.hitTest(child.convert(point, from: self), with: event) { return hit }
             }
             return nil
@@ -33,6 +33,8 @@ open class GraphHostingView: UIView {
         backend = UIKitBackend(rootView: root)
         super.init(frame: .zero)
         addSubview(root)
+        let bar = NavigationBarView()
+        backend.navigationBar = bar
         graph = makeGraph(backend)
         graph.setEnvironment {
             $0._controlDesign = .modern
@@ -42,11 +44,7 @@ open class GraphHostingView: UIView {
         graph.onNeedsUpdate = { [weak self] in self?.scheduleUpdate() }
         graph.onNeedsAnimationFrame = { [weak self] in self?.startDisplayLink() }
         graph.hoverTracker.requestWakeUp = { [weak self] delay in self?.scheduleHoverWakeUp(after: delay) }
-        toolbar = NavigationBarController(host: self)
-        // Between the root's views, the first of its children, and the presentations after them
-        root.addSubview(toolbar.view)
-        root.subviews.first?.layer.zPosition = -2
-        toolbar.view.layer.zPosition = -1
+        toolbar = NavigationBarController(host: self, view: bar)
         graph.onToolbarChange = { [weak self] in self?.toolbar.show($0) }
         graph.onNavigationTitleChange = { [weak self] in self?.toolbar.title = $0 }
         graph.onNavigationSubtitleChange = { [weak self] in self?.toolbar.subtitle = $0 }
@@ -122,6 +120,21 @@ open class GraphHostingView: UIView {
     }
 
     // MARK: Layout
+
+    /// The scroll view a navigation bar lies over: the frontmost that reaches the top.
+    func scrollViewUnderBar() -> ScrollNodeView? {
+        func search(_ view: UIView) -> ScrollNodeView? {
+            for child in view.subviews.reversed() where !child.isHidden && child.alpha > 0.01 {
+                if let scroll = child as? ScrollNodeView, scroll.scrollsVertically {
+                    let frame = scroll.convert(scroll.bounds, to: root)
+                    if frame.minY <= 1, frame.width > root.bounds.width / 2 { return scroll }
+                }
+                if let found = search(child) { return found }
+            }
+            return nil
+        }
+        return search(root)
+    }
 
     private var hasLaidOut = false
     /// The keyboard's frame on the screen
@@ -251,9 +264,6 @@ open class GraphHostingView: UIView {
         if let pinchTarget, pinchTarget.hasOneFinger, event?.type == .touches, pinchTarget.bounds.contains(pinchTarget.convert(point, from: self)) { return pinchTarget }
         let inRoot = root.convert(point, from: self)
         let hit = root.hitTest(inRoot, with: event)
-        // The bar is over the root's views and under what is presented.
-        if hit == nil || root.subviews.first.map({ hit!.isDescendant(of: $0) }) == true,
-           let onBar = toolbar.view.hitTest(toolbar.view.convert(inRoot, from: root), with: event) { return onBar }
         if let hit { return hit }
         guard bounds.contains(point) else { return nil }
         // A clear host in a window over others (a menu's) lets the touches it has nothing for through, as Apple's does.

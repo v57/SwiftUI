@@ -117,6 +117,8 @@ enum UIKitText {
             case .tail: paragraph.lineBreakMode = .byTruncatingTail
             }
         }
+        // No word alone on the last line, as in SwiftUI on iOS
+        paragraph.lineBreakStrategy = .standard
         paragraph.lineSpacing = text.lineSpacing
         paragraph.allowsDefaultTighteningForTruncation = text.allowsTightening
         paragraph.alignment = alignment(text.alignment)

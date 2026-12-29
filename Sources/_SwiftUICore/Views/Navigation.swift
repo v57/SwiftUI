@@ -36,7 +36,9 @@ extension View {
     @_disfavoredOverload public func navigationSubtitle<S: StringProtocol>(_ subtitle: S) -> some View { preference(key: NavigationSubtitleKey.self, value: String(subtitle)) }
     public func navigationSubtitle(_ subtitle: Text) -> some View { preference(key: NavigationSubtitleKey.self, value: subtitle.plainString) }
     public func navigationSubtitle(_ subtitleKey: LocalizedStringKey) -> some View { preference(key: NavigationSubtitleKey.self, value: subtitleKey.key) }
-    public func navigationBarTitleDisplayMode(_ mode: NavigationBarItem.TitleDisplayMode) -> some View { self }
+    public func navigationBarTitleDisplayMode(_ mode: NavigationBarItem.TitleDisplayMode) -> some View {
+        toolbarTitleDisplayMode(mode == .inline ? .inline : mode == .large ? .large : .automatic)
+    }
     public func navigationBarBackButtonHidden(_ hidden: Bool = true) -> some View { self }
 
     public func navigationSplitViewColumnWidth(_ width: CGFloat) -> some View {
@@ -163,6 +165,10 @@ public struct NavigationStack<Root: View>: View {
             let back = ToolbarButton(systemImage: "chevron.backward", help: "Back", action: { path.wrappedValue.removeLast() })
             items.insert(ToolbarEntry(id: "navigation.back", placement: .navigation, content: AnyView(EmptyView()), environment: EnvironmentValues(), button: back), at: 0)
         }
+        #if os(iOS)
+        .modifier(_NavigationBarSpace())
+        .transformPreference(NavigationChromeKey.self) { $0.hasNavigation = true }
+        #endif
         .environment(\.navigationContext, context)
     }
 
@@ -171,8 +177,7 @@ public struct NavigationStack<Root: View>: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .opacity(index == depth ? 1 : 0)
             .allowsHitTesting(index == depth)
-            .transformPreference(NavigationTitleKey.self) { if index != depth { $0 = nil } }
-            .transformPreference(ToolbarItemsKey.self) { if index != depth { $0 = [] } }
+            .modifier(_NavigationLevel(isTop: index == depth))
             .transition(.opacity)
     }
 }
@@ -388,6 +393,10 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>: V
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(.default, value: shown)
+        #if os(iOS)
+        .modifier(_NavigationBarSpace())
+        .transformPreference(NavigationChromeKey.self) { $0.hasNavigation = true }
+        #endif
     }
 
     private func compactLevel<Column: View>(_ column: Column, isTop: Bool) -> some View {
@@ -396,8 +405,7 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>: V
             .background(.background)
             .allowsHitTesting(isTop)
             .accessibilityHidden(!isTop)
-            .transformPreference(NavigationTitleKey.self) { if !isTop { $0 = nil } }
-            .transformPreference(ToolbarItemsKey.self) { if !isTop { $0 = [] } }
+            .modifier(_NavigationLevel(isTop: isTop))
             .transition(.move(edge: .trailing))
     }
 
@@ -434,8 +442,12 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>: V
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .transformPreference(NavigationTitleKey.self) { if content != nil { $0 = nil } }
         }
+        #if os(iOS)
+        .modifier(_NavigationBarSpace())
+        #endif
         .transformPreference(NavigationChromeKey.self) { chrome in
             chrome.hasSidebar = true
+            chrome.hasNavigation = true
             chrome.wantsToolbar = true
             chrome.sidebarWidth = showsSidebar ? sidebarWidth : 0
             chrome.isSidebarVisible = showsSidebar
@@ -445,6 +457,21 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>: V
                 }
             }
         }
+    }
+}
+
+/// A screen of a stack: only the one on top has its title and items in the bar.
+struct _NavigationLevel: ViewModifier {
+    let isTop: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .transformPreference(NavigationTitleKey.self) { if !isTop { $0 = nil } }
+            .transformPreference(ToolbarItemsKey.self) { if !isTop { $0 = [] } }
+            #if os(iOS)
+            .transformPreference(NavigationChromeKey.self) { if !isTop { $0.titleDisplayMode = nil } }
+            .transformPreference(WindowConfigurationKey.self) { if !isTop { $0.isToolbarHidden = nil } }
+            #endif
     }
 }
 

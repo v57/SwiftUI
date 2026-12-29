@@ -124,19 +124,12 @@ public final class ViewGraph: AttributeGraphDelegate {
         }
         presentations = PresentationRegistry(subgraph: rootSubgraph)
         var contentInputs = inputs
-        if backend.tracksSafeArea, let safeArea = inputs.safeArea {
-            // The app's own bar lies over the root only: presentations cover it. The root's views get a node of their
-            // own, for the bar to go between them and the presentations.
+        if backend.navigationBar != nil {
+            // The bar and the room it takes are the outermost navigation container's: what an app lays around one has
+            // the whole window, and covers the bar.
             let bar = Attribute<CGFloat>(rootSubgraph, value: 0, isEqual: { $0 == $1 })
             barHeight = bar
-            contentInputs.render = inputs.makePlatformNode(content: inputs.constant(.effect(.group)))
-            contentInputs.safeArea = Attribute<SafeArea>(rootSubgraph, isEqual: { $0 == $1 }) {
-                var area = safeArea.value
-                area.rect.origin.y += bar.value
-                area.rect.size.height = max(0, area.rect.height - bar.value)
-                area.insets.container.top += bar.value
-                return area
-            }
+            contentInputs.navigationBar = bar
         }
         rootOutputs = AnyAttribute.withoutDependencies { Root._makeView(view: _GraphValue(root), inputs: contentInputs.requesting(NavigationTitleKey.self).requesting(NavigationSubtitleKey.self).requesting(ToolbarItemsKey.self).requesting(NavigationChromeKey.self).requesting(WindowConfigurationKey.self)) }
         let titleAttribute = rootOutputs.preferences.attribute(for: NavigationTitleKey.self, in: rootSubgraph)
@@ -189,16 +182,13 @@ public final class ViewGraph: AttributeGraphDelegate {
             let size = proposed.replacingUnspecifiedDimensions(by: rootLayoutForLayer.value.sizeThatFits(proposed))
             return ViewGeometry(origin: .zero, size: size, proposal: ProposedViewSize(size))
         }
-        let barHeight = self.barHeight
         geometry.setRule {
-            var proposed = proposal.value
-            let bar = barHeight?.value ?? 0
-            if bar > 0 { proposed.height = proposed.height.map { max(0, $0 - bar) } }
+            let proposed = proposal.value
             let size = layout.value.sizeThatFits(proposed)
             // Like NSHostingView, the root is centered in the space it was offered.
             let container = proposed.replacingUnspecifiedDimensions(by: size)
             return ViewGeometry(
-                origin: CGPoint(x: ((container.width - size.width) / 2).rounded(), y: bar + ((container.height - size.height) / 2).rounded()),
+                origin: CGPoint(x: ((container.width - size.width) / 2).rounded(), y: ((container.height - size.height) / 2).rounded()),
                 size: size,
                 proposal: proposed
             )

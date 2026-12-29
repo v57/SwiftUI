@@ -2,9 +2,11 @@
 import UIKit
 import _SwiftUICore
 
-/// Holds the bar and the search field under it, between the root's views and its presentations.
+/// Holds the bar, the large title and the search field under it, in the outermost navigation container's node.
 final class NavigationBarView: UIView {
-    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { subviews.contains { $0.frame.contains(point) } }
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        subviews.contains { $0.isUserInteractionEnabled && $0.frame.contains(point) }
+    }
 }
 
 /// The native navigation bar over a root with navigation: its title, back button and toolbar items. Apps that draw
@@ -13,20 +15,22 @@ final class NavigationBarView: UIView {
 final class NavigationBarController: NSObject, UINavigationBarDelegate {
     private unowned let host: GraphHostingView
     private var toolbar = WindowToolbar()
-    /// In the host's root view, whose origin is the safe area's
-    let view = NavigationBarView()
+    let view: NavigationBarView
     private var bar: UINavigationBar?
     private let item = UINavigationItem()
     private var searchHost: GraphHostingView?
     private var hosted: [String: GraphHostingView] = [:]
     private var backRecognizer: UIScreenEdgePanGestureRecognizer?
 
-    var title: String? { didSet { if title != oldValue { item.title = title } } }
+    var title: String? { didSet { if title != oldValue { rebuild() } } }
     var subtitle: String? { didSet { if subtitle != oldValue { refreshSubtitle() } } }
     var isHidden = false { didSet { if isHidden != oldValue { rebuild() } } }
     var isBackgroundHidden = false { didSet { if isBackgroundHidden != oldValue { applyBackground() } } }
 
-    init(host: GraphHostingView) { self.host = host }
+    init(host: GraphHostingView, view: NavigationBarView) {
+        self.host = host
+        self.view = view
+    }
 
     private static let backID = "navigation.back"
     private static let leading: Set<ToolbarItemPlacement> = [.navigation, .cancellationAction, .topBarLeading]
@@ -36,7 +40,72 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate {
         rebuild()
     }
 
-    private var isShown: Bool { !isHidden && !toolbar.isEmpty }
+    private var shownTitle: String? { toolbar.chrome.removesTitle || title?.isEmpty == true ? nil : title }
+    private var isShown: Bool { !isHidden && toolbar.chrome.hasNavigation && (!toolbar.isEmpty || shownTitle != nil) }
+
+    // MARK: The large title
+
+    /// It lies under the bar, over the content, and scrolls away with it; then the bar shows the title itself.
+    private var largeTitle: UILabel?
+    private var largeTitleClip: UIView?
+    private weak var scroller: ScrollNodeView?
+    private static let barHeight: CGFloat = 54, largeTitleHeight: CGFloat = 52
+
+    private var wantsLargeTitle: Bool {
+        guard toolbar.chrome.hasNavigation, shownTitle != nil, !toolbar.items.contains(where: { $0.placement == .principal }) else { return false }
+        return ![.inline, .inlineLarge].contains(toolbar.chrome.titleDisplayMode ?? .automatic)
+    }
+
+    private func showLargeTitle() {
+        guard isShown, wantsLargeTitle else {
+            if largeTitle != nil { host.setNeedsLayout() }
+            largeTitleClip?.removeFromSuperview()
+            (largeTitle, largeTitleClip) = (nil, nil)
+            return
+        }
+        if largeTitle == nil {
+            let clip = UIView(), label = UILabel()
+            clip.clipsToBounds = true
+            clip.isUserInteractionEnabled = false
+            label.font = UIFontMetrics(forTextStyle: .largeTitle).scaledFont(for: .systemFont(ofSize: 34, weight: .bold), maximumPointSize: 53)
+            label.accessibilityTraits = .header
+            clip.addSubview(label)
+            view.insertSubview(clip, at: 0)
+            (largeTitle, largeTitleClip) = (label, clip)
+            host.setNeedsLayout()
+        }
+        largeTitle?.text = shownTitle
+        // The screen under the title may be another one.
+        scroller = nil
+        DispatchQueue.main.async { [weak self] in self?.placeLargeTitle() }
+        placeLargeTitle()
+    }
+
+    /// A scroll view moved: the title goes along with the one under it.
+    func scrolled(_ view: ScrollNodeView) {
+        guard largeTitle != nil else { return }
+        if scroller == nil { placeLargeTitle() } else if scroller === view { placeLargeTitle() }
+    }
+
+    private func placeLargeTitle() {
+        guard let largeTitle, let clip = largeTitleClip else { return }
+        if scroller?.window == nil { scroller = host.scrollViewUnderBar() }
+        let offset = scroller?.scrolledOffset.y ?? 0
+        let side = max(16, host.layoutMargins.left - host.safeAreaInsets.left)
+        let size = largeTitle.sizeThatFits(CGSize(width: view.bounds.width - 2 * side, height: .greatestFiniteMagnitude))
+        largeTitle.frame = CGRect(x: side, y: (Self.largeTitleHeight - size.height) / 2 - 2 - offset, width: min(size.width, view.bounds.width - 2 * side), height: size.height)
+        // Pulled down it stays whole; scrolled up it goes under the bar.
+        clip.frame = CGRect(x: 0, y: Self.barHeight, width: view.bounds.width, height: Self.largeTitleHeight - min(0, offset))
+        let isGone = offset > Self.largeTitleHeight * 0.7
+        let inBar = isGone ? shownTitle : nil
+        guard item.title != inBar else { return }
+        if let bar, bar.window != nil {
+            let fade = CATransition()
+            fade.duration = 0.2
+            bar.layer.add(fade, forKey: "title")
+        }
+        item.title = inBar
+    }
 
     private func rebuild() {
         updateBackSwipe()
@@ -46,6 +115,7 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate {
                 searchHost?.removeFromSuperview()
                 self.bar = nil
                 searchHost = nil
+                showLargeTitle()
                 hosted = [:]
                 host.setNeedsLayout()
             }
@@ -73,7 +143,10 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate {
         // UIKit lists them from the right.
         item.rightBarButtonItems = entries.filter { !Self.leading.contains($0.placement) && $0.placement != .principal }.map(barItem).reversed()
         item.titleView = entries.first { $0.placement == .principal }.map { contentView($0) }
-        item.title = toolbar.chrome.removesTitle ? nil : title
+        if wantsLargeTitle { showLargeTitle() } else {
+            showLargeTitle()
+            item.title = shownTitle
+        }
         refreshSubtitle()
         showSearch(toolbar.items.first { $0.search != nil })
     }
@@ -142,15 +215,18 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate {
     /// Lays the bar out at the top of the safe area; returns its height.
     func layout(width: CGFloat) -> CGFloat {
         guard let bar else { return 0 }
+        // Measured: the bar's items take 44 points of its 54.
         let height = max(44, bar.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
         bar.frame = CGRect(x: 0, y: 0, width: width, height: height)
-        var bottom = height
+        var bottom = max(Self.barHeight, height)
+        if largeTitle != nil { bottom += Self.largeTitleHeight }
         if let searchHost {
             let fits = max(36, searchHost.sizeThatFits(ProposedViewSize(width: width, height: nil)).height)
             searchHost.frame = CGRect(x: 0, y: bottom, width: width, height: fits + 8)
             bottom = searchHost.frame.maxY
         }
-        view.frame = CGRect(x: 0, y: 0, width: width, height: bottom)
+        view.bounds.size = CGSize(width: width, height: bottom)
+        placeLargeTitle()
         return bottom
     }
 

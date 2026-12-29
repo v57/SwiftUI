@@ -207,6 +207,8 @@ public struct _ViewInputs {
     var safeArea: Attribute<SafeArea>?
     /// The enclosing view whose edges a `safeAreaInset`'s bars lie along
     var safeAreaContainer: Attribute<ViewGeometry>?
+    /// The height of the host's navigation bar, for the outermost navigation container to make room for (iOS).
+    var navigationBar: Attribute<CGFloat>?
 
     var listInputs: _ViewListInputs {
         _ViewListInputs(host: host, subgraph: subgraph, environment: environment, depth: depth, path: path, modifierContent: modifierContent, animationScope: animationScope)

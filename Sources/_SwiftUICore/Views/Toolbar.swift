@@ -92,6 +92,10 @@ public struct NavigationChrome: Equatable {
     public var removesSidebarToggle = false
     /// `toolbar(removing: .title)`: the window shows no title of its own (the content names itself).
     public var removesTitle = false
+    /// A navigation container is present: its title belongs in a navigation bar (iOS).
+    public var hasNavigation = false
+    /// How the visible screen shows its title there (nil: automatic).
+    public var titleDisplayMode: ToolbarTitleDisplayMode?
 
     public init() {}
 
@@ -99,6 +103,7 @@ public struct NavigationChrome: Equatable {
         lhs.hasSidebar == rhs.hasSidebar && lhs.sidebarWidth == rhs.sidebarWidth && lhs.isSidebarVisible == rhs.isSidebarVisible
             && lhs.wantsToolbar == rhs.wantsToolbar && (lhs.toggleSidebar == nil) == (rhs.toggleSidebar == nil)
             && lhs.removesSidebarToggle == rhs.removesSidebarToggle && lhs.removesTitle == rhs.removesTitle
+            && lhs.hasNavigation == rhs.hasNavigation && lhs.titleDisplayMode == rhs.titleDisplayMode
     }
 }
 
@@ -115,6 +120,8 @@ public struct NavigationChromeKey: PreferenceKey {
         value.wantsToolbar = value.wantsToolbar || next.wantsToolbar
         value.removesSidebarToggle = value.removesSidebarToggle || next.removesSidebarToggle
         value.removesTitle = value.removesTitle || next.removesTitle
+        value.hasNavigation = value.hasNavigation || next.hasNavigation
+        value.titleDisplayMode = next.titleDisplayMode ?? value.titleDisplayMode
     }
 }
 
@@ -396,7 +403,13 @@ extension View {
     }
 
     public func toolbarRole(_ role: ToolbarRole) -> some View { self }
+    #if os(iOS)
+    public func toolbarTitleDisplayMode(_ mode: ToolbarTitleDisplayMode) -> some View {
+        transformPreference(NavigationChromeKey.self) { $0.titleDisplayMode = mode }
+    }
+    #else
     public func toolbarTitleDisplayMode(_ mode: ToolbarTitleDisplayMode) -> some View { self }
+    #endif
 }
 
 public enum ToolbarRole: Sendable { case automatic, navigationStack, browser, editor }

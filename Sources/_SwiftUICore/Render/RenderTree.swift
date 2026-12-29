@@ -85,6 +85,8 @@ public struct ResolvedToggle: Equatable, Sendable {
 public struct ResolvedTextField: Equatable, Sendable {
     public var text: String
     public var placeholder: String
+    /// The prompt's own colour (`prompt: Text("…").foregroundStyle(…)`); nil: the platform's.
+    public var placeholderColor: Color.Resolved?
     public var isEnabled: Bool
     public var font: Font.Resolved
     public var isSecure = false
@@ -407,6 +409,8 @@ public struct ControlMetrics: Hashable, Sendable {
 public protocol RenderBackend: PlatformServices {
     /// Whether the host's window goes on past the root's space, under bars (`ViewGraph.setSafeArea`).
     var tracksSafeArea: Bool { get }
+    /// The host's native navigation bar, which goes over what the outermost navigation container holds (iOS).
+    var navigationBar: AnyObject? { get }
     /// The view that hosts the root of the tree.
     var rootHandle: AnyObject { get }
     /// Creates a view for a platform node, configured with its current content, frame and actions.
@@ -452,6 +456,7 @@ public protocol RenderBackend: PlatformServices {
 
 extension RenderBackend {
     public var tracksSafeArea: Bool { false }
+    public var navigationBar: AnyObject? { nil }
     public func replaceChildren(of view: AnyObject, node: RenderNode, range: Range<Int>, with children: [AnyObject], all: [AnyObject]) {
         setChildren(of: view, node: node, to: all)
     }
