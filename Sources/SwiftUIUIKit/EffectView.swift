@@ -65,6 +65,7 @@ final class EffectNodeView: NodeView {
         }
         if case .effect(.mask) = content {} else if mask != nil { mask = nil }
         updateInteractions()
+        if accessibilityProperties == nil { setDefaultAccessibility() }
     }
 
     private func applyClip(_ path: CGPath?) {
@@ -317,8 +318,8 @@ final class EffectNodeView: NodeView {
 
     override func setDefaultAccessibility() {
         let taps = actions?.primary != nil || actions?.pointerTakesTap == true
-        // A tap target around other elements leaves them to be found.
-        isAccessibilityElement = false
+        // A styled button is one element, named by its label. A tap gesture around other elements leaves them to be found.
+        isAccessibilityElement = actions?.primary != nil && actions?.pressed != nil
         accessibilityTraits = taps ? .button : .none
     }
 

@@ -46,6 +46,24 @@ struct PrefixedMenuStyle: MenuStyle {
 @MainActor
 @Suite(.serialized)
 struct StyleTests {
+    @Test func textRendererDrawsTheText() {
+        struct Shifted: TextRenderer {
+            func draw(layout: Text.Layout, in context: inout GraphicsContext) {
+                context.translateBy(x: 12, y: 0)
+                context.opacity = 0.5
+                for line in layout { context.draw(line) }
+            }
+        }
+        let host = TestHost(VStack { Text("moved").textRenderer(Shifted()) }, size: CGSize(width: 200, height: 100))
+        let plain = TestHost(VStack { Text("moved") }, size: CGSize(width: 200, height: 100))
+        guard let drawn = host.allViews.first(where: { if case .drawing = $0.content { true } else { false } }), case .drawing(let commands) = drawn.content,
+              case .text(let text, let point, let anchor)? = commands.first
+        else { Issue.record("nothing drawn"); return }
+        #expect(text.string == "moved" && text.color.opacity < 0.6 && commands.count == 1)
+        #expect(point == CGPoint(x: 12, y: 0) && anchor == .topLeading)
+        #expect(drawn.frame == plain.view(withText: "moved")?.frame)
+    }
+
     /// As in SwiftUI: `fontWeight`, `italic` and the like around a view hold whatever font is set inside.
     @Test func fontModifiersOutliveAnInnerFont() {
         let host = TestHost(VStack {

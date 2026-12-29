@@ -147,6 +147,26 @@ public final class UIKitBackend: RenderBackend {
         return size
     }
 
+    public func textLines(_ text: ResolvedText, width: CGFloat) -> [TextLine] {
+        let string = UIKitText.attributedString(text)
+        let storage = NSTextStorage(attributedString: string)
+        let layout = NSLayoutManager(), container = NSTextContainer(size: CGSize(width: width + 0.01, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        container.maximumNumberOfLines = text.lineLimit ?? 0
+        layout.addTextContainer(container)
+        storage.addLayoutManager(layout)
+        var lines: [TextLine] = []
+        layout.enumerateLineFragments(forGlyphRange: layout.glyphRange(for: container)) { rect, used, _, glyphs, _ in
+            let range = layout.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+            guard let characters = Range(range) else { return }
+            let baseline = rect.minY + layout.location(forGlyphAt: glyphs.location).y
+            // A line's text ends before its break, which would draw as a line of its own.
+            let trailing = (string.string as NSString).substring(with: range).reversed().prefix { $0.isNewline }.reduce(0) { $0 + $1.utf16.count }
+            lines.append(TextLine(range: characters.lowerBound..<(characters.upperBound - trailing), frame: used, baseline: baseline))
+        }
+        return withExtendedLifetime(storage) { lines }
+    }
+
     public func unroundedTextWidth(_ text: ResolvedText) -> CGFloat {
         let unlimited = CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
         return UIKitText.attributedString(text).boundingRect(with: unlimited, options: [.usesLineFragmentOrigin], context: nil).width

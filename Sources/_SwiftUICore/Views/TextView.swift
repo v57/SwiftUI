@@ -27,11 +27,35 @@ extension Text: View {
         resolved.setLabel("resolved \(inputs.path)")
         var actions = RenderActions()
         actions.openURL = { url in AnyAttribute.withoutDependencies { environment.value.openURL(url) } }
-        inputs.makeLeafPlatformNode(actions: actions) { .text(resolved.value) }
+        let services = inputs.services
+        if AnyAttribute.withoutDependencies({ environment.value.textRenderer != nil }) {
+            let geometry = inputs.geometry
+            // A drawing says nothing: the text stays what the element reads.
+            var inputs = inputs
+            let outer = inputs.accessibility.flatMap { $0.isConsumed ? nil : $0.properties }
+            inputs.accessibility = AccessibilityAttachment(properties: Attribute<AccessibilityProperties>(inputs.subgraph, isEqual: { $0 == $1 }) {
+                var properties = outer?.value ?? AccessibilityProperties()
+                properties.label = properties.label ?? resolved.value.string
+                if properties.traits.isEmpty { properties.addedTraits = .isStaticText }
+                return properties
+            })
+            inputs.makeLeafPlatformNode(actions: actions) {
+                let text = resolved.value
+                guard let renderer = environment.value.textRenderer else { return .text(text) }
+                let lines = services.textLines(text, width: geometry.value.size.width).map {
+                    Text.Layout.Line(text: text.part($0.range), frame: $0.frame, baseline: $0.baseline)
+                }
+                let recorder = DrawingRecorder()
+                var context = GraphicsContext(recorder: recorder, environment: environment.value)
+                renderer.draw(layout: Text.Layout(lines: lines), in: &context)
+                return .drawing(recorder.commands)
+            }
+        } else {
+            inputs.makeLeafPlatformNode(actions: actions) { .text(resolved.value) }
+        }
 
         // A new computer is created when the resolved text changes, but `isEquivalent` compares only
         // the layout-relevant part: a color change never invalidates the parent's layout.
-        let services = inputs.services
         let tracer = inputs.tracer
         let path = inputs.path
         let layout = inputs.makeLayoutAttribute {

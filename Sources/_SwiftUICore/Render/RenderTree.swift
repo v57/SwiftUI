@@ -335,10 +335,16 @@ public protocol PlatformServices: AnyObject {
     func textSpacing(_ font: Font.Resolved) -> TextSpacing?
     /// Exact (not pixel-rounded) width of a single line of text, e.g. a text field's prompt.
     func unroundedTextWidth(_ text: ResolvedText) -> CGFloat
+    /// The text broken into lines at a width, for text renderers. Backends that don't say give one line.
+    func textLines(_ text: ResolvedText, width: CGFloat) -> [TextLine]
 }
 
 extension PlatformServices {
     public func textSpacing(_ font: Font.Resolved) -> TextSpacing? { nil }
+    public func textLines(_ text: ResolvedText, width: CGFloat) -> [TextLine] {
+        let size = measureText(text, proposal: ProposedViewSize(width: width, height: nil))
+        return [TextLine(range: 0..<text.string.utf16.count, frame: CGRect(origin: .zero, size: size), baseline: firstBaseline(of: text))]
+    }
     public func unroundedTextWidth(_ text: ResolvedText) -> CGFloat { measureText(text, proposal: .unspecified).width }
 }
 

@@ -33,6 +33,7 @@ extension UIImage.Orientation {
 }
 
 extension Color {
+    @_disfavoredOverload
     public init(_ color: UIColor) { self.init(uiColor: color) }
 
     /// A color from a UIKit color; dynamic ones keep their light and dark values.

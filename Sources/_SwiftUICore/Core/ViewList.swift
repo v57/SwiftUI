@@ -396,7 +396,7 @@ final class ViewListContainer {
         var newIndex: [ViewListID: Int] = [:]
         for (id, element) in flat {
             guard seen.insert(id).inserted else {
-                // Duplicate identities: SwiftUI logs and keeps the first; do the same.
+                // One identity twice in a list (`ForEach` tells its own repeats apart): the first is kept.
                 continue
             }
             newIndex[id] = result.count

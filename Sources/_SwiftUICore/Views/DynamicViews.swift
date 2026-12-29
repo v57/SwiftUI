@@ -320,6 +320,8 @@ extension ForEach: View where Content: View {
                 let id = forEach.identify(forEach.data[position])
                 guard index[id] == nil else {
                     runtimeWarning("ForEach: the ID \(id) occurs multiple times within the collection, this will give undefined results!")
+                    // As SwiftUI: the element is there again, showing what the first with its id does.
+                    ids.append(id)
                     continue
                 }
                 index[id] = position
@@ -339,7 +341,7 @@ extension ForEach: View where Content: View {
                     if state.isSingle == nil { state.isSingle = list.staticSingleElement != nil }
                     state.elements[id] = ForEachElement(id: id, source: source, state: state, subgraph: subgraph, list: list)
                 }
-                if state.elements.count != ids.count {
+                if state.elements.count != index.count {
                     let live = Set(ids)
                     for (id, element) in state.elements where !live.contains(id) {
                         element.subgraph?.destroy()
@@ -348,7 +350,7 @@ extension ForEach: View where Content: View {
                     }
                 }
             }
-            return ViewList(nodes: state.nodes(ids))
+            return ViewList(nodes: state.nodes(ids, repeats: ids.count != index.count))
         }
         attribute.setLabel("ForEach \(inputs.path)")
         return _ViewListOutputs(list: ViewList(nodes: [.dynamic(nil, attribute)]))
@@ -380,7 +382,18 @@ private final class ForEachState<Data: RandomAccessCollection, ID: Hashable> {
     private var nodes: [ViewList.Node] = []
 
     /// The elements in order; what a list that only grew already had is kept.
-    func nodes(_ ids: [ID]) -> [ViewList.Node] {
+    func nodes(_ ids: [ID], repeats: Bool) -> [ViewList.Node] {
+        if repeats {
+            nodeIDs = []
+            nodes = []
+            var times: [ID: Int] = [:]
+            return ids.map { id in
+                let time = times[id, default: 0]
+                times[id] = time + 1
+                let list = elements[id]!.list
+                return .nested(.explicit(AnyHashable(id)), time == 0 ? list : ViewList(nodes: [.nested(.branch(-time), list)]))
+            }
+        }
         let kept = ids.starts(with: nodeIDs) ? nodeIDs.count : 0
         if kept == 0 { nodes.removeAll(keepingCapacity: true) }
         nodes.reserveCapacity(ids.count)
