@@ -244,7 +244,7 @@ class NodeView: UIView {
         func visit(_ view: UIView) {
             for child in view.subviews where found.count < 2 && !child.isHidden && !child.accessibilityElementsHidden {
                 if let node = child as? NodeView, node.isAccessibilityElement || node.canActivate {
-                    if node.canActivate { found.append(node) }
+                    if node.canActivate || !node.accessibilityTraits.isDisjoint(with: [.button, .link, .toggleButton]) { found.append(node) }
                 } else {
                     visit(child)
                 }
@@ -293,7 +293,7 @@ class NodeView: UIView {
     func activate() -> Bool { false }
 
     override func accessibilityActivate() -> Bool {
-        performAccessibilityAction(.standard(.default)) || activate() || innerControl?.activate() == true
+        performAccessibilityAction(.standard(.default)) || activate() || innerControl?.accessibilityActivate() == true
     }
     override func accessibilityIncrement() { _ = performAccessibilityAction(.adjust(.increment)) }
     override func accessibilityDecrement() { _ = performAccessibilityAction(.adjust(.decrement)) }
