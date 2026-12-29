@@ -29,17 +29,59 @@ class NodeView: UIView {
         apply(content, backend: backend)
     }
 
-    /// The frame in the parent's space, whatever the transform.
-    var nodeFrame: CGRect {
-        get { CGRect(origin: center, size: bounds.size) }
-        set {
-            if center != newValue.origin { center = newValue.origin }
-            guard bounds.size != newValue.size else { return }
-            bounds.size = newValue.size
-            layoutContents()
-            // Anchored transforms depend on the size.
-            if effectGeometry != .identity || !presentation.isIdentity { updateTransform() }
+    /// The frame in the parent's space, whatever the transform. The view itself lies on whole pixels.
+    var nodeFrame: CGRect = .zero { didSet { if nodeFrame != oldValue { place() } } }
+
+    /// How far the view's exact place on the screen is from the pixel it was put on: its children count it in, so each
+    /// edge is rounded where it is on the screen, as SwiftUI does (two fills that share an edge share its pixel too,
+    /// however deep each is).
+    private(set) var pixelRemainder = CGPoint.zero
+
+    /// Whether the size is rounded with the edges (a text's isn't: it would wrap).
+    var roundsSize: Bool { true }
+
+    private func place() {
+        let scale = UIKitText.pixelScale
+        func round(_ value: CGFloat) -> CGFloat { (value * scale).rounded() / scale }
+        let around = (superview as? NodeView)?.pixelRemainder ?? remainderAround
+        let exact = nodeFrame.offsetBy(dx: around.x, dy: around.y)
+        var origin = exact.origin, size = exact.size, remainder = CGPoint.zero
+        var offset = CGSize.zero, isMoved = true
+        switch effectGeometry {
+        case .identity: break
+        case let .anchored(moved, scale, rotation, _) where scale == CGSize(width: 1, height: 1) && rotation == 0: offset = moved
+        case .anchored, .projection: isMoved = false
         }
+        if isMoved {
+            origin = CGPoint(x: round(exact.minX), y: round(exact.minY))
+            let shown = CGPoint(x: exact.minX + offset.width, y: exact.minY + offset.height)
+            let pixel = CGPoint(x: round(shown.x), y: round(shown.y))
+            remainder = CGPoint(x: shown.x - pixel.x, y: shown.y - pixel.y)
+            roundedOffset = offset == .zero ? nil : CGSize(width: pixel.x - origin.x, height: pixel.y - origin.y)
+            if roundsSize, size.width.isFinite, size.height.isFinite {
+                size = CGSize(width: max(0, round(shown.x + size.width) - pixel.x), height: max(0, round(shown.y + size.height) - pixel.y))
+            }
+        } else {
+            roundedOffset = nil
+        }
+        if center != origin { center = origin }
+        if bounds.size != size {
+            bounds.size = size
+            layoutContents()
+        }
+        if effectGeometry != .identity || !presentation.isIdentity { updateTransform() }
+        guard remainder != pixelRemainder else { return }
+        pixelRemainder = remainder
+        placeChildren()
+    }
+
+    /// The remainder around a view outside its parent's hierarchy (a mask).
+    var remainderAround = CGPoint.zero { didSet { if remainderAround != oldValue { place() } } }
+    /// The offset effect's, between pixels
+    private var roundedOffset: CGSize?
+
+    func placeChildren() {
+        for case let child as NodeView in childContainer.subviews where childContainer === self { child.place() }
     }
 
     /// Lays out what the view holds itself for its new size (not the renderer's children).
@@ -49,7 +91,13 @@ class NodeView: UIView {
 
     var baseAlpha: CGFloat = 1 { didSet { if baseAlpha != oldValue { updateAlpha() } } }
     /// The view's own transform effect (`scaleEffect`, `rotationEffect`, `GeometryEffect`, …)
-    var effectGeometry: EffectGeometry = .identity { didSet { if effectGeometry != oldValue { updateTransform() } } }
+    var effectGeometry: EffectGeometry = .identity {
+        didSet {
+            guard effectGeometry != oldValue else { return }
+            place()
+            if effectGeometry == .identity, presentation.isIdentity { updateTransform() }
+        }
+    }
     private var presentation = RenderPresentation.identity
 
     enum EffectGeometry: Equatable {
@@ -79,7 +127,8 @@ class NodeView: UIView {
         var transform = CATransform3DIdentity
         switch effectGeometry {
         case .identity: break
-        case let .anchored(offset, scale, rotation, anchor):
+        case let .anchored(moved, scale, rotation, anchor):
+            let offset = roundedOffset ?? moved
             transform = CATransform3DMakeAffineTransform(Self.anchored(offset: offset, scale: scale, rotationDegrees: rotation, anchor: anchor, size: bounds.size))
         case let .projection(matrix): transform = CATransform3D(matrix)
         }
@@ -153,6 +202,7 @@ class NodeView: UIView {
 
     override func didMoveToSuperview() {
         super.didMoveToSuperview()
+        if let around = (superview as? NodeView)?.pixelRemainder, around != .zero || pixelRemainder != .zero { place() }
         guard Self.usesColorFilters, let superview else { return }
         inheritColorFilter(superview.firstAncestor(NodeView.self)?.childColorFilter)
     }
@@ -252,6 +302,39 @@ class NodeView: UIView {
         }
         visit(self)
         return found.count == 1 ? found[0] : nil
+    }
+
+    /// The one control (a field, a switch, a slider) in a view that is an element only for what modifiers say of it: they
+    /// say it of the control, which VoiceOver works with as itself.
+    private var soleControl: UIView? {
+        var found: UIView?, count = 0
+        func visit(_ view: UIView) {
+            for child in view.subviews where count < 2 && !child.isHidden && !child.accessibilityElementsHidden {
+                if let control = (child as? ControlNodeView)?.control {
+                    found = control
+                    count += 1
+                } else if let node = child as? NodeView, node.isAccessibilityElement {
+                    found = nil
+                    count += 1
+                } else {
+                    visit(child)
+                }
+            }
+        }
+        visit(self)
+        return count == 1 ? found : nil
+    }
+
+    override var isAccessibilityElement: Bool {
+        get {
+            guard super.isAccessibilityElement else { return false }
+            guard let properties = accessibilityProperties, properties.children == nil, !canActivate, let control = soleControl else { return true }
+            if let label = properties.label { control.accessibilityLabel = label }
+            if let hint = properties.hint { control.accessibilityHint = hint }
+            if let identifier = properties.identifier { control.accessibilityIdentifier = identifier }
+            return false
+        }
+        set { super.isAccessibilityElement = newValue }
     }
 
     /// Whether `activate` does something.

@@ -75,6 +75,7 @@ public final class UIKitBackend: RenderBackend {
             let source = views.last { $0 is MaskSourceNodeView }
             views.removeAll { $0 is MaskSourceNodeView }
             if effect.mask !== source { effect.mask = source }
+            (source as? NodeView)?.remainderAround = effect.pixelRemainder
         }
         let current = nodeViews(in: container)
         if current.count == views.count, zip(current, views).allSatisfy({ $0 === $1 }) { return }

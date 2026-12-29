@@ -61,6 +61,8 @@ enum UIKitImages {
 }
 
 final class ImageNodeView: NodeView {
+    /// An image drawn a fraction of a pixel larger would blur.
+    override var roundsSize: Bool { false }
     private let imageView = UIImageView()
     private var resolved: ResolvedImage?
     private var placeholder: CALayer?

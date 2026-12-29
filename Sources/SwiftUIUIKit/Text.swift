@@ -232,6 +232,7 @@ enum UIKitText {
 // MARK: - Text view
 
 final class TextNodeView: NodeView {
+    override var roundsSize: Bool { false }
     private var string = NSAttributedString()
     private var resolved: ResolvedText?
     private var fittedWidth: CGFloat?

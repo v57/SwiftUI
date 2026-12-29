@@ -68,7 +68,20 @@ final class EffectNodeView: NodeView {
         if accessibilityProperties == nil { setDefaultAccessibility() }
     }
 
+    private var clipPath: CGPath?
+
+    override func layoutContents() {
+        super.layoutContents()
+        if clipPath != nil { applyClip(clipPath) }
+    }
+
+    override func placeChildren() {
+        super.placeChildren()
+        (mask as? NodeView)?.remainderAround = pixelRemainder
+    }
+
     private func applyClip(_ path: CGPath?) {
+        clipPath = path
         guard let path else {
             if clipsToBounds { clipsToBounds = false }
             if layer.mask != nil, mask == nil { layer.mask = nil }
@@ -76,12 +89,14 @@ final class EffectNodeView: NodeView {
         }
         // A plain rectangle needs no mask, which would be drawn off screen on every frame.
         var rect = CGRect.zero
-        if path.isRect(&rect), rect.equalTo(bounds) {
+        if path.isRect(&rect), rect.equalTo(bounds) || rect.equalTo(CGRect(origin: .zero, size: nodeFrame.size)) {
             clipsToBounds = true
             layer.mask = nil
         } else {
             clipsToBounds = false
-            clipLayer.path = path
+            // To the pixels the view was put on
+            var fit = CGAffineTransform(scaleX: nodeFrame.width > 0 ? bounds.width / nodeFrame.width : 1, y: nodeFrame.height > 0 ? bounds.height / nodeFrame.height : 1)
+            clipLayer.path = fit.isIdentity ? path : path.copy(using: &fit) ?? path
             if layer.mask !== clipLayer { layer.mask = clipLayer }
         }
     }
