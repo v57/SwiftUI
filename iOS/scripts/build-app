@@ -5,19 +5,21 @@
 # path. Nothing in the project changes: a settings file puts this package's modules ahead of the SDK's and links them as
 # one library. SKIP_LIBRARY=1 takes the library as it was built last. `build-app --library "" <scratch> ""` builds only
 # the library: an app built before loads it at its next launch, as long as no public API changed. V57_LIBRARY=<folder>
-# puts it elsewhere, so a build under way keeps the one it has.
+# puts it elsewhere, so a build under way keeps the one it has. V57_CONFIGURATION=release builds an optimised library (for
+# measuring: a debug one takes about ten times as long for an update); the app stays a debug build.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 project=$1 scheme=$2 scratch=$3 derived=$4
 shift 4
 sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
 target=arm64-apple-ios17.0-simulator
-products="$scratch/out/Products/Debug-iphonesimulator"
+configuration="${V57_CONFIGURATION:-debug}"
+products="$scratch/out/Products/$([ "$configuration" = release ] && echo Release || echo Debug)-iphonesimulator"
 library="${V57_LIBRARY:-$scratch/ios/library}"
 
 if [ -z "${SKIP_LIBRARY:-}" ]; then
   for module in SwiftUI SwiftUICharts; do
-    swift build --package-path "$root" --scratch-path "$scratch" --triple $target --sdk "$sdk" --target $module >&2
+    swift build --package-path "$root" --scratch-path "$scratch" --triple $target --sdk "$sdk" -c "$configuration" --target $module >&2
   done
   mkdir -p "$library"
   modules=(SwiftUI SwiftUIUIKit _SwiftUICore SwiftUIGraph SwiftUISwiftData SwiftUICharts)
@@ -27,7 +29,7 @@ if [ -z "${SKIP_LIBRARY:-}" ]; then
     objects+=("$products/$module.o")
   done
   # Apple's Swift Charts draws on Apple's SwiftUI: `import Charts` finds this one.
-  xcrun --sdk iphonesimulator swiftc -module-name Charts -parse-as-library -emit-module -emit-module-path "$library/Charts.swiftmodule" \
+  xcrun --sdk iphonesimulator swiftc $([ "$configuration" = release ] && echo -O) -module-name Charts -parse-as-library -emit-module -emit-module-path "$library/Charts.swiftmodule" \
     -emit-object -o "$scratch/ios/Charts.o" -target $target -sdk "$sdk" -I "$library" "$root"/Sources/Charts/*.swift >&2
   objects+=("$scratch/ios/Charts.o")
   # Absolute, so apps, their extensions and frameworks all load the one copy without bundling it.

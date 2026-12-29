@@ -234,6 +234,7 @@ struct _PresentationLayer: View {
                         values._isUnderLargeTitle = false
                         values.isSidebarColumn = false
                         values._isContentColumn = false
+                        values._isOnGround = true
                         return values
                     }
                     #else
@@ -346,6 +347,7 @@ struct _PresentationChrome: View {
         case .sheet: _TouchSheet(entry: entry)
         case .fullScreenCover:
             _PresentationContent(entry: entry).frame(maxWidth: .infinity, maxHeight: .infinity)
+            .environment(\._isOnGround, appearance.background != nil)
             .background { Rectangle().fill(appearance.background ?? AnyShapeStyle(BackgroundStyle())).ignoresSafeArea() }
             .transition(.move(edge: .bottom))
         #else

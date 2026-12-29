@@ -278,6 +278,9 @@ struct _InspectorModifier<Inspector: View>: ViewModifier {
                     .onPreferenceChange(InspectorWidthKey.self) { width = $0 }
                     .frame(width: width ?? 270)
                     .frame(maxHeight: .infinity, alignment: .top)
+                    #if os(iOS)
+                    .environment(\._isOnGround, true)
+                    #endif
                     .transition(.move(edge: .trailing))
             }
         }

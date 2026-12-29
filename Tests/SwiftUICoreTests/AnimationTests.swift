@@ -176,19 +176,20 @@ struct AnimationTests {
         withAnimation(.linear(duration: 1)) { _ = items.hidden.insert(7) }
         host.flush()
         host.advance(by: 0.5)
-        guard let text = host.view(withText: "item 7"), let container = text.superview else { Issue.record("no ghost"); return }
+        guard let text = host.view(withText: "item 7"), let whole = text.superview, let container = whole.superview else { Issue.record("no ghost"); return }
         #expect(container.presentation.offset.width < -1)
-        #expect(text.presentation.isIdentity)
+        #expect(text.presentation.isIdentity && whole.presentation.isIdentity)
         host.finishAnimations()
         #expect(!host.texts.contains("item 7"))
 
         withAnimation(.linear(duration: 1)) { _ = items.hidden.remove(7) }
         host.flush()
         let inserted = host.view(withText: "item 7")!
-        #expect(inserted.superview!.presentation.offset.width < -1)
-        #expect(inserted.presentation.isIdentity)
+        let container2 = inserted.superview!.superview!
+        #expect(container2.presentation.offset.width < -1)
+        #expect(inserted.presentation.isIdentity && inserted.superview!.presentation.isIdentity)
         host.finishAnimations()
-        #expect(inserted.superview!.presentation.isIdentity)
+        #expect(container2.presentation.isIdentity)
 
         withAnimation(.linear(duration: 1)) { items.inner = false }
         host.flush()
@@ -210,10 +211,37 @@ struct AnimationTests {
         let host = TestHost(Screen(model: model))
         withAnimation(.linear(duration: 1)) { model.show = true }
         host.flush()
-        let view = host.allViews.first { $0.isFill }!
+        let view = host.allViews.first { $0.isFill }!.superview!
         #expect(view.presentation.offset.width == -100)
         host.advance(by: 0.5)
         #expect(abs(view.presentation.offset.width + 50) < 0.5)
+    }
+
+    /// The view moves as one by its own width, not each view drawn in it by its own.
+    @Test func moveTransitionMovesTheWholeView() {
+        struct Screen: View {
+            let model: AnimModel
+            var body: some View {
+                if model.show {
+                    VStack {
+                        Color.red.frame(width: 100, height: 50)
+                        Text("hello")
+                    }
+                    .transition(.move(edge: .trailing))
+                }
+            }
+        }
+        let model = AnimModel()
+        let host = TestHost(Screen(model: model))
+        withAnimation(.linear(duration: 1)) { model.show = false }
+        host.flush()
+        host.advance(by: 0.5)
+        let text = host.view(withText: "hello")!, fill = host.allViews.first { $0.isFill }!
+        #expect(text.superview === fill.superview)
+        #expect(text.presentation.isIdentity && fill.presentation.isIdentity)
+        #expect(abs(text.superview!.presentation.offset.width - 50) < 0.5)
+        host.finishAnimations()
+        #expect(!host.texts.contains("hello"))
     }
 
     @Test func customTransitionProtocolUsesPhaseEffects() {
@@ -234,11 +262,11 @@ struct AnimationTests {
         let host = TestHost(Screen(model: model))
         withAnimation(.linear(duration: 1)) { model.show = true }
         host.flush()
-        let presentation = host.view(withText: "hello")?.presentation
-        #expect(presentation?.opacity == 0)
-        #expect(presentation?.scale == CGSize(width: 0.5, height: 0.5))
+        let whole = host.view(withText: "hello")?.superview
+        #expect(whole?.presentation.opacity == 0)
+        #expect(whole?.presentation.scale == CGSize(width: 0.5, height: 0.5))
         host.finishAnimations()
-        #expect(host.view(withText: "hello")?.presentation.isIdentity == true)
+        #expect(whole?.presentation.isIdentity == true)
     }
 
     @Test func keyframeTimelineEvaluatesTracks() {

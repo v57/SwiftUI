@@ -41,7 +41,10 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate, Navigati
     func show(_ contents: NavigationBarContents) {
         let old = self.contents
         self.contents = contents
+        let step = contents.toolbar.chrome.depth - old.toolbar.chrome.depth
+        let leaving = step != 0 && isShown && barView.window != nil && UIView.areAnimationsEnabled ? leavingTitle() : nil
         rebuild()
+        if step != 0 { slideTitles(from: leaving, isPush: step > 0) }
         if contents.isBackgroundHidden != old.isBackgroundHidden { applyBackground() }
         if contents.isWide != old.isWide || contents.isInWideWindow != old.isInWideWindow { heightChanged?() }
     }
@@ -94,6 +97,38 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate, Navigati
         placeLargeTitle()
     }
 
+    /// The large title of the page that goes, in its place over the bar's own.
+    private func leavingTitle() -> UILabel? {
+        guard let largeTitle, let clip = largeTitleClip, largeTitle.frame.maxY > 0 else { return nil }
+        let title = UILabel(frame: largeTitle.frame.offsetBy(dx: 0, dy: clip.frame.minY))
+        (title.text, title.font, title.textColor) = (largeTitle.text, largeTitle.font, largeTitle.textColor)
+        title.isAccessibilityElement = false
+        return title
+    }
+
+    /// The titles go with their pages (`_SlidingPage`); the rest of the bar fades over.
+    private func slideTitles(from leaving: UILabel?, isPush: Bool) {
+        guard isShown, let bar, bar.window != nil, UIView.areAnimationsEnabled else { return }
+        let width = barView.bounds.width, response = 0.3
+        let far = CGAffineTransform(translationX: width, y: 0), near = CGAffineTransform(translationX: -0.3 * width, y: 0)
+        let timing = UISpringTimingParameters(mass: 1, stiffness: pow(2 * .pi / response, 2), damping: 4 * .pi / response, initialVelocity: .zero)
+        let animator = UIViewPropertyAnimator(duration: 0, timingParameters: timing)
+        let title = largeTitle
+        title?.transform = isPush ? far : near
+        if let leaving {
+            barView.insertSubview(leaving, at: 0)
+            animator.addCompletion { _ in leaving.removeFromSuperview() }
+        }
+        animator.addAnimations {
+            title?.transform = .identity
+            leaving?.transform = isPush ? near : far
+        }
+        animator.startAnimation()
+        let fade = CATransition()
+        fade.duration = 0.25
+        bar.layer.add(fade, forKey: "title")
+    }
+
     /// A scroll view moved: the title goes along with the one under it.
     func scrolled(_ view: ScrollNodeView) {
         guard largeTitle != nil else { return }
@@ -107,7 +142,10 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate, Navigati
         let offset = scroller?.scrolledOffset.y ?? 0
         let side: CGFloat = contents.isInWideWindow ? contents.isWide ? 20 : 16 : max(16, host.layoutMargins.left - host.safeAreaInsets.left)
         let size = largeTitle.sizeThatFits(CGSize(width: barView.bounds.width - 2 * side, height: .greatestFiniteMagnitude))
-        largeTitle.frame = CGRect(x: side, y: (Self.largeTitleHeight - size.height) / 2 - 2 - offset, width: min(size.width, barView.bounds.width - 2 * side), height: size.height)
+        let frame = CGRect(x: side, y: (Self.largeTitleHeight - size.height) / 2 - 2 - offset, width: min(size.width, barView.bounds.width - 2 * side), height: size.height)
+        // Not `frame`: it may be sliding in.
+        largeTitle.bounds.size = frame.size
+        largeTitle.center = CGPoint(x: frame.midX, y: frame.midY)
         // Pulled down it stays whole; scrolled up it goes under the bar.
         clip.frame = CGRect(x: 0, y: Self.barHeight, width: barView.bounds.width, height: Self.largeTitleHeight - min(0, offset))
         let isGone = offset > Self.largeTitleHeight * 0.7

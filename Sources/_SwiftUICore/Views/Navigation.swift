@@ -120,6 +120,9 @@ public struct NavigationStack<Root: View>: View {
     @State private var internalPath: [AnyHashable] = []
     @State private var destinations = NavigationDestinations()
     @State private var directCounter = 0
+    #if os(iOS)
+    @Environment(\._isOnGround) private var isOnGround
+    #endif
 
     public init(@ViewBuilder root: () -> Root) {
         self.root = root()
@@ -206,7 +209,7 @@ public struct NavigationStack<Root: View>: View {
             items.insert(ToolbarEntry(id: "navigation.back", placement: .navigation, content: AnyView(EmptyView()), environment: EnvironmentValues(), button: back), at: 0)
         }
         #if os(iOS)
-        .transformPreference(NavigationChromeKey.self) { $0.hasNavigation = true }
+        .transformPreference(NavigationChromeKey.self) { ($0.hasNavigation, $0.depth) = (true, depth) }
         .modifier(_NavigationBar())
         #endif
         .environment(\.navigationContext, context)
@@ -219,14 +222,18 @@ public struct NavigationStack<Root: View>: View {
     private func level(_ index: Int, content: AnyView, depth: Int) -> some View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            #if !os(iOS)
             .opacity(index == depth ? 1 : 0)
+            #endif
             .allowsHitTesting(index == depth)
             .modifier(_NavigationLevel(isTop: index == depth))
             #if os(iOS)
             .modifier(_EditModeScope())
             .modifier(_ScreenPresenceScope(isTop: index == depth))
-            #endif
+            .modifier(_SlidingPage(isTop: index == depth, isOpaque: !isOnGround))
+            #else
             .transition(.opacity)
+            #endif
     }
 }
 
@@ -481,9 +488,11 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>: V
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        #if !os(iOS)
         .animation(.default, value: shown)
+        #endif
         #if os(iOS)
-        .transformPreference(NavigationChromeKey.self) { $0.hasNavigation = true }
+        .transformPreference(NavigationChromeKey.self) { ($0.hasNavigation, $0.depth) = (true, $0.depth + (shown == .sidebar ? 0 : shown == .content || content == nil ? 1 : 2)) }
         .modifier(_NavigationBar())
         #endif
     }
@@ -491,14 +500,19 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>: V
     private func compactLevel<Column: View>(_ column: Column, isTop: Bool) -> some View {
         column
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            #if !os(iOS)
             .background(.background)
+            #endif
             .allowsHitTesting(isTop)
             .accessibilityHidden(!isTop)
             .modifier(_NavigationLevel(isTop: isTop))
             #if os(iOS)
+            .environment(\._isOnGround, true)
             .modifier(_ScreenPresenceScope(isTop: isTop))
-            #endif
+            .modifier(_SlidingPage(isTop: isTop, isOpaque: true))
+            #else
             .transition(.move(edge: .trailing))
+            #endif
     }
 
     #if !os(iOS)
@@ -557,6 +571,106 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>: V
 }
 
 /// A screen of a stack: only the one on top has its title and items in the bar.
+#if os(iOS)
+private struct OnGroundKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    /// In a sheet, a popover or a split view's column, whose ground shows through a stack's pages.
+    var _isOnGround: Bool {
+        get { self[OnGroundKey.self] }
+        set { self[OnGroundKey.self] = newValue }
+    }
+}
+
+/// A page of a stack: comes in from the trailing edge, and goes a third to the side, dimmed, under the next one.
+struct _SlidingPage: ViewModifier {
+    let isTop: Bool
+    let isOpaque: Bool
+    /// Measured on iOS 26.
+    static let animation = Animation.spring(response: 0.3, dampingFraction: 1)
+    @Environment(\._isUnderLargeTitle) private var isUnderLargeTitle
+    @State private var kept = Kept()
+
+    @MainActor private final class Kept { var isUnderLargeTitle = false }
+
+    func body(content: Content) -> some View {
+        if isTop { kept.isUnderLargeTitle = isUnderLargeTitle }
+        return content
+            .environment(\._isUnderLargeTitle, kept.isUnderLargeTitle)
+            .modifier(_KeptPlace(isTop: isTop))
+            .background { if isOpaque { Rectangle().fill(.background).ignoresSafeArea() } }
+            .overlay { Color.black.opacity(isTop ? 0 : 0.1).animation(Self.animation, value: isTop).ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true) }
+            .modifier(_CoveredPageClip(isTop: isTop, isNeeded: !isOpaque))
+            .animation(Self.animation) { $0.modifier(_CoveredPageEffect(covered: isTop ? 0 : 1)) }
+            // Covered, it's gone once the next one is in place: UIKit views and recognizers of an app's own look for that.
+            .animation(isTop ? nil : .linear(duration: 0.01).delay(0.5)) { $0.opacity(isTop ? 1 : 0) }
+            .transition(.move(edge: .trailing).animation(Self.animation))
+    }
+}
+
+/// A covered page stays laid out as it was, whatever the bar over the next one leaves.
+private struct _KeptPlace: ViewModifier {
+    let isTop: Bool
+    typealias Body = Never
+
+    @MainActor private final class Last {
+        var geometry: ViewGeometry?
+        var safeArea: SafeArea?
+    }
+
+    static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
+        let modifier = modifier.attribute, geometry = inputs.geometry, last = Last()
+        var inner = inputs
+        inner.geometry = Attribute<ViewGeometry>(inputs.subgraph, isEqual: { $0 == $1 }) {
+            let now = geometry.value
+            if !modifier.value.isTop, let kept = last.geometry, kept.size.width == now.size.width { return kept }
+            last.geometry = now
+            return now
+        }
+        if let safeArea = inputs.safeArea {
+            inner.safeArea = Attribute<SafeArea>(inputs.subgraph, isEqual: { $0 == $1 }) {
+                let now = safeArea.value
+                if !modifier.value.isTop, let kept = last.safeArea, kept.rect.width == now.rect.width { return kept }
+                last.safeArea = now
+                return now
+            }
+        }
+        return body(inner)
+    }
+}
+
+/// Under a page that shows what is behind it, a covered one ends where the next one begins.
+private struct _CoveredPageClip: ViewModifier {
+    let isTop: Bool
+    let isNeeded: Bool
+
+    func body(content: Content) -> some View {
+        if isNeeded { content.animation(_SlidingPage.animation) { $0.clipShape(_CoveredPageShape(covered: isTop ? 0 : 1)) } } else { content }
+    }
+}
+
+struct _CoveredPageShape: Shape {
+    var covered: CGFloat
+    var animatableData: CGFloat {
+        get { covered }
+        set { covered = newValue }
+    }
+    func path(in rect: CGRect) -> Path {
+        // Into the safe area on the other sides
+        let end = covered <= 0 ? rect.maxX + 1000 : rect.minX + rect.width * (1 - 0.7 * covered)
+        return Path(CGRect(x: rect.minX - 1000, y: rect.minY - 1000, width: end - rect.minX + 1000, height: rect.height + 2000))
+    }
+}
+
+struct _CoveredPageEffect: GeometryEffect {
+    var covered: CGFloat
+    var animatableData: CGFloat {
+        get { covered }
+        set { covered = newValue }
+    }
+    func effectValue(size: CGSize) -> ProjectionTransform { ProjectionTransform(CGAffineTransform(translationX: -0.3 * size.width * covered, y: 0)) }
+}
+#endif
+
 struct _NavigationLevel: ViewModifier {
     let isTop: Bool
 

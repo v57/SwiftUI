@@ -180,6 +180,7 @@ struct _ColumnBar: ViewModifier {
                 if isSidebar, chrome.titleDisplayMode != .large { chrome.titleDisplayMode = .inline }
             }
             .modifier(_NavigationBar())
+            .environment(\._isOnGround, true)
     }
 }
 #endif

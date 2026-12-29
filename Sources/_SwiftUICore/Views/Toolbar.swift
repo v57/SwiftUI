@@ -110,6 +110,8 @@ public struct NavigationChrome: Equatable {
     public var titleDisplayMode: ToolbarTitleDisplayMode?
     /// `navigationBarBackButtonHidden`
     public var hidesBackButton = false
+    /// How many pages are under the visible one: its title comes and goes with it.
+    public var depth = 0
 
     public init() {}
 
@@ -118,7 +120,7 @@ public struct NavigationChrome: Equatable {
             && lhs.wantsToolbar == rhs.wantsToolbar && (lhs.toggleSidebar == nil) == (rhs.toggleSidebar == nil)
             && lhs.removesSidebarToggle == rhs.removesSidebarToggle && lhs.removesTitle == rhs.removesTitle
             && lhs.hasNavigation == rhs.hasNavigation && lhs.titleDisplayMode == rhs.titleDisplayMode
-            && lhs.hidesBackButton == rhs.hidesBackButton
+            && lhs.hidesBackButton == rhs.hidesBackButton && lhs.depth == rhs.depth
     }
 }
 
@@ -138,6 +140,7 @@ public struct NavigationChromeKey: PreferenceKey {
         value.hasNavigation = value.hasNavigation || next.hasNavigation
         value.titleDisplayMode = next.titleDisplayMode ?? value.titleDisplayMode
         value.hidesBackButton = value.hidesBackButton || next.hidesBackButton
+        value.depth = max(value.depth, next.depth)
     }
 }
 

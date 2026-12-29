@@ -201,7 +201,12 @@ public struct AnyTransition: Sendable {
         }
 
         static let identity = Effect()
+
+        /// It depends on the size of the view.
+        var movesWhole: Bool { scale != CGSize(width: 1, height: 1) || relativeOffset != .zero || rotationDegrees != 0 }
     }
+
+    var movesWhole: Bool { insertion.movesWhole || removal.movesWhole }
 
     var insertion: Effect
     var removal: Effect
@@ -282,6 +287,12 @@ public struct _TransitionModifier: ViewModifier {
         inputs.subgraph.onDestroy { renderer.remove(group) }
         var childInputs = inputs
         childInputs.render = _RenderInputs(parent: group, origin: inputs.render.origin)
+        if group.transition?.movesWhole == true {
+            // The view moves and scales as one, by its own size, not each of the views drawn in it by theirs.
+            var whole = childInputs
+            whole.accessibility = nil
+            childInputs.render = whole.makePlatformNode(content: inputs.constant(.effect(.group)))
+        }
         return body(childInputs)
     }
 }
