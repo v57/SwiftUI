@@ -225,7 +225,20 @@ struct _PresentationLayer: View {
             return ViewList(nodes: entries.map { entry in
                 .nested(.explicit(AnyHashable(entry.id)), ViewList(element: ViewListElement { placement in
                     var inputs = placement
+                    #if os(iOS)
+                    // What the presenter is in, the presentation isn't.
+                    let environment = entry.environment
+                    inputs.environment = Attribute<EnvironmentValues>(placement.subgraph) {
+                        var values = environment.value
+                        values.horizontalSizeClass = values._windowWidthClass
+                        values._isUnderLargeTitle = false
+                        values.isSidebarColumn = false
+                        values._isContentColumn = false
+                        return values
+                    }
+                    #else
                     inputs.environment = entry.environment
+                    #endif
                     let chrome = Attribute<_PresentationChrome>(placement.subgraph) {
                         // Only anchored presentations read the presenter's frame (a presenter
                         // inside another presentation lives in this layer).
@@ -256,7 +269,10 @@ struct _PresentationContent: View {
         if isSheet { contentInputs = contentInputs.requesting(ToolbarItemsKey.self) }
         #if os(iOS)
         if isSheet { contentInputs = contentInputs.requesting(NavigationTitleKey.self) }
-        if entry.kind == .sheet { contentInputs.navigationBarMargin = 16 }
+        if entry.kind == .sheet {
+            let environment = inputs.environment
+            contentInputs.navigationBarMargin = AnyAttribute.withoutDependencies { environment.value._windowWidthClass } == .regular ? 10 : 16
+        }
         // Shown in a window part of its own
         if entry.kind == .popover { contentInputs.safeArea = nil }
         if entry.kind == .sheet, let safeArea = inputs.safeArea {

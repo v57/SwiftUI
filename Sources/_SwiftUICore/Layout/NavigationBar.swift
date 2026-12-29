@@ -18,6 +18,11 @@ public struct NavigationBarContents: Equatable {
     public var isBackgroundHidden = false
     /// `toolbar(.hidden, for: .bottomBar)`
     public var isBottomHidden = false
+    /// The container is in a wide window, and is wide itself (a column or a sheet isn't).
+    public var isInWideWindow = false
+    public var isWide = false
+    /// The middle of its row is the tabs'.
+    public var sharesRow = false
     public init() {}
 }
 
@@ -45,7 +50,7 @@ struct _NavigationBar: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .environment(\._isUnderLargeTitle, isUnderLargeTitle)
+            .transformEnvironment(\._isUnderLargeTitle) { if isUnderLargeTitle { $0 = true } }
             .modifier(_NavigationBarSpace(isUnderLargeTitle: $isUnderLargeTitle))
     }
 }
@@ -62,12 +67,19 @@ struct _NavigationBarSpace: ViewModifier {
         // A view of its own, so the bar knows what is under it.
         var inputs = inputs
         inputs.render = inputs.makePlatformNode(content: inputs.constant(.effect(.group)))
-        let margin = inputs.navigationBarMargin
+        let room = inputs.navigationBarMargin
+        #if os(iOS)
+        let row = inputs.barRow
+        inputs.barRow = nil
+        let margin = Attribute<CGFloat>(inputs.subgraph, isEqual: { $0 == $1 }) { room - (row?.value ?? 0) }
+        #else
+        let margin = inputs.constant(room)
+        #endif
         let whole = inputs.geometry, tracer = inputs.tracer, host = inputs.host
         let version = Attribute<Int>(inputs.subgraph, value: 0, isEqual: { $0 == $1 })
         let height = Attribute<CGFloat>(inputs.subgraph, isEqual: { $0 == $1 }) {
             _ = version.value
-            return margin + bar.layout(width: whole.value.size.width)
+            return max(0, margin.value + bar.layout(width: whole.value.size.width))
         }
         let bottomHeight = Attribute<CGFloat>(inputs.subgraph, isEqual: { $0 == $1 }) {
             _ = version.value
@@ -113,8 +125,8 @@ struct _NavigationBarSpace: ViewModifier {
         var barInputs = inputs
         barInputs.accessibility = nil
         barInputs.geometry = Attribute<ViewGeometry>(inputs.subgraph, isEqual: { $0 == $1 }) {
-            let frame = whole.value.frame, size = CGSize(width: frame.width, height: height.value - margin)
-            return ViewGeometry(origin: CGPoint(x: frame.minX, y: frame.minY + margin), size: size, proposal: ProposedViewSize(size))
+            let frame = whole.value.frame, size = CGSize(width: frame.width, height: height.value - margin.value)
+            return ViewGeometry(origin: CGPoint(x: frame.minX, y: frame.minY + margin.value), size: size, proposal: ProposedViewSize(size))
         }
         barInputs.makePlatformNode(content: inputs.constant(.platformView(PlatformViewToken(object: bar.view, version: 0))))
 
@@ -127,6 +139,9 @@ struct _NavigationBarSpace: ViewModifier {
         bottomInputs.makePlatformNode(content: inputs.constant(.platformView(PlatformViewToken(object: bar.bottomView, version: 0))))
 
         let subgraph = inputs.subgraph
+        #if os(iOS)
+        let environment = inputs.environment
+        #endif
         let title = outputs.preferences.attribute(for: NavigationTitleKey.self, in: subgraph)
         let subtitle = outputs.preferences.attribute(for: NavigationSubtitleKey.self, in: subgraph)
         let items = outputs.preferences.attribute(for: ToolbarItemsKey.self, in: subgraph)
@@ -137,6 +152,11 @@ struct _NavigationBarSpace: ViewModifier {
             contents.toolbar = WindowToolbar(items: items?.value ?? [], chrome: chrome?.value ?? NavigationChrome())
             contents.title = title?.value?.plainString
             contents.subtitle = subtitle?.value
+            #if os(iOS)
+            contents.isInWideWindow = environment.value._windowWidthClass == .regular
+            contents.sharesRow = (row?.value ?? 0) > 0
+            contents.isWide = environment.value.horizontalSizeClass == .regular
+            #endif
             contents.isHidden = window?.value.isToolbarHidden == true
             contents.isBottomHidden = window?.value.isBottomBarHidden == true
             contents.isBackgroundHidden = window?.value.isToolbarBackgroundHidden == true

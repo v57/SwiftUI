@@ -69,15 +69,17 @@ struct _TouchTabView<Content: View>: View {
         .onPreferenceChange(WindowConfigurationKey.self) { isBarHidden = $0.isTabBarHidden == true }
         .transformPreference(WindowConfigurationKey.self) { $0.isTabBarHidden = nil }
         let bar = _TabBarControl(items: entries.map { Self.item($0.view.element.traits) }, tags: entries.map(\.tag), selected: selected, select: select)
-        if isBarHidden {
-            pages
-        } else if isTop {
-            pages.safeAreaInset(edge: .top, spacing: 0) { _TopTabBar(bar: bar) }
-        } else {
-            pages.safeAreaInset(edge: .bottom, spacing: 0) {
-                Color.clear.frame(height: 49).background { bar.ignoresSafeArea(edges: .bottom) }
+        // One view whether the bar shows or not, and where: the tabs keep what they have open.
+        pages
+            .modifier(_BarRow(height: isTop && !isBarHidden ? _TopTabBar.height : 0))
+            .safeAreaInset(edge: isTop ? .top : .bottom, spacing: 0) {
+                if isBarHidden {
+                } else if isTop {
+                    _TopTabBar(bar: bar)
+                } else {
+                    Color.clear.frame(height: 49).background { bar.ignoresSafeArea(edges: .bottom) }
+                }
             }
-        }
     }
 
     private static func item(_ traits: ViewTraits) -> ResolvedTabBar.Item {
@@ -136,6 +138,7 @@ struct _TabBarControl: View {
 
 /// In a regular width the tabs' names are in a pill along the top.
 struct _TopTabBar: View {
+    static let height: CGFloat = 54
     let bar: _TabBarControl
 
     var body: some View {
@@ -148,8 +151,8 @@ struct _TopTabBar: View {
                     }
                     .font(.system(size: 17, weight: .medium))
                     .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
-                    .padding(.horizontal, 18)
-                    .frame(height: 38)
+                    .padding(.horizontal, 16)
+                    .frame(height: 36)
                     .background { if isSelected { Capsule().fill(Color.segmentTrack) } }
                     .contentShape(Capsule())
                 }
@@ -158,10 +161,23 @@ struct _TopTabBar: View {
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
-        .padding(3)
+        .padding(4)
         .glassEffect(.regular, in: Capsule())
         .frame(maxWidth: .infinity)
-        .frame(height: 54)
+        .frame(height: Self.height, alignment: .top)
+    }
+}
+
+/// Bars inside go up into the row of the tabs.
+private struct _BarRow: ViewModifier {
+    let height: CGFloat
+    typealias Body = Never
+
+    static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
+        var inputs = inputs
+        let modifier = modifier.attribute
+        inputs.barRow = Attribute<CGFloat>(inputs.subgraph, isEqual: { $0 == $1 }) { modifier.value.height }
+        return body(inputs)
     }
 }
 

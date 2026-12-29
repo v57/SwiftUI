@@ -197,6 +197,10 @@ public struct _ViewInputs {
     /// nil there, the item's origin inside an item that starts its own space (see
     /// `ViewListContainer.isolatesItems`).
     var spaceOrigin: Attribute<CGPoint>?
+    #if os(iOS)
+    /// How the list row around this view colors its words and icons, whatever they were written in.
+    var rowWords: Attribute<ListRowWords>?
+    #endif
     /// Position of a container child among its siblings (set by list containers).
     var listItem: ListItemReference?
     /// Accessibility properties waiting for the next platform node (consumed once).
@@ -211,6 +215,10 @@ public struct _ViewInputs {
     var providesNavigationBar = false
     /// Room over that bar (in a sheet)
     var navigationBarMargin: CGFloat = 0
+    #if os(iOS)
+    /// The bar's row holds the tabs of a wide tab view too: this much over the area the bar is in is its own.
+    var barRow: Attribute<CGFloat>?
+    #endif
 
     var listInputs: _ViewListInputs {
         #if os(iOS)
@@ -292,6 +300,12 @@ public struct _ViewListInputs {
     func instantiate(_ placement: _ViewInputs) -> _ViewInputs {
         var inputs = placement
         inputs.environment = environment
+        #if os(iOS)
+        if let words = placement.rowWords {
+            inputs.rowWords = nil
+            inputs.environment = words.value(over: environment, in: placement.subgraph)
+        }
+        #endif
         inputs.path = path
         inputs.modifierContent = modifierContent
         // animationScope: keep the placement's (container or per-element modifier wrapper).

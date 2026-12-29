@@ -105,6 +105,7 @@ open class GraphHostingView: UIView {
         graph.setEnvironment {
             $0.colorScheme = new.scheme
             $0.horizontalSizeClass = new.width
+            $0._windowWidthClass = new.width
             $0.verticalSizeClass = new.height
             $0.dynamicTypeSize = new.textSize
             $0.displayScale = new.scale

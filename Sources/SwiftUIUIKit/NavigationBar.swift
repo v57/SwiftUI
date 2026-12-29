@@ -43,6 +43,7 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate, Navigati
         self.contents = contents
         rebuild()
         if contents.isBackgroundHidden != old.isBackgroundHidden { applyBackground() }
+        if contents.isWide != old.isWide || contents.isInWideWindow != old.isInWideWindow { heightChanged?() }
     }
 
     private var shownTitle: String? { toolbar.chrome.removesTitle || contents.title?.isEmpty == true ? nil : contents.title }
@@ -102,13 +103,13 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate, Navigati
         guard let host else { return }
         if scroller?.window == nil { scroller = container.flatMap { host.scrollView(at: .top, of: barView, in: $0) } as? ScrollNodeView }
         let offset = scroller?.scrolledOffset.y ?? 0
-        let side = max(16, host.layoutMargins.left - host.safeAreaInsets.left)
+        let side: CGFloat = contents.isInWideWindow ? contents.isWide ? 20 : 16 : max(16, host.layoutMargins.left - host.safeAreaInsets.left)
         let size = largeTitle.sizeThatFits(CGSize(width: barView.bounds.width - 2 * side, height: .greatestFiniteMagnitude))
         largeTitle.frame = CGRect(x: side, y: (Self.largeTitleHeight - size.height) / 2 - 2 - offset, width: min(size.width, barView.bounds.width - 2 * side), height: size.height)
         // Pulled down it stays whole; scrolled up it goes under the bar.
         clip.frame = CGRect(x: 0, y: Self.barHeight, width: barView.bounds.width, height: Self.largeTitleHeight - min(0, offset))
         let isGone = offset > Self.largeTitleHeight * 0.7
-        let inBar = isGone ? shownTitle : nil
+        let inBar = isGone && !contents.sharesRow ? shownTitle : nil
         guard item.title != inBar else { return }
         if let bar, bar.window != nil {
             let fade = CATransition()
@@ -152,23 +153,32 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate, Navigati
         hosted = hosted.filter { kept.contains($0.key) }
         items = items.filter { kept.contains($0.key) }
         var leading = barItems(entries.filter { Self.leading.contains($0.placement) })
+        // UIKit lists them from the right.
+        var trailing = Array(barItems(entries.filter { !Self.leading.contains($0.placement) && $0.placement != .principal }).reversed())
         if toolbar.chrome.hasSidebar, !toolbar.chrome.removesSidebarToggle, let toggle = toolbar.chrome.toggleSidebar {
             let button = UIBarButtonItem(primaryAction: UIAction(image: UIImage(systemName: "sidebar.leading")) { _ in toggle() })
-            button.accessibilityLabel = "Toggle Sidebar"
-            leading.insert(button, at: 0)
+            if #available(iOS 26.0, *) { button.sharesBackground = false }
+            // In the sidebar's own bar it hides it, at the edge to the columns; in the first column's it shows it.
+            if toolbar.chrome.isSidebarVisible {
+                button.accessibilityLabel = "Hide Sidebar"
+                trailing.insert(button, at: 0)
+            } else {
+                button.accessibilityLabel = "Show Sidebar"
+                leading.insert(button, at: 0)
+            }
         }
+        if searchIsInBar, let entry = searchEntry { trailing.insert(searchItem(entry), at: 0) } else { barSearch = nil }
         item.leftBarButtonItems = leading
-        // UIKit lists them from the right.
-        item.rightBarButtonItems = barItems(entries.filter { !Self.leading.contains($0.placement) && $0.placement != .principal }).reversed()
+        item.rightBarButtonItems = trailing
         item.titleView = entries.first { $0.placement == .principal }.map { contentView($0) }
         if wantsLargeTitle { showLargeTitle() } else {
             showLargeTitle()
-            item.title = shownTitle
+            item.title = contents.sharesRow ? nil : shownTitle
         }
         if isSearching != barContainer.isHidden { heightChanged?() }
         edgeBar?.hasWords = !wantsLargeTitle && shownTitle != nil
         refreshSubtitle()
-        showSearch(searchIsAtBottom ? nil : toolbar.items.first { $0.search != nil })
+        showSearch(searchIsAtBottom || searchIsInBar ? nil : searchEntry)
     }
 
     private func refreshSubtitle() {
@@ -199,6 +209,27 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate, Navigati
     private var searchIsAtBottom: Bool {
         guard #available(iOS 26.0, *), let search = toolbar.items.first(where: { $0.search != nil })?.search else { return false }
         return !search.isInDrawer && host?.traitCollection.horizontalSizeClass == .compact && bottomEntries.isEmpty && !contents.isBottomHidden
+    }
+
+    private var searchEntry: ToolbarEntry? { toolbar.items.first { $0.search != nil } }
+    /// Where there is room the field is the bar's last item.
+    private var searchIsInBar: Bool { contents.isWide && searchEntry?.search?.isInDrawer == false }
+    private var barSearch: (item: UIBarButtonItem, view: GraphHostingView)?
+
+    private func searchItem(_ entry: ToolbarEntry) -> UIBarButtonItem {
+        let content = AnyView(entry.content.environment(\.self, entry.environment).frame(width: 240, height: 44))
+        if let barSearch {
+            barSearch.view.graph.setRootView(content)
+            return barSearch.item
+        }
+        let view = GraphHostingView { ViewGraph(rootView: content, backend: $0) }
+        view.tracksSafeArea = false
+        view.sizesToContent = true
+        view.backgroundColor = .clear
+        let item = UIBarButtonItem(customView: view)
+        if #available(iOS 26.0, *) { item.hidesSharedBackground = true }
+        barSearch = (item, view)
+        return item
     }
 
     private func showBottom() {
@@ -386,7 +417,7 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate, Navigati
         let height = max(44, bar.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
         // A bar keeps its items out of the window's margins, wherever it is itself: away from the window's edges they
         // would lie at its own. Inside the margins it adds nothing.
-        let side = max(16, (host?.layoutMargins.left ?? 0) - (host?.safeAreaInsets.left ?? 0))
+        let side = contents.isInWideWindow ? 0 : max(16, (host?.layoutMargins.left ?? 0) - (host?.safeAreaInsets.left ?? 0))
         barContainer.frame = CGRect(x: 0, y: 0, width: width, height: height)
         bar.frame = barContainer.bounds.insetBy(dx: side, dy: 0)
         barContainer.isHidden = isSearching

@@ -375,17 +375,16 @@ struct _IconAndTitle<Icon: View, Title: View>: View {
     @Environment(\._labelReservedIconWidth) private var reservedWidth
     #if os(iOS)
     @Environment(\.listContext) private var listContext
-    @Environment(\._listLabelTint) private var itemTint
     #endif
 
     var body: some View {
         #if os(iOS)
         if listContext != nil {
             // The icons of a list stand in a column of their own, and the line under the row starts at the title.
-            HStack(spacing: spacing ?? 16) {
+            HStack(spacing: spacing ?? (listContext?.style.isSidebar == true ? 10 : 16)) {
                 icon.accessibilityHidden(true)
                     .imageScale(.large)
-                    .foregroundStyle(itemTint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.tint))
+                    .foregroundStyle(_ListIconStyle())
                     .frame(width: reservedWidth ?? 24, height: 20)
                 title.alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             }
@@ -1430,7 +1429,7 @@ struct _SearchFieldInput: View {
     @Environment(\.searchFocusRequest) private var focus
 
     var body: some View {
-        TextField(prompt, text: text).textFieldStyle(.plain)
+        field.textFieldStyle(.plain)
             .transformEnvironment(\.focusRequest) { if let focus { $0 = focus.inside($0) } }
             #if os(iOS)
             .autocorrectionDisabled()
@@ -1438,4 +1437,10 @@ struct _SearchFieldInput: View {
             #endif
             .environment(\.submitTrigger, .search)
     }
+
+    #if os(iOS)
+    private var field: some View { TextField(text: text, prompt: Text(prompt).foregroundStyle(Color.secondary)) { Text(prompt) } }
+    #else
+    private var field: some View { TextField(prompt, text: text) }
+    #endif
 }

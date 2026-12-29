@@ -156,9 +156,15 @@ enum ResolvedListStyle: Equatable {
     case sidebarColumn
     /// iOS: sections as rounded cards (the default), or as blocks from edge to edge.
     case cards, grouped
+    /// iOS: in the middle column of a split view.
+    case contentColumn
 
     var hasBackground: Bool { self != .sidebar && self != .sidebarColumn }
     var isSidebar: Bool { self == .sidebar || self == .sidebarColumn }
+    #if os(iOS)
+    /// A column of a split view, whose rows are chosen as round blocks.
+    var isColumn: Bool { isSidebar || self == .contentColumn }
+    #endif
     /// Rows are at least this tall (content is centered).
     var minRowHeight: CGFloat {
         #if os(iOS)
@@ -173,9 +179,14 @@ enum ResolvedListStyle: Equatable {
     var contentInsets: EdgeInsets {
         switch self {
         case .automatic, .inset, .sidebar: EdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 10)
-        case .sidebarColumn: EdgeInsets(top: 0, leading: 10, bottom: 10, trailing: 10)
+        case .sidebarColumn:
+            #if os(iOS)
+            EdgeInsets(top: 0, leading: 16, bottom: 20, trailing: 16)
+            #else
+            EdgeInsets(top: 0, leading: 10, bottom: 10, trailing: 10)
+            #endif
         case .plain, .grouped: EdgeInsets()
-        case .cards: EdgeInsets(top: 0, leading: 16, bottom: 20, trailing: 16)
+        case .cards, .contentColumn: EdgeInsets(top: 0, leading: 16, bottom: 20, trailing: 16)
         case .bordered: EdgeInsets(top: 1, leading: 1, bottom: 1, trailing: 1)
         }
     }
@@ -186,7 +197,7 @@ enum ResolvedListStyle: Equatable {
         return EdgeInsets(top: 11, leading: side, bottom: 11, trailing: side)
         #else
         switch self {
-        case .automatic, .inset, .bordered, .cards, .grouped: EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
+        case .automatic, .inset, .bordered, .cards, .grouped, .contentColumn: EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
         case .plain: EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8)
         case .sidebar, .sidebarColumn: EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
         }
@@ -215,7 +226,7 @@ extension EnvironmentValues {
     /// list do.
     var isInForm: Bool {
         #if os(iOS)
-        listContext.map { !$0.style.isSidebar } ?? false
+        listContext != nil
         #else
         listContext?.isForm ?? false
         #endif
@@ -364,6 +375,7 @@ struct _ListRowModifier: ViewModifier {
     var outlineLevel = 0
     var disclosure: Binding<Bool>?
     #if os(iOS)
+    var isWide = false
     var isEditing = false
     /// The list takes several rows, checked one by one while it's edited.
     var canCheck = false
@@ -383,7 +395,7 @@ struct _ListRowModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         #if os(iOS)
-        if style.isSidebar || isForm { listBody(content) } else { touchBody(content) }
+        if isForm { listBody(content) } else { touchBody(content) }
         #else
         listBody(content)
         #endif
@@ -615,7 +627,23 @@ extension ViewList {
                     row.disclosure = element.traits.value(OutlineDisclosureTraitKey.self)
                     return row
                 }
+                #if os(iOS)
+                let isColumn = AnyAttribute.withoutDependencies { environment.value.listContext?.style.isColumn == true }
+                guard isColumn || element.traits[ListItemTintTraitKey.self] != nil else {
+                    return _ListRowModifier._makeView(modifier: _GraphValue(modifier), inputs: placement) { element.make($0) }
+                }
+                let words = Attribute<ListRowWords>(placement.subgraph, isEqual: { $0 == $1 }) {
+                    let row = modifier.value, isSelected = row.isSelected && row.style.isColumn && row.role == .row
+                    return ListRowWords(tint: row.itemTint, isSelected: isSelected)
+                }
+                return _ListRowModifier._makeView(modifier: _GraphValue(modifier), inputs: placement) { inputs in
+                    var inputs = inputs
+                    inputs.rowWords = words
+                    return element.make(inputs)
+                }
+                #else
                 return _ListRowModifier._makeView(modifier: _GraphValue(modifier), inputs: placement) { element.make($0) }
+                #endif
             }
             return copy
         }
@@ -663,6 +691,7 @@ private func makeListRowModifier(traits: ViewTraits, environment: EnvironmentVal
     row.sectionSpacing = environment.listSectionSpacing
     row.headerProminence = environment.headerProminence
     #if os(iOS)
+    row.isWide = environment.horizontalSizeClass == .regular
     row.isEditing = environment.editMode?.wrappedValue.isEditing == true
     if let toggle = selection?.toggle {
         row.canCheck = true
@@ -700,7 +729,7 @@ public struct List<SelectionValue: Hashable, Content: View>: View {
         case .inset, .bordered: .inset
         case .grouped: .grouped
         case .insetGrouped: .cards
-        case .sidebar, .automatic: isColumn ? .sidebarColumn : .cards
+        case .sidebar, .automatic: isColumn ? .sidebarColumn : isContentColumn ? .contentColumn : .cards
         }
         #else
         switch styleKind {
@@ -715,6 +744,8 @@ public struct List<SelectionValue: Hashable, Content: View>: View {
 
     #if os(iOS)
     @Environment(\._isRaised) private var isRaised
+    @Environment(\._isContentColumn) private var isContentColumn
+    @Environment(\.horizontalSizeClass) private var widthClass
     @Environment(\._isOnGlass) private var isOnGlass
     @State private var openSwipeRow = OpenSwipeRow()
     @State private var rowDrag = RowDrag()
@@ -725,6 +756,13 @@ public struct List<SelectionValue: Hashable, Content: View>: View {
     @Environment(\.appearsActive) private var appearsActive
     @Environment(\.sidebarSearchField) private var sidebarSearch
     @State private var typeSelect = TypeSelectRegistry()
+
+    private var contentInsets: EdgeInsets {
+        #if os(iOS)
+        if style == .cards, widthClass == .regular { return EdgeInsets(top: 0, leading: 20, bottom: 20, trailing: 20) }
+        #endif
+        return style.contentInsets
+    }
 
     private var background: Color {
         guard contentBackground != .hidden else { return .clear }
@@ -740,7 +778,7 @@ public struct List<SelectionValue: Hashable, Content: View>: View {
 
     public var body: some View {
         let style = self.style
-        let insets = style.contentInsets
+        let insets = self.contentInsets
         let selection = navigatingSelection
         let typeSelect = self.typeSelect
         // The first row/header carries the top inset (a leading section header is pinned there).

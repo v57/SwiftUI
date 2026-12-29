@@ -371,7 +371,11 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>: V
     let compactColumn: Binding<NavigationSplitViewColumn>?
     @State private var sidebarWidth: CGFloat = 144  // SwiftUI's default sidebar column width on macOS
     @State private var contentWidth: CGFloat = 200  // SwiftUI's default content column width
+    #if os(iOS)
+    @State private var internalVisibility = NavigationSplitViewVisibility.all
+    #else
     @State private var internalVisibility = NavigationSplitViewVisibility.automatic
+    #endif
     @State private var internalCompactColumn = NavigationSplitViewColumn.sidebar
 
     init(
@@ -414,7 +418,13 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>: V
     @Environment(\.horizontalSizeClass) private var widthClass
 
     public var body: some View {
+        #if os(iOS)
+        if widthClass == .compact { collapsed } else {
+            _TouchSplitColumns(sidebar: sidebar, content: content, detail: detail, visibility: visibility)
+        }
+        #else
         if widthClass == .compact { collapsed } else { columns }
+        #endif
     }
 
     /// One column at a time, as in a stack: the sidebar, over it the content (with three columns) and the detail, each
@@ -456,6 +466,7 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>: V
             .transition(.move(edge: .trailing))
     }
 
+    #if !os(iOS)
     private var columns: some View {
         let visibility = self.visibility
         let showsSidebar = visibility.wrappedValue != .detailOnly
@@ -467,15 +478,11 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>: V
                     .frame(maxHeight: .infinity)
                     .background(design == .classic ? Color.classicSidebar : Color.sidebarBackground)
                     .onPreferenceChange(ColumnWidthKey.self) { if let width = $0 { sidebarWidth = width } }
-                    #if os(iOS)
-                    .modifier(_ColumnBar(toggleSidebar: toggleSidebar))
-                    #else
                     // The sidebar's title is not the window's; its toolbar items sit over the sidebar.
                     .transformPreference(NavigationTitleKey.self) { $0 = nil }
                     .transformPreference(ToolbarItemsKey.self) { items in
                         for index in items.indices { items[index].isSidebarItem = true }
                     }
-                    #endif
                     .transition(.move(edge: .leading))
                 _SplitDivider()
             }
@@ -486,19 +493,12 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>: V
                     .frame(width: contentWidth)
                     .frame(maxHeight: .infinity)
                     .onPreferenceChange(ColumnWidthKey.self) { if let width = $0 { contentWidth = width } }
-                    #if os(iOS)
-                    .modifier(_ColumnBar(toggleSidebar: showsSidebar ? nil : toggleSidebar))
-                    #endif
                 _SplitDivider()
             }
             // The column stays when its content is empty.
             ZStack { detail }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                #if os(iOS)
-                .modifier(_ColumnBar(toggleSidebar: showsSidebar || content != nil ? nil : toggleSidebar))
-                #else
                 .transformPreference(NavigationTitleKey.self) { if content != nil { $0 = nil } }
-                #endif
         }
         .transformPreference(NavigationChromeKey.self) { chrome in
             chrome.hasSidebar = true
@@ -518,24 +518,8 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>: V
             }
         }
     }
+    #endif
 }
-
-#if os(iOS)
-/// A column of a split view has a bar of its own; the first one on the screen has the sidebar's button.
-struct _ColumnBar: ViewModifier {
-    let toggleSidebar: (@MainActor () -> Void)?
-
-    func body(content: Content) -> some View {
-        content
-            .transformPreference(NavigationChromeKey.self) { chrome in
-                chrome.hasNavigation = true
-                chrome.hasSidebar = toggleSidebar != nil
-                chrome.toggleSidebar = toggleSidebar
-            }
-            .modifier(_NavigationBar())
-    }
-}
-#endif
 
 /// A screen of a stack: only the one on top has its title and items in the bar.
 struct _NavigationLevel: ViewModifier {

@@ -345,7 +345,13 @@ public struct Table<Value: Identifiable>: View {
     private var contentInset: CGFloat { isBordered ? 1 : 10 }
     private var showsStripes: Bool { stripes != .disabled }
 
-    public var body: some View {
+    #if os(iOS)
+    public var body: some View { touchBody }
+    #else
+    public var body: some View { desktopBody }
+    #endif
+
+    private var desktopBody: some View {
         VStack(spacing: 0) {
             if headers != .hidden {
                 header

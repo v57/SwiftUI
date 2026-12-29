@@ -7,14 +7,15 @@ import CoreGraphics
 
 extension ResolvedListStyle {
     /// From the row's edge to its content.
-    var touchSide: CGFloat { self == .cards ? 20 : 16 }
+    var touchSide: CGFloat { self == .cards ? 20 : self == .contentColumn ? 8 : 16 }
     var hasRowGround: Bool { self == .cards || self == .grouped }
 
     /// Above a section without a header, and above rows after a section.
     func gap(after previous: ListElementRole?, spacing: CGFloat?) -> CGFloat {
         switch self {
         case .plain: 0
-        case .inset: previous == .footer ? 6 : 0
+        case .inset, .contentColumn: previous == .footer ? 6 : 0
+        case .sidebarColumn: previous == nil ? 0 : 11
         default: previous == .footer ? 23.67 : spacing ?? 35
         }
     }
@@ -26,6 +27,7 @@ extension Color {
     static let groupedCard = dynamic(rgb(1, 1, 1), rgb(0.11, 0.11, 0.118))
     static let raisedGroupedCard = dynamic(rgb(1, 1, 1), rgb(0.173, 0.173, 0.18))
     static let touchSeparator = dynamic(rgb(0, 0, 0, 0.09), rgb(0.329, 0.329, 0.345, 0.5))
+    static let columnSelection = dynamic(rgb(0, 0, 0, 0.09), rgb(1, 1, 1, 0.12))
     static let touchSelection = dynamic(rgb(0.898, 0.898, 0.918), rgb(0.227, 0.227, 0.235))
 }
 
@@ -80,6 +82,7 @@ struct _ListRowEffect: PlatformEffectModifier, Equatable {
 /// A list row's own background: the card's color, unless the list or the row says otherwise.
 struct _TouchRowGround: View {
     let isSelected: Bool
+    var isColumn = false
     let background: AnyView?
     let shape: ListRowShape
     let fills: Bool
@@ -94,13 +97,38 @@ struct _TouchRowGround: View {
             topLeadingRadius: swipe > 0 ? max(top, round) : top, bottomLeadingRadius: swipe > 0 ? max(bottom, round) : bottom,
             bottomTrailingRadius: swipe < 0 ? max(bottom, round) : bottom, topTrailingRadius: swipe < 0 ? max(top, round) : top)
         if isSelected {
-            shape.fill(Color.touchSelection)
+            shape.fill(isColumn ? Color.columnSelection : .touchSelection)
         } else if let background {
             if self.shape.top || self.shape.bottom { background.clipShape(shape) } else { background }
         } else if fills {
             shape.fill(isOnGlass ? AnyShapeStyle(HierarchicalShapeStyle.primary.opacity(0.066)) : AnyShapeStyle(isRaised ? Color.raisedGroupedCard : .groupedCard))
                 .overlay { if swipe != 0 { shape.fill(HierarchicalShapeStyle.primary.opacity(0.07 * min(1, abs(swipe) / 40))) } }
         }
+    }
+}
+
+/// What a list row does to the words and icons in it.
+struct ListRowWords: Equatable {
+    var tint: Color?
+    var isSelected = false
+}
+
+extension Attribute where Value == ListRowWords {
+    @MainActor func value(over environment: Attribute<EnvironmentValues>, in subgraph: Subgraph) -> Attribute<EnvironmentValues> {
+        Attribute<EnvironmentValues>(subgraph) {
+            let words = self.value
+            var values = environment.value
+            if words.isSelected { values.font = (values.font ?? .body).weight(.medium) }
+            values._listLabelTint = words.tint
+            return values
+        }
+    }
+}
+
+/// The icon of a label in a list: the accent color, or `listItemTint`'s.
+struct _ListIconStyle: ShapeStyle, Hashable {
+    func _resolvePaint(in environment: EnvironmentValues) -> ResolvedPaint {
+        .color((environment._listLabelTint ?? environment.tint ?? .accentColor).resolve(in: environment))
     }
 }
 
@@ -136,18 +164,21 @@ struct _TouchRowLayout: Layout {
 }
 
 extension _ListRowModifier {
+    /// Rows from edge to edge start further in where there is more room.
+    private var side: CGFloat { style.touchSide + (isWide && [.plain, .inset, .grouped].contains(style) ? 4 : 0) }
+
     @ViewBuilder func touchBody(_ content: Content) -> some View {
         switch role {
         case .header: touchHeader(content)
         case .footer:
             if style == .plain {
                 content
-                    .padding(.horizontal, style.touchSide)
+                    .padding(.horizontal, side)
                     .padding(.vertical, 15)
                     .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
             } else {
                 content
-                    .padding(.horizontal, style.touchSide)
+                    .padding(.horizontal, side)
                     .padding(.top, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -162,32 +193,42 @@ extension _ListRowModifier {
     }
 
     private func touchHeader(_ content: Content) -> some View {
+        if style.isSidebar {
+            return AnyView(HStack(spacing: 8) {
+                content.frame(maxWidth: .infinity, alignment: .leading)
+                if let sectionActions { sectionActions.buttonStyle(.borderless) }
+            }
+            .padding(.horizontal, side)
+            .padding(.top, position.index == 0 ? 0 : 11)
+            .frame(minHeight: position.index == 0 ? 44 : 55)
+            .accessibilityAddTraits(.isHeader))
+        }
         let above: CGFloat = position.index == 0 ? (style.hasRowGround || isUnderLargeTitle ? 10 : 32) : style.hasRowGround ? (position.previous == .footer ? 16 : 27.33) : 32
-        return HStack(spacing: 8) {
+        return AnyView(HStack(spacing: 8) {
             content
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let sectionActions { sectionActions.buttonStyle(.borderless) }
         }
-        .padding(.horizontal, style.touchSide)
+        .padding(.horizontal, side)
         .padding(.top, above)
         .padding(.bottom, 10)
-        .accessibilityAddTraits(.isHeader)
+        .accessibilityAddTraits(.isHeader))
     }
 
     private func touchRow(_ content: Content) -> some View {
-        let side = style.touchSide
         var insets = partialInsets.applied(to: rowInsets ?? EdgeInsets(top: 15, leading: side, bottom: 15, trailing: side))
         insets.leading += CGFloat(outlineLevel) * 20
         let isFirst = position.previous != .row, isLast = position.next != .row
-        let isCard = style == .cards
-        let shape = ListRowShape(radius: isCard ? 26 : 0, top: isCard && isFirst, bottom: isCard && isLast)
+        let isCard = style == .cards, isColumn = style.isColumn
+        let shape = ListRowShape(radius: isCard || isColumn ? 26 : 0, top: isColumn || isCard && isFirst, bottom: isColumn || isCard && isLast)
         let isSelected = self.isSelected, checks = isEditing && canCheck, deletes = isEditing && delete != nil
         // Measured: the minus and the check take 22 points each, 18 apart and from the content.
         let edits = CGFloat((checks ? 1 : 0) + (deletes ? 1 : 0)) * 40
-        let below = separator.bottomVisibility == .visible || separator.bottomVisibility == .automatic && !isSelected && (!isLast || !style.hasRowGround)
-        let above = separator.topVisibility == .visible || separator.topVisibility == .automatic && !isSelected && isFirst && !style.hasRowGround
+        let lines = !style.isSidebar
+        let below = separator.bottomVisibility == .visible || separator.bottomVisibility == .automatic && lines && !isSelected && (!isLast || !style.hasRowGround)
+        let above = separator.topVisibility == .visible || separator.topVisibility == .automatic && lines && style != .contentColumn && !isSelected && isFirst && !style.hasRowGround
         let afterSection = isFirst && position.index > 0 && (position.previous == .sectionEnd || position.previous == .footer)
-        return _TouchRowLayout(leading: insets.leading + edits, trailing: isCard ? 20 : 16, linesAbove: above, linesBelow: below) {
+        return _TouchRowLayout(leading: insets.leading + edits, trailing: side, linesAbove: above, linesBelow: below) {
             HStack(spacing: 0) {
                 if edits > 0 {
                     HStack(spacing: 18) {
@@ -209,9 +250,8 @@ extension _ListRowModifier {
             if above { _TouchRowLine(color: separator.topTint) }
             if below { _TouchRowLine(color: separator.bottomTint) }
         }
-        .background { _TouchRowGround(isSelected: isSelected, background: background, shape: shape, fills: style.hasRowGround) }
+        .background { _TouchRowGround(isSelected: isSelected, isColumn: isColumn, background: background, shape: shape, fills: style.hasRowGround) }
         .modifier(_ListRowEffect(shape: shape))
-        .environment(\._listLabelTint, itemTint)
         .modifier(_OptionalTap(action: isEditing ? check : canCheck ? nil : select))
         .modifier(_SwipeRow(groups: swipeActions, delete: delete, isEditing: isEditing))
         .modifier(_OptionalReorder(reorder: isEditing ? nil : reorder))
@@ -231,7 +271,7 @@ struct _TouchSectionText<Content: View>: View {
 
     var body: some View {
         if context?.style.isSidebar == true {
-            _ListSectionHeader(content: content)
+            content.font(.body).foregroundStyle(.secondary)
         } else if role == .header {
             content
                 .font(prominence == .increased ? .title3.weight(.bold) : .headline)
@@ -239,7 +279,7 @@ struct _TouchSectionText<Content: View>: View {
         } else {
             content
                 .font(context?.style == .plain ? .body : .footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(context?.style == .plain ? HierarchicalShapeStyle.primary : .secondary)
         }
     }
 }

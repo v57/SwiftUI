@@ -7,7 +7,7 @@ import CoreGraphics
 
 struct _TouchSheet: View {
     let entry: PresentationEntry
-    @Environment(\.horizontalSizeClass) private var widthClass
+    @Environment(\._windowWidthClass) private var widthClass
     @Environment(\.colorScheme) private var scheme
     @State private var chosen: PresentationDetent?
     @State private var drag: CGFloat = 0
@@ -26,7 +26,7 @@ struct _TouchSheet: View {
                         .contentShape(Rectangle())
                         .onTapGesture { entry.interactiveDismiss() }
                 }
-                if isCompact { bottomCard(room, bottom: bottom) } else { centerCard(room) }
+                if isCompact { bottomCard(room, bottom: bottom) } else { centerCard(room).offset(y: (bottom - proxy.safeAreaInsets.top) / 2) }
             }
             .frame(width: room.width, height: room.height, alignment: isCompact ? .bottom : .center)
         }
@@ -129,9 +129,9 @@ struct _TouchSheet: View {
     private func centerCard(_ room: CGSize) -> some View {
         let sizing = appearance.sizing
         let isPage = sizing == .page
-        let limit = CGSize(width: min(room.width - 40, isPage ? 800 : sizing.idealSize?.width ?? 580), height: min(room.height - 40, isPage ? 960 : sizing.idealSize?.height ?? 680))
+        let limit = CGSize(width: min(room.width - 40, isPage ? 800 : sizing.idealSize?.width ?? 580), height: min(room.height - 40, isPage ? 960 : sizing.idealSize?.height ?? 660))
         let fits = sizing == .fitted
-        return _PresentationContent(entry: entry).environment(\._isRaised, true).frame(maxWidth: fits ? nil : .infinity, maxHeight: fits ? nil : .infinity)
+        return _PresentationContent(entry: entry).environment(\._isRaised, true).environment(\.horizontalSizeClass, isPage ? .regular : .compact).frame(maxWidth: fits ? nil : .infinity, maxHeight: fits ? nil : .infinity)
         .frame(width: fits ? nil : limit.width, height: fits ? nil : limit.height)
         .background(RoundedRectangle(cornerRadius: radius).fill(ground))
         .clipShape(RoundedRectangle(cornerRadius: radius))

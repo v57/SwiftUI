@@ -7,7 +7,7 @@ import CoreGraphics
 struct _TouchPopover: View {
     let entry: PresentationEntry
     let anchor: CGRect?
-    @Environment(\.horizontalSizeClass) private var widthClass
+    @Environment(\._windowWidthClass) private var widthClass
     @Environment(\.self) private var environment
 
     var body: some View {
