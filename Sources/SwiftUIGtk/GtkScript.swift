@@ -748,6 +748,7 @@ enum GtkScript {
             case .mask: name = "Mask"
             case .maskSource: name = "MaskSource"
             case .group: name = "Group"
+            case .blur(let radius, _): name = "Blur \(radius)"
             case .focusable(let wants, _): name = "Focusable\(wants ? " focused" : "")"
             case .pointer: name = "Pointer"
             case .colorFilter: name = "ColorFilter"

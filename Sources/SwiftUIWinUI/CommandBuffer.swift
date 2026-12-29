@@ -367,7 +367,7 @@ extension ByteWriter {
         case .shadow(let shadow): u8(6); self.shadow(shadow)
         case .mask: u8(7)
         case .maskSource: u8(8)
-        case .group: u8(9)
+        case .group, .blur: u8(9)
         case let .focusable(wantsFocus, showsFocusRing): u8(10); bool(wantsFocus); bool(showsFocusRing)
         case .pointer: u8(11)
         case .colorFilter(let filter):

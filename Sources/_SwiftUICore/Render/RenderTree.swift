@@ -248,6 +248,8 @@ public enum DisplayEffect: Equatable, Sendable {
     case colorFilter(ColorFilter)
     /// How the view composites with what is behind it.
     case blendMode(BlendMode)
+    /// A Gaussian blur of the view's rendering (`blur`); an opaque one keeps the view's edges.
+    case blur(radius: CGFloat, isOpaque: Bool)
     /// The hit-testing area of the content (`contentShape`), in the view's coordinates.
     case contentShape(Path)
     #if os(iOS)

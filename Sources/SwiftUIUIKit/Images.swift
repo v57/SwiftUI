@@ -191,7 +191,25 @@ struct ColorFilterChain: Hashable {
 
     func apply(_ gradient: ResolvedGradient) -> ResolvedGradient {
         var gradient = gradient
-        for index in gradient.stops.indices { gradient.stops[index].color = apply(gradient.stops[index].color) }
+        // Filters aren't linear (they clamp): the colours between two stops are filtered too.
+        var stops: [ResolvedGradient.Stop] = []
+        for (index, stop) in gradient.stops.enumerated() {
+            if index > 0, gradient.stops[index - 1].color != stop.color {
+                let from = gradient.stops[index - 1]
+                for step in 1..<16 {
+                    let t = CGFloat(step) / 16
+                    var between = stop
+                    between.location = from.location + (stop.location - from.location) * t
+                    let f = Float(t), a = from.color, b = stop.color
+                    between.color = Color.Resolved(red: a.red + (b.red - a.red) * f, green: a.green + (b.green - a.green) * f,
+                                                   blue: a.blue + (b.blue - a.blue) * f, opacity: a.opacity + (b.opacity - a.opacity) * f)
+                    stops.append(between)
+                }
+            }
+            stops.append(stop)
+        }
+        for index in stops.indices { stops[index].color = apply(stops[index].color) }
+        gradient.stops = stops
         return gradient
     }
 

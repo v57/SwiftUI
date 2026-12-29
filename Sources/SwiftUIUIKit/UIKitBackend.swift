@@ -40,6 +40,7 @@ public final class UIKitBackend: RenderBackend {
         case .slider: view = SliderNodeView()
         case .scrollView: view = ScrollNodeView()
         case .effect(.maskSource): view = MaskSourceNodeView()
+        case .effect(.blur): view = BlurNodeView()
         case .effect, .empty: view = EffectNodeView()
         case .datePicker: view = DatePickerNodeView()
         case .colorWell: view = ColorWellNodeView()
@@ -58,14 +59,17 @@ public final class UIKitBackend: RenderBackend {
 
     public func updateContent(of view: AnyObject, node: RenderNode) {
         (view as! NodeView).show(node.content, backend: self)
+        BlurNodeView.changed(view)
     }
 
     public func setFrame(of view: AnyObject, node: RenderNode) {
         (view as! NodeView).nodeFrame = node.frame
+        BlurNodeView.changed(view)
     }
 
     public func setPresentation(of view: AnyObject, node: RenderNode) {
         (view as! NodeView).applyPresentation(node.presentation)
+        BlurNodeView.changed(view)
     }
 
     public func updateAccessibility(of view: AnyObject, node: RenderNode) {
@@ -73,6 +77,7 @@ public final class UIKitBackend: RenderBackend {
     }
 
     public func setChildren(of view: AnyObject, node: RenderNode, to children: [AnyObject]) {
+        defer { BlurNodeView.changed(view) }
         let container = (view as? NodeView)?.childContainer ?? view as! UIView
         var views = children.map { $0 as! UIView }
         if let effect = view as? EffectNodeView, case .effect(.mask) = node.content {
@@ -95,6 +100,7 @@ public final class UIKitBackend: RenderBackend {
 
     public func replaceChildren(of view: AnyObject, node: RenderNode, range: Range<Int>, with children: [AnyObject], all: [AnyObject]) {
         if case .effect(.mask) = node.content { return setChildren(of: view, node: node, to: all) }
+        defer { BlurNodeView.changed(view) }
         let container = (view as? NodeView)?.childContainer ?? view as! UIView
         let current = container.subviews
         // Only when the view still holds the list the renderer last gave it.
@@ -122,6 +128,7 @@ public final class UIKitBackend: RenderBackend {
     }
 
     public func didCommit() {
+        BlurNodeView.drawPending()
         guard commitDepth > 0 else { return }
         commitDepth -= 1
         if commitDepth == 0 { CATransaction.commit() }
@@ -342,7 +349,10 @@ enum UIKitControls {
             }
         case .slider: return ControlMetrics(minSize: CGSize(width: 0, height: sliderHeight))
         case let .datePicker(date, time, style):
-            return ControlMetrics(minSize: pickerSize(date: date, time: time, style: style))
+            let size = pickerSize(date: date, time: time, style: style)
+            // A calendar fills the width it gets.
+            if style == .graphical, date { return ControlMetrics(minSize: CGSize(width: 280, height: time ? 416.67 : 374.67), idealWidth: 320) }
+            return ControlMetrics(minSize: size)
         }
     }
 

@@ -1,10 +1,130 @@
 #if os(iOS)
+import CoreImage.CIFilterBuiltins
 import UIKit
 import _SwiftUICore
 
 /// The content of `.mask { … }`: its container's mask, never shown itself.
 final class MaskSourceNodeView: NodeView {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? { nil }
+}
+
+/// A blurred view. UIKit has no public blur for a layer's content, so this draws the content into an image, blurs that
+/// and shows it in the content's place; the content stays in the hierarchy (it takes touches) behind an empty mask.
+/// The image is made again when something inside changed. Views drawn elsewhere (video, materials) don't show in it.
+final class BlurNodeView: NodeView {
+    private let content = UIView()
+    private let image = CALayer()
+    private let hiding = CALayer()
+    private var radius: CGFloat = 0
+    private var isOpaqueBlur = false
+    private var sharp: (image: CGImage, frame: CGRect)?
+
+    override var childContainer: UIView { content }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        content.layer.anchorPoint = .zero
+        addSubview(content)
+        image.anchorPoint = .zero
+        image.contentsGravity = .resize
+        layer.addSublayer(image)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutContents() { content.bounds.size = bounds.size }
+
+    override func apply(_ content: RenderContent, backend: UIKitBackend) {
+        guard case .effect(.blur(let radius, let isOpaque)) = content, radius != self.radius || isOpaque != isOpaqueBlur else { return }
+        self.radius = radius
+        isOpaqueBlur = isOpaque
+        update()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil else { return sharp = nil }
+        Self.live.add(self)
+        Self.pending.add(self)
+        // Outside a commit (a container that shows its views itself)
+        DispatchQueue.main.async { Self.drawPending() }
+    }
+
+    // MARK: Changes inside
+
+    private static let live = NSHashTable<BlurNodeView>.weakObjects()
+    private static let pending = NSHashTable<BlurNodeView>.weakObjects()
+
+    /// A view got something new to show: the blurred ones around it are drawn again after the commit.
+    static func changed(_ view: AnyObject) {
+        guard live.count > 0 else { return }
+        var current = view as? UIView
+        while let view = current {
+            if let blur = view as? BlurNodeView { pending.add(blur) }
+            current = view.superview
+        }
+    }
+
+    static func drawPending() {
+        guard pending.count > 0 else { return }
+        let views = pending.allObjects
+        pending.removeAllObjects()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        // Inner ones first: their images are in the outer ones'
+        for view in views.sorted(by: { $0.depth > $1.depth }) where view.window != nil {
+            view.sharp = nil
+            view.update()
+        }
+        CATransaction.commit()
+    }
+
+    private var depth: Int { sequence(first: self as UIView, next: \.superview).reduce(0) { count, _ in count + 1 } }
+
+    // MARK: Drawing
+
+    private static let context = CIContext(options: [.workingColorSpace: NSNull(), .cacheIntermediates: false])
+
+    private func update() {
+        guard radius > 0.1 else {
+            content.layer.mask = nil
+            image.contents = nil
+            sharp = nil
+            return
+        }
+        guard window != nil, bounds.width > 0, bounds.height > 0 else { return }
+        if sharp == nil { sharp = drawContent() }
+        guard let sharp else { return }
+        content.layer.mask = hiding
+        let scale = CGFloat(sharp.image.width) / sharp.frame.width
+        let source = CIImage(cgImage: sharp.image)
+        let margin = isOpaqueBlur ? 0 : (radius * 3 * scale).rounded(.up)
+        let blurred = (isOpaqueBlur ? source.clampedToExtent() : source).applyingGaussianBlur(sigma: Double(radius * scale))
+        let extent = source.extent.insetBy(dx: -margin, dy: -margin)
+        guard let result = Self.context.createCGImage(blurred, from: extent) else { return }
+        image.contents = result
+        image.frame = sharp.frame.insetBy(dx: -margin / scale, dy: -margin / scale)
+    }
+
+    private func drawContent() -> (image: CGImage, frame: CGRect)? {
+        var frame = bounds
+        if !isOpaqueBlur { for child in content.subviews where child.frame.width > 0 { frame = frame.union(child.frame) } }
+        // What is outside the screen by more than its size isn't worth the memory.
+        frame = frame.intersection(bounds.insetBy(dx: -bounds.width - 1000, dy: -bounds.height - 1000))
+        // A strong blur needs few pixels.
+        let scale = min(UIKitText.pixelScale, max(0.25, 8 / max(radius, 1)))
+        let width = Int((frame.width * scale).rounded(.up)), height = Int((frame.height * scale).rounded(.up))
+        guard width > 0, height > 0, width * height < 40_000_000, let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: scale, y: -scale)
+        context.translateBy(x: -frame.minX, y: -frame.minY)
+        content.layer.mask = nil
+        content.layoutIfNeeded()
+        content.layer.render(in: context)
+        return context.makeImage().map { ($0, CGRect(x: frame.minX, y: frame.minY, width: CGFloat(width) / scale, height: CGFloat(height) / scale)) }
+    }
 }
 
 /// A container with a display effect, and the touch target of gestures: tap targets, pointer handlers, press states,
@@ -38,7 +158,7 @@ final class EffectNodeView: NodeView {
         case .opacity(let value): alpha = CGFloat(value)
         case .clip(let path): clip = path.cgPath
         case .tapTarget: isTapTarget = true
-        case .mask, .maskSource, .group, .pointer: break
+        case .mask, .maskSource, .group, .pointer, .blur: break
         case let .transform(offset, scale, rotation, anchor):
             geometry = .anchored(offset: offset, scale: scale, rotationDegrees: rotation, anchor: anchor)
         case .projection(let matrix): geometry = .projection(matrix)

@@ -45,6 +45,14 @@ public struct _BlendModeEffect: PlatformEffectModifier, Equatable {
     func effect(size: CGSize) -> DisplayEffect { .blendMode(mode) }
 }
 
+public struct _BlurEffect: PlatformEffectModifier, Equatable {
+    static var hasActions: Bool { false }
+    let radius: CGFloat
+    let isOpaque: Bool
+    static var pathComponent: String { "blur" }
+    func effect(size: CGSize) -> DisplayEffect { .blur(radius: max(0, radius), isOpaque: isOpaque) }
+}
+
 /// Redacted content (`redacted(reason: .placeholder)`): text and images draw as placeholders.
 struct RedactionReasonsKey: EnvironmentKey { static let defaultValue: RedactionReasons = [] }
 
@@ -77,6 +85,8 @@ extension View {
     public func colorMultiply(_ color: Color) -> some View { modifier(_ColorMultiplyModifier(color: color)) }
     public func luminanceToAlpha() -> some View { modifier(_ColorFilterEffect(filter: .luminanceToAlpha)) }
     public func blendMode(_ mode: BlendMode) -> some View { modifier(_BlendModeEffect(mode: mode)) }
+    /// Blurs the view's rendering (iOS and macOS; the other backends show it sharp).
+    public func blur(radius: CGFloat, opaque: Bool = false) -> some View { modifier(_BlurEffect(radius: radius, isOpaque: opaque)) }
 
     public func redacted(reason: RedactionReasons) -> some View {
         transformEnvironment(\.redactionReasons) { $0.formUnion(reason) }

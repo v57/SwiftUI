@@ -884,7 +884,7 @@ extension RenderContent {
         case let (.text(x), .text(y)): return x.string == y.string && x.font == y.font
         case let (.effect(x), .effect(y)):
             switch (x, y) {
-            case (.opacity, .opacity), (.transform, .transform), (.clip, .clip), (.shadow, .shadow), (.projection, .projection): return true
+            case (.opacity, .opacity), (.transform, .transform), (.clip, .clip), (.shadow, .shadow), (.projection, .projection), (.blur, .blur): return true
             case let (.colorFilter(f0), .colorFilter(f1)): return ColorFilter.interpolate(f0, f1, 0) != nil
             default: return false
             }
@@ -924,6 +924,8 @@ extension RenderContent {
                 return .effect(.clip(.interpolate(p0, p1, t)))
             case let (.shadow(s0), .shadow(s1)):
                 return .effect(.shadow(ResolvedShadow.interpolate(s0, s1, t)))
+            case let (.blur(r0, _), .blur(r1, isOpaque)):
+                return .effect(.blur(radius: lerp(r0, r1, t), isOpaque: isOpaque))
             case let (.colorFilter(f0), .colorFilter(f1)):
                 return .effect(.colorFilter(ColorFilter.interpolate(f0, f1, t) ?? f1))
             case let (.projection(m0), .projection(m1)):

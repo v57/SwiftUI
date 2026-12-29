@@ -1262,6 +1262,11 @@ class EffectNodeView: FlippedView, PlatformNodeView {
         case let .colorFilter(filter):
             layerUsesCoreImageFilters = true
             layer?.filters = AppKitFilters.filters(for: filter)
+        case let .blur(radius, isOpaque):
+            guard radius > 0 else { break }
+            layerUsesCoreImageFilters = true
+            layer?.filters = AppKitFilters.blur(radius: radius, isOpaque: isOpaque)
+            layer?.masksToBounds = isOpaque
         case let .blendMode(mode):
             layerUsesCoreImageFilters = true
             layer?.compositingFilter = AppKitFilters.compositingFilter(for: mode)
@@ -1560,6 +1565,14 @@ enum AppKitGradients {
 
 /// Core Image filters for color effects and blend modes.
 enum AppKitFilters {
+    static func blur(radius: CGFloat, isOpaque: Bool) -> [CIFilter] {
+        let blur = CIFilter(name: "CIGaussianBlur")!
+        blur.setValue(radius, forKey: kCIInputRadiusKey)
+        guard isOpaque, let clamp = CIFilter(name: "CIAffineClamp") else { return [blur] }
+        clamp.setValue(NSAffineTransform(), forKey: kCIInputTransformKey)
+        return [clamp, blur]
+    }
+
     static func filters(for filter: ColorFilter) -> [CIFilter] {
         switch filter {
         case .grayscale(let amount):

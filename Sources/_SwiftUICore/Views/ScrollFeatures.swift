@@ -274,7 +274,7 @@ extension View {
 // MARK: - Visual effects
 
 /// Geometry-independent rendering effects (`visualEffect`, `scrollTransition`). Only affect
-/// rendering, never layout. Color filters and blurs are accepted and ignored.
+/// rendering, never layout.
 public protocol VisualEffect: Sendable {
     func _apply(to values: inout _VisualEffectValues)
 }
@@ -285,6 +285,10 @@ public struct _VisualEffectValues: Equatable, Sendable {
     public var scaleAnchor = UnitPoint.center
     public var offset = CGSize.zero
     public var rotationDegrees: Double = 0
+    /// Color filters, in the order they are applied
+    public var filters: [ColorFilter] = []
+    public var blurRadius: CGFloat?
+    public var isBlurOpaque = false
 
     static func interpolate(_ a: Self, _ b: Self, _ t: Double) -> Self {
         func lerp(_ x: CGFloat, _ y: CGFloat) -> CGFloat { x + (y - x) * CGFloat(t) }
@@ -293,7 +297,12 @@ public struct _VisualEffectValues: Equatable, Sendable {
             scale: CGSize(width: lerp(a.scale.width, b.scale.width), height: lerp(a.scale.height, b.scale.height)),
             scaleAnchor: t < 0.5 ? a.scaleAnchor : b.scaleAnchor,
             offset: CGSize(width: lerp(a.offset.width, b.offset.width), height: lerp(a.offset.height, b.offset.height)),
-            rotationDegrees: a.rotationDegrees + (b.rotationDegrees - a.rotationDegrees) * t
+            rotationDegrees: a.rotationDegrees + (b.rotationDegrees - a.rotationDegrees) * t,
+            filters: b.filters.enumerated().map { index, filter in
+                a.filters.indices.contains(index) ? ColorFilter.interpolate(a.filters[index], filter, t) ?? filter : filter
+            },
+            blurRadius: b.blurRadius.map { lerp(a.blurRadius ?? 0, $0) },
+            isBlurOpaque: b.isBlurOpaque
         )
     }
 
@@ -332,16 +341,18 @@ extension VisualEffect {
         then { $0.scale.width *= x; $0.scale.height *= y; $0.scaleAnchor = anchor }
     }
     public func rotationEffect(_ angle: Angle, anchor: UnitPoint = .center) -> _VisualEffectStep { then { $0.rotationDegrees += angle.degrees } }
-    public func blur(radius: CGFloat, opaque: Bool = false) -> _VisualEffectStep { then { _ in } }
-    public func brightness(_ amount: Double) -> _VisualEffectStep { then { _ in } }
-    public func contrast(_ amount: Double) -> _VisualEffectStep { then { _ in } }
-    public func saturation(_ amount: Double) -> _VisualEffectStep { then { _ in } }
-    public func grayscale(_ amount: Double) -> _VisualEffectStep { then { _ in } }
-    public func hueRotation(_ angle: Angle) -> _VisualEffectStep { then { _ in } }
+    public func blur(radius: CGFloat, opaque: Bool = false) -> _VisualEffectStep {
+        then { $0.blurRadius = ($0.blurRadius ?? 0) + radius; $0.isBlurOpaque = opaque }
+    }
+    public func brightness(_ amount: Double) -> _VisualEffectStep { then { $0.filters.append(.brightness(amount)) } }
+    public func contrast(_ amount: Double) -> _VisualEffectStep { then { $0.filters.append(.contrast(amount)) } }
+    public func saturation(_ amount: Double) -> _VisualEffectStep { then { $0.filters.append(.saturation(amount)) } }
+    public func grayscale(_ amount: Double) -> _VisualEffectStep { then { $0.filters.append(.grayscale(amount)) } }
+    public func hueRotation(_ angle: Angle) -> _VisualEffectStep { then { $0.filters.append(.hueRotation(angle.radians)) } }
     public func colorMultiply(_ color: Color) -> _VisualEffectStep { then { _ in } }
 }
 
-/// Renders computed visual effect values through opacity and transform platform effects.
+/// Renders computed visual effect values through opacity, transform, filter and blur platform effects.
 @MainActor
 func makeVisualEffect(values: Attribute<_VisualEffectValues>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
     let geometry = inputs.geometry
@@ -352,6 +363,22 @@ func makeVisualEffect(values: Attribute<_VisualEffectValues>, inputs: _ViewInput
         let correction = current.anchorCorrection(for: geometry.valueIfPresent?.size ?? .zero)
         return _TransformEffect(offset: CGSize(width: current.offset.width + correction.width, height: current.offset.height + correction.height),
                                 scale: current.scale, rotation: current.rotationDegrees)
+    }
+    // An effect applies the same filters whatever the geometry: what it uses now is what gets a node.
+    let used = AnyAttribute.withoutDependencies { values.value }
+    var body = body
+    for (index, filter) in used.filters.enumerated() {
+        let value = Attribute<_ColorFilterEffect>(inputs.subgraph, isEqual: { $0 == $1 }) {
+            let filters = values.value.filters
+            return _ColorFilterEffect(filter: filters.indices.contains(index) ? filters[index] : filter)
+        }
+        let content = body
+        body = { _ColorFilterEffect._makeView(modifier: _GraphValue(value), inputs: $0, body: content) }
+    }
+    if used.blurRadius != nil {
+        let blur = Attribute<_BlurEffect>(inputs.subgraph, isEqual: { $0 == $1 }) { _BlurEffect(radius: values.value.blurRadius ?? 0, isOpaque: values.value.isBlurOpaque) }
+        let content = body
+        body = { _BlurEffect._makeView(modifier: _GraphValue(blur), inputs: $0, body: content) }
     }
     return _OpacityEffect._makeView(modifier: _GraphValue(opacity), inputs: inputs) { inner in
         _TransformEffect._makeView(modifier: _GraphValue(transform), inputs: inner, body: body)

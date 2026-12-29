@@ -336,6 +336,7 @@ final class GtkNode {
             let content = cairo_pop_group(cr)
             GtkDrawing.paintFiltered(content, filter: filter, in: cr, size: size)
             cairo_pattern_destroy(content)
+        case .blur: drawChildren(cr, backend: backend)
         case .blendMode(let mode):
             cairo_push_group(cr)
             drawChildren(cr, backend: backend)

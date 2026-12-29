@@ -187,6 +187,23 @@ struct ScrollFeatureTests {
         #expect(log.events == ["idle->interacting", "interacting->idle"])
     }
 
+    @Test func blurAndVisualEffectFilters() {
+        struct Screen: View {
+            let radius: CGFloat
+            var body: some View {
+                Color.red.frame(width: 50, height: 40).blur(radius: radius)
+                Color.blue.frame(width: 50, height: 40).visualEffect { effect, proxy in
+                    effect.saturation(0.5).brightness(0.1).blur(radius: proxy.size.width / 10)
+                }
+            }
+        }
+        let host = TestHost(VStack { Screen(radius: 3) })
+        let effects = host.allViews.compactMap { view -> DisplayEffect? in if case .effect(let effect) = view.content { effect } else { nil } }
+        #expect(effects.contains(.blur(radius: 3, isOpaque: false)))
+        #expect(effects.contains(.blur(radius: 5, isOpaque: false)))
+        #expect(effects.contains(.colorFilter(.saturation(0.5))) && effects.contains(.colorFilter(.brightness(0.1))))
+    }
+
     @Test func visualEffectUsesGeometry() {
         let host = TestHost(
             Color.red.frame(width: 50, height: 40).visualEffect { effect, proxy in effect.offset(y: proxy.size.height) },
