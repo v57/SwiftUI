@@ -286,7 +286,7 @@ public struct UIGestureRecognizerRepresentableCoordinateSpaceConverter {
 
     public func location(in space: some CoordinateSpaceProtocol) -> CGPoint {
         guard let recognizer = recognizer() else { return .zero }
-        guard case .local = space.coordinateSpace else { return recognizer.location(in: recognizer.view?.firstAncestor(GraphHostingView.self)) }
+        guard case .local = space.coordinateSpace else { return recognizer.location(in: recognizer.view?.graphHost) }
         return localLocation
     }
 

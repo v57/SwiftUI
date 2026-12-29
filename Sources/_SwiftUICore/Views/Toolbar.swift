@@ -30,6 +30,10 @@ public struct ToolbarButton {
     public var help: String?
     public var isEnabled = true
     public var isDestructive = false
+    /// Filled (iOS): `buttonStyle(.borderedProminent)`, the role `confirm`
+    public var isProminent = false
+    /// Never in one capsule with others (iOS)
+    public var standsAlone = false
     public var action: @MainActor () -> Void
 }
 
@@ -60,6 +64,8 @@ public struct ToolbarSearchField {
     public var text: String
     /// `navigationBarDrawer`: under the title (iOS).
     public var isInDrawer = false
+    /// The search is on: on a phone it has the screen for itself.
+    public var isEditing = false
 }
 
 extension ToolbarEntry: Equatable {
@@ -68,8 +74,8 @@ extension ToolbarEntry: Equatable {
             && GraphComparison.isIdentical(lhs.content, rhs.content)
             && lhs.button?.title == rhs.button?.title && lhs.button?.systemImage == rhs.button?.systemImage
             && lhs.button?.isEnabled == rhs.button?.isEnabled && lhs.button?.help == rhs.button?.help
-            && (lhs.button == nil) == (rhs.button == nil)
-            && lhs.search?.text == rhs.search?.text && lhs.search?.prompt == rhs.search?.prompt
+            && (lhs.button == nil) == (rhs.button == nil) && lhs.button?.isProminent == rhs.button?.isProminent
+            && lhs.search?.text == rhs.search?.text && lhs.search?.prompt == rhs.search?.prompt && lhs.search?.isEditing == rhs.search?.isEditing
             && lhs.hostedSearch == rhs.hostedSearch && lhs.space == rhs.space
     }
 }
@@ -342,7 +348,14 @@ extension Button: _ToolbarButtonConvertible {
         } else {
             return nil
         }
+        #if os(iOS)
+        // A tint, a style or a shortcut is the hosted view's to draw or to answer.
+        guard environment._barTintIsDefault, environment.buttonStyle == .automatic, environment.customButtonStyle == nil, environment.font == nil, environment.foregroundStyle == nil, environment.keyboardShortcut == nil else { return nil }
+        if let text = label as? Text, text.isStyled { return nil }
+        return ToolbarButton(title: title, systemImage: image, isEnabled: environment.isEnabled, isDestructive: role == .destructive, isProminent: role == .confirm, action: action)
+        #else
         return ToolbarButton(title: title, systemImage: image, isEnabled: environment.isEnabled, isDestructive: role == .destructive, action: action)
+        #endif
     }
 }
 
@@ -351,7 +364,7 @@ extension EditButton: _ToolbarButtonConvertible {
     func _toolbarButton(environment: EnvironmentValues) -> ToolbarButton? {
         guard let editMode = environment.editMode else { return nil }
         let isEditing = editMode.wrappedValue.isEditing
-        return ToolbarButton(title: isEditing ? "Done" : "Edit", isEnabled: environment.isEnabled) {
+        return ToolbarButton(title: isEditing ? "Done" : "Edit", systemImage: isEditing ? "checkmark" : nil, isEnabled: environment.isEnabled, isProminent: isEditing, standsAlone: true) {
             withAnimation(.easeInOut(duration: 0.3)) { editMode.wrappedValue = isEditing ? .inactive : .active }
         }
     }
@@ -362,6 +375,10 @@ extension ModifiedContent: _ToolbarButtonConvertible where Content: View, Modifi
     func _toolbarButton(environment: EnvironmentValues) -> ToolbarButton? {
         var environment = environment
         if let writer = modifier as? _EnvironmentApplying { writer._apply(to: &environment) }
+        #if os(iOS)
+        // A sheet, a task, a change to watch…: the view has to be there.
+        guard modifier is _EnvironmentApplying || modifier is _HelpModifier || modifier is EmptyModifier else { return nil }
+        #endif
         guard var button = _SwiftUICore._toolbarButton(for: content, environment: environment) else { return nil }
         if let help = modifier as? _HelpModifier, button.help == nil { button.help = help.text }
         return button
@@ -406,7 +423,10 @@ struct _ToolbarModifier: ViewModifier {
         var environment = self.environment
         #if os(iOS)
         // Bars show their buttons in the label's colour.
-        if environment.tint == nil { environment.tint = .primary }
+        if environment.tint == nil {
+            environment.tint = .primary
+            environment._barTintIsDefault = true
+        }
         #endif
         let entries = collected.enumerated().map { index, item in
             var entry = ToolbarEntry(

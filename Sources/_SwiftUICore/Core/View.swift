@@ -213,7 +213,13 @@ public struct _ViewInputs {
     var navigationBarMargin: CGFloat = 0
 
     var listInputs: _ViewListInputs {
-        _ViewListInputs(host: host, subgraph: subgraph, environment: environment, depth: depth, path: path, modifierContent: modifierContent, animationScope: animationScope)
+        #if os(iOS)
+        var inputs = _ViewListInputs(host: host, subgraph: subgraph, environment: environment, depth: depth, path: path, modifierContent: modifierContent, animationScope: animationScope)
+        inputs.collectsMenu = collectsMenu
+        return inputs
+        #else
+        return _ViewListInputs(host: host, subgraph: subgraph, environment: environment, depth: depth, path: path, modifierContent: modifierContent, animationScope: animationScope)
+        #endif
     }
 
     var tracer: UpdateTracer { host.tracer }
@@ -256,6 +262,12 @@ public struct _ViewListInputs {
     var animationScope: AnimationScope?
     /// Sections contribute their header, rows and footer as separate list elements (List).
     var flattensSections = false
+    #if os(iOS)
+    /// The views say what they are for a menu (`NativeMenuItemsKey`).
+    var collectsMenu = false
+    #endif
+    /// Inside a section that contributes its rows (`flattensSections`)
+    var isInSection = false
     /// Sections stay single (grouped) elements (Form).
     var groupsSections = false
     /// With `flattensSections`: headers stay as written (Group(sections:)), not list-styled.

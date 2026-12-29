@@ -18,8 +18,15 @@ public final class ViewGraph: AttributeGraphDelegate {
     /// Set for a backend that tracks its window's safe area.
     private var safeAreaInsets: Attribute<SafeAreaInsets>?
     private let environment: Attribute<EnvironmentValues>
+    var rootEnvironment: EnvironmentValues { environment.value }
     private var rootOutputs: _ViewOutputs!
     private(set) var presentations: PresentationRegistry!
+    #if os(iOS)
+    /// For a small part of a window with a graph of its own (a bar's item): where its sheets, popovers and dialogs show.
+    public var presenter: GraphPresenter?
+    #endif
+    /// Called after each update.
+    public var onUpdate: (() -> Void)?
     private var layerOutputs: _ViewOutputs?
     private(set) var rootGeometry: Attribute<ViewGeometry>!
     private var setRoot: ((Any) -> Void)?
@@ -262,6 +269,7 @@ public final class ViewGraph: AttributeGraphDelegate {
             runtimeWarning("View graph did not settle after 16 passes; an onChange/onAppear handler is probably updating state every time.")
         }
         if hasActiveAnimations { onNeedsAnimationFrame?() }
+        onUpdate?()
     }
 
     /// Advances animations to `clock()`: re-evaluates `Animatable` views and interpolates render

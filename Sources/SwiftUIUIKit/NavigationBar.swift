@@ -26,6 +26,7 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate, Navigati
     private let item = UINavigationItem()
     private var searchHost: GraphHostingView?
     private var hosted: [String: GraphHostingView] = [:]
+    private var items: [String: HostedBarItem] = [:]
 
     init(host: GraphHostingView?) {
         self.host = host
@@ -45,19 +46,21 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate, Navigati
     }
 
     private var shownTitle: String? { toolbar.chrome.removesTitle || contents.title?.isEmpty == true ? nil : contents.title }
-    private var isShown: Bool { !contents.isHidden && toolbar.chrome.hasNavigation && (!toolbar.isEmpty || shownTitle != nil) }
+    /// The title and the items make room for the results while the phone's screen is searched.
+    private var isSearching: Bool { toolbar.items.contains { $0.search?.isEditing == true } && host?.traitCollection.horizontalSizeClass == .compact }
+    private var isShown: Bool { !(isSearching && searchIsAtBottom) && !contents.isHidden && toolbar.chrome.hasNavigation && (!toolbar.isEmpty || shownTitle != nil) }
 
     // MARK: The large title
 
     /// It lies under the bar, over the content, and scrolls away with it; then the bar shows the title itself.
     private var largeTitle: UILabel?
-    private let barContainer = PassthroughView()
+    private let barContainer = BarContainer()
     private var largeTitleClip: UIView?
     private weak var scroller: ScrollNodeView?
     private static let barHeight: CGFloat = 54, largeTitleHeight: CGFloat = 52
 
     private var wantsLargeTitle: Bool {
-        guard toolbar.chrome.hasNavigation, shownTitle != nil else { return false }
+        guard toolbar.chrome.hasNavigation, shownTitle != nil, !isSearching else { return false }
         return ![.inline, .inlineLarge].contains(toolbar.chrome.titleDisplayMode ?? .automatic)
     }
 
@@ -117,6 +120,7 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate, Navigati
 
     private func rebuild() {
         showBottom()
+        showKeyboardBar()
         guard isShown else {
             if let bar {
                 bar.removeFromSuperview()
@@ -127,6 +131,7 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate, Navigati
                 searchHost = nil
                 showLargeTitle()
                 hosted = [:]
+                items = items.filter { id, _ in (bottomEntries + keyboardEntries).contains { $0.id == id } }
                 heightChanged?()
             }
             return
@@ -145,7 +150,8 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate, Navigati
         let entries = toolbar.items.filter { $0.search == nil && !Self.isAtBottom($0) && $0.placement != .keyboard && !($0.id == Self.backID && toolbar.chrome.hidesBackButton) }
         let kept = Set(toolbar.items.map(\.id))
         hosted = hosted.filter { kept.contains($0.key) }
-        var leading = entries.filter { Self.leading.contains($0.placement) }.map(barItem)
+        items = items.filter { kept.contains($0.key) }
+        var leading = barItems(entries.filter { Self.leading.contains($0.placement) })
         if toolbar.chrome.hasSidebar, !toolbar.chrome.removesSidebarToggle, let toggle = toolbar.chrome.toggleSidebar {
             let button = UIBarButtonItem(primaryAction: UIAction(image: UIImage(systemName: "sidebar.leading")) { _ in toggle() })
             button.accessibilityLabel = "Toggle Sidebar"
@@ -153,12 +159,14 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate, Navigati
         }
         item.leftBarButtonItems = leading
         // UIKit lists them from the right.
-        item.rightBarButtonItems = entries.filter { !Self.leading.contains($0.placement) && $0.placement != .principal }.map(barItem).reversed()
+        item.rightBarButtonItems = barItems(entries.filter { !Self.leading.contains($0.placement) && $0.placement != .principal }).reversed()
         item.titleView = entries.first { $0.placement == .principal }.map { contentView($0) }
         if wantsLargeTitle { showLargeTitle() } else {
             showLargeTitle()
             item.title = shownTitle
         }
+        if isSearching != barContainer.isHidden { heightChanged?() }
+        edgeBar?.hasWords = !wantsLargeTitle && shownTitle != nil
         refreshSubtitle()
         showSearch(searchIsAtBottom ? nil : toolbar.items.first { $0.search != nil })
     }
@@ -223,7 +231,7 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate, Navigati
             bar.setItems(items, animated: false)
         }
         if searchIsAtBottom, let entry = toolbar.items.first(where: { $0.search != nil }) {
-            let content = AnyView(entry.content.environment(\.self, entry.environment).padding(.horizontal, 28))
+            let content = AnyView(entry.content.environment(\.self, entry.environment).padding(.horizontal, isSearching ? 8 : 28))
             if let bottomSearchHost { bottomSearchHost.graph.setRootView(content) } else {
                 let view = GraphHostingView { ViewGraph(rootView: content, backend: $0) }
                 view.tracksSafeArea = false
@@ -242,6 +250,26 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate, Navigati
         heightChanged?()
     }
 
+    // MARK: Over the keyboard
+
+    private var keyboardBar: KeyboardBar?
+    private var keyboardEntries: [ToolbarEntry] { toolbar.items.filter { $0.search == nil && $0.placement == .keyboard } }
+
+    /// `ToolbarItemPlacement.keyboard`: while a text field is typed in.
+    private func showKeyboardBar() {
+        let entries = keyboardEntries
+        if entries.isEmpty {
+            guard let bar = keyboardBar else { return }
+            keyboardBar = nil
+            if host?.keyboardBar === bar { host?.keyboardBar = nil }
+            return
+        }
+        let bar = keyboardBar ?? KeyboardBar()
+        keyboardBar = bar
+        bar.toolbar.setItems(barItems(entries), animated: false)
+        host?.keyboardBar = bar
+    }
+
     func layoutBottom(width: CGFloat) -> CGFloat {
         guard bottomBar != nil || bottomSearchHost != nil else { return 0 }
         let room: CGFloat = 52
@@ -258,7 +286,28 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate, Navigati
         return room
     }
 
-    private func barItem(_ entry: ToolbarEntry) -> UIBarButtonItem {
+    /// The items of one side of the bar: words beside others share their capsule only as a view.
+    private func barItems(_ entries: [ToolbarEntry]) -> [UIBarButtonItem] {
+        let isGroup = entries.filter { $0.space == nil && $0.button?.standsAlone != true && $0.button?.isProminent != true && $0.id != Self.backID }.count > 1
+        return entries.map { barItem($0, isGroup: isGroup) }
+    }
+
+    private func barItem(_ entry: ToolbarEntry) -> UIBarButtonItem { barItem(entry, isGroup: false) }
+
+    private func hostedItem(_ entry: ToolbarEntry, isGroup: Bool) -> UIBarButtonItem {
+        if let shown = items[entry.id] {
+            shown.prefersView = isGroup
+            shown.update(entry)
+            return shown.item
+        }
+        let made = HostedBarItem(entry, host: host, store: barView)
+        made.prefersView = isGroup
+        made.kindChanged = { [weak self] in self?.rebuild() }
+        items[entry.id] = made
+        return made.item
+    }
+
+    private func barItem(_ entry: ToolbarEntry, isGroup: Bool) -> UIBarButtonItem {
         switch entry.space {
         case .flexible?: return UIBarButtonItem(systemItem: .flexibleSpace)
         case .fixed?:
@@ -267,7 +316,7 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate, Navigati
             return item
         case nil: break
         }
-        guard let button = entry.button else { return UIBarButtonItem(customView: contentView(entry)) }
+        guard let button = entry.button, !isGroup || button.systemImage != nil || button.standsAlone || button.isProminent else { return hostedItem(entry, isGroup: isGroup) }
         let action = UIAction(title: button.systemImage == nil ? button.title ?? "" : "", image: button.systemImage.flatMap { UIImage(systemName: $0) }) { [weak self] _ in
             button.action()
             self?.host?.graph.update()
@@ -276,6 +325,10 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate, Navigati
         item.isEnabled = button.isEnabled
         item.accessibilityLabel = button.title ?? button.help
         item.accessibilityHint = button.help
+        if #available(iOS 26.0, *) {
+            if button.isProminent { item.style = .prominent }
+            if button.standsAlone { item.sharesBackground = false }
+        }
         if entry.placement == .confirmationAction { item.setTitleTextAttributes([.font: UIFont.systemFont(ofSize: 17, weight: .semibold)], for: .normal) }
         return item
     }
@@ -293,8 +346,18 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate, Navigati
         let view = GraphHostingView { ViewGraph(rootView: content, backend: $0) }
         view.tracksSafeArea = false
         view.sizesToContent = true
+        setPresenter(view, entry)
         hosted[entry.id] = view
         return view
+    }
+
+    /// What the view presents goes over the page.
+    private func setPresenter(_ view: GraphHostingView, _ entry: ToolbarEntry) {
+        guard let host else { return }
+        view.graph.presenter = GraphPresenter(graph: host.graph, environment: entry.environment) { [weak view, weak host] in
+            guard let view, let host, view.window != nil else { return .zero }
+            return view.convert(.zero, to: host.backend.rootView)
+        }
     }
 
     private func showSearch(_ entry: ToolbarEntry?) {
@@ -326,7 +389,8 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate, Navigati
         let side = max(16, (host?.layoutMargins.left ?? 0) - (host?.safeAreaInsets.left ?? 0))
         barContainer.frame = CGRect(x: 0, y: 0, width: width, height: height)
         bar.frame = barContainer.bounds.insetBy(dx: side, dy: 0)
-        var bottom = max(Self.barHeight, height)
+        barContainer.isHidden = isSearching
+        var bottom = isSearching ? 0 : max(Self.barHeight, height)
         if largeTitle != nil { bottom += Self.largeTitleHeight }
         if let searchHost {
             let fits = max(44, searchHost.sizeThatFits(ProposedViewSize(width: width, height: nil)).height)
@@ -356,6 +420,44 @@ final class NavigationBarController: NSObject, UINavigationBarDelegate, Navigati
 
     var canGoBack: Bool { back != nil && barView.window != nil }
 }
+
+/// Around the bar: touches between its items go to what the bar is in, as a drag of a sheet by its bar does.
+private final class BarContainer: UIView {
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard let hit = super.hitTest(point, with: event) else { return nil }
+        var view: UIView? = hit
+        while let current = view, current !== self {
+            // The title is a control too, which does nothing.
+            if (current as? UIControl)?.allControlEvents.isEmpty == false || current is UIButton || current is NodeView || current is GraphHostingView { return hit }
+            view = current.superview
+        }
+        return self
+    }
+}
+
+/// The toolbar over the keyboard, only its items' glass
+final class KeyboardBar: UIView {
+    let toolbar = UIToolbar()
+
+    init() {
+        super.init(frame: CGRect(x: 0, y: 0, width: 320, height: 52))
+        autoresizingMask = .flexibleWidth
+        addSubview(toolbar)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        toolbar.frame = bounds.insetBy(dx: 0, dy: 4)
+    }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let hit = super.hitTest(point, with: event)
+        return hit === self || hit === toolbar ? nil : hit
+    }
+}
+
 /// Touches on it go on to what is under it; its subviews take theirs.
 final class PassthroughView: UIView {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {

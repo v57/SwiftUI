@@ -142,6 +142,7 @@ final class EffectNodeView: NodeView {
     private var rowHighlight: CALayer?
 
     private var actions: RenderActions? { node?.actions }
+    var sheetDrag: (@MainActor (SheetDrag) -> SheetDrag.Answer)? { actions?.sheetDrag }
     private var takesPointer: Bool { isTapTarget || actions?.pointer != nil || actions?.pressed != nil || actions?.primary != nil }
 
     override func apply(_ content: RenderContent, backend: UIKitBackend) {
@@ -158,7 +159,7 @@ final class EffectNodeView: NodeView {
         case .opacity(let value): alpha = CGFloat(value)
         case .clip(let path): clip = path.cgPath
         case .tapTarget: isTapTarget = true
-        case .mask, .maskSource, .group, .pointer, .blur: break
+        case .mask, .maskSource, .group, .pointer, .blur, .popover, .menu: break
         case let .transform(offset, scale, rotation, anchor):
             geometry = .anchored(offset: offset, scale: scale, rotationDegrees: rotation, anchor: anchor)
         case .projection(let matrix): geometry = .projection(matrix)
@@ -265,7 +266,7 @@ final class EffectNodeView: NodeView {
 
     override func becomeFirstResponder() -> Bool {
         guard super.becomeFirstResponder() else { return false }
-        if let node { firstAncestor(GraphHostingView.self)?.graph.setFocusedNode(node) }
+        if let node { graphHost?.graph.setFocusedNode(node) }
         actions?.focusChanged?(true)
         return true
     }
@@ -303,8 +304,11 @@ final class EffectNodeView: NodeView {
         let inside = contentShapeContains(point)
         if inside == false { return nil }
         if let hit = childHit(point, with: event) { return hit }
-        if row != nil, bounds.contains(point), let button = rowButton { return button }
-        let takes = takesPointer || isFocusable || actions?.secondaryClick != nil || actions?.dragItem != nil || actions?.drop != nil
+        if row != nil, bounds.contains(point) {
+            if let button = rowMenu { return button }
+            if let button = rowButton { return button }
+        }
+        let takes = takesPointer || contextMenu != nil || isFocusable || actions?.secondaryClick != nil || actions?.dragItem != nil || actions?.drop != nil || actions?.horizontalPan != nil || actions?.heldDrag != nil
         return takes && (inside ?? bounds.contains(point)) ? self : nil
     }
 
@@ -323,6 +327,29 @@ final class EffectNodeView: NodeView {
     }
 
     var isListRow: Bool { row != nil }
+    /// The list row the view is in, or is, when it fills it.
+    var listRow: EffectNodeView? {
+        var view: UIView? = self
+        while let current = view {
+            if let effect = current as? EffectNodeView, effect.isListRow { return effect }
+            view = current.superview
+        }
+        return nil
+    }
+    /// The row's outline, all corners round
+    var rowPath: CGPath? { row.map { UIBezierPath(roundedRect: bounds, cornerRadius: $0.radius).cgPath } }
+
+    /// A picker's or a menu's button that fills this row
+    private var rowMenu: MenuButton? {
+        func find(_ view: UIView) -> MenuButton? {
+            for child in view.subviews {
+                if let menu = child as? MenuNodeView { if menu.fillsRow { return menu.button(covering: self) } else { continue } }
+                if let found = find(child) { return found }
+            }
+            return nil
+        }
+        return find(self)
+    }
 
     /// The row lights up under a finger that presses it.
     func setRowPressed(_ pressed: Bool) {
@@ -353,6 +380,23 @@ final class EffectNodeView: NodeView {
         default: return
         }
         actions?.horizontalPan?(HorizontalPan(phase: phase, translation: recognizer.translation(in: self).x, velocity: recognizer.velocity(in: self).x, width: bounds.width))
+    }
+
+    private var dragHold: UILongPressGestureRecognizer?
+    private var dragStart: CGFloat = 0
+
+    @objc private func heldAndMoved(_ recognizer: UILongPressGestureRecognizer) {
+        guard let drag = actions?.heldDrag else { return }
+        let y = recognizer.location(in: nil).y
+        switch recognizer.state {
+        case .began:
+            dragStart = y
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            drag(.began)
+        case .changed: drag(.moved(y - dragStart))
+        case .ended, .cancelled, .failed: drag(.ended)
+        default: break
+        }
     }
 
     override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
@@ -412,6 +456,9 @@ final class EffectNodeView: NodeView {
         send(.moved, touch)
     }
 
+    override var showsPress: Bool { actions?.pressed != nil }
+    override func showPressed(_ pressed: Bool) { setPressed(pressed) }
+
     private func setPressed(_ pressed: Bool) {
         guard pressed != isPressed else { return }
         isPressed = pressed
@@ -426,7 +473,7 @@ final class EffectNodeView: NodeView {
             if fingers.count == 1 {
                 lead = .zero
                 touchStart = touch.location(in: nil)
-                firstAncestor(GraphHostingView.self)?.pinchTarget = actions?.pointer == nil ? nil : self
+                graphHost?.pinchTarget = actions?.pointer == nil ? nil : self
                 setPressed(true)
                 send(.began, touch)
             } else if actions?.pointer != nil {
@@ -529,8 +576,20 @@ final class EffectNodeView: NodeView {
     private var dragInteraction: UIDragInteraction?
     private var dropInteraction: UIDropInteraction?
     private var openedMenu = false
+    private var contextMenu: ContextMenu?
+
+    private func updateMenu() {
+        let holds = if case .effect(.menu(_, true))? = node?.content { true } else { false }
+        guard holds != (contextMenu != nil) else { return }
+        if let contextMenu { removeInteraction(contextMenu.interaction) }
+        contextMenu = holds ? ContextMenu(view: self) : nil
+    }
+
+    /// The shape lifted out of the page with a context menu
+    var previewPath: CGPath? { hitShape }
 
     private func updateInteractions() {
+        updateMenu()
         isMultipleTouchEnabled = actions?.pointer != nil
         let drags = actions?.dragItem != nil
         if (actions?.horizontalPan != nil) != (swipeRecognizer != nil) {
@@ -543,6 +602,16 @@ final class EffectNodeView: NodeView {
                 pan.maximumNumberOfTouches = 1
                 addGestureRecognizer(pan)
                 swipeRecognizer = pan
+            }
+        }
+        if (actions?.heldDrag != nil) != (dragHold != nil) {
+            if let dragHold {
+                removeGestureRecognizer(dragHold)
+                self.dragHold = nil
+            } else {
+                let hold = UILongPressGestureRecognizer(target: self, action: #selector(heldAndMoved))
+                addGestureRecognizer(hold)
+                dragHold = hold
             }
         }
         if (actions?.secondaryClick != nil) != (holdRecognizer != nil) {
@@ -615,7 +684,7 @@ extension EffectNodeView: UIDragInteractionDelegate {
 
     func dragInteraction(_ interaction: UIDragInteraction, sessionWillBegin session: any UIDragSession) {
         // Moving on from an open menu closes it.
-        if openedMenu { firstAncestor(GraphHostingView.self)?.dismissTopPresentation() }
+        if openedMenu { graphHost?.dismissTopPresentation() }
         openedMenu = false
         DragSessions.update(.active)
     }

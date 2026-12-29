@@ -85,19 +85,29 @@ struct _TouchRowGround: View {
     let fills: Bool
     @Environment(\._isRaised) private var isRaised
     @Environment(\._isOnGlass) private var isOnGlass
+    @Environment(\._rowSwipe) private var swipe
 
     var body: some View {
+        // Swiped aside it is lighter, with a round end where its actions come out.
+        let top = self.shape.top ? self.shape.radius : 0, bottom = self.shape.bottom ? self.shape.radius : 0, round = min(26, abs(swipe))
         let shape = UnevenRoundedRectangle(
-            topLeadingRadius: self.shape.top ? self.shape.radius : 0, bottomLeadingRadius: self.shape.bottom ? self.shape.radius : 0,
-            bottomTrailingRadius: self.shape.bottom ? self.shape.radius : 0, topTrailingRadius: self.shape.top ? self.shape.radius : 0)
+            topLeadingRadius: swipe > 0 ? max(top, round) : top, bottomLeadingRadius: swipe > 0 ? max(bottom, round) : bottom,
+            bottomTrailingRadius: swipe < 0 ? max(bottom, round) : bottom, topTrailingRadius: swipe < 0 ? max(top, round) : top)
         if isSelected {
             shape.fill(Color.touchSelection)
         } else if let background {
             if self.shape.top || self.shape.bottom { background.clipShape(shape) } else { background }
         } else if fills {
             shape.fill(isOnGlass ? AnyShapeStyle(HierarchicalShapeStyle.primary.opacity(0.066)) : AnyShapeStyle(isRaised ? Color.raisedGroupedCard : .groupedCard))
+                .overlay { if swipe != 0 { shape.fill(HierarchicalShapeStyle.primary.opacity(0.07 * min(1, abs(swipe) / 40))) } }
         }
     }
+}
+
+struct _TouchRowLine: View {
+    let color: Color?
+    @Environment(\._rowSwipe) private var swipe
+    var body: some View { Rectangle().fill(color ?? .touchSeparator).opacity(swipe == 0 ? 1 : 0) }
 }
 
 /// The row and the line under it, which starts where the row's text does.
@@ -144,7 +154,7 @@ extension _ListRowModifier {
         case .accessory:
             content.frame(maxWidth: .infinity).padding(.vertical, 8)
         case .sectionGap:
-            Color.clear.frame(height: position.index == 0 ? 0 : style.gap(after: position.previous, spacing: sectionSpacing))
+            Color.clear.frame(height: position.index == 0 ? (style.hasRowGround && !isUnderLargeTitle ? 35 : 0) : style.gap(after: position.previous, spacing: sectionSpacing))
         case .sectionEnd:
             Color.clear.frame(height: 0)
         case .row: touchRow(content)
@@ -171,32 +181,41 @@ extension _ListRowModifier {
         let isFirst = position.previous != .row, isLast = position.next != .row
         let isCard = style == .cards
         let shape = ListRowShape(radius: isCard ? 26 : 0, top: isCard && isFirst, bottom: isCard && isLast)
-        let isSelected = self.isSelected && !(isEditing && canCheck)
+        let isSelected = self.isSelected, checks = isEditing && canCheck, deletes = isEditing && delete != nil
+        // Measured: the minus and the check take 22 points each, 18 apart and from the content.
+        let edits = CGFloat((checks ? 1 : 0) + (deletes ? 1 : 0)) * 40
         let below = separator.bottomVisibility == .visible || separator.bottomVisibility == .automatic && !isSelected && (!isLast || !style.hasRowGround)
         let above = separator.topVisibility == .visible || separator.topVisibility == .automatic && !isSelected && isFirst && !style.hasRowGround
         let afterSection = isFirst && position.index > 0 && (position.previous == .sectionEnd || position.previous == .footer)
-        return _TouchRowLayout(leading: insets.leading + (isEditing && (canCheck || delete != nil) ? 38 : 0), trailing: isCard ? 20 : 16, linesAbove: above, linesBelow: below) {
+        return _TouchRowLayout(leading: insets.leading + edits, trailing: isCard ? 20 : 16, linesAbove: above, linesBelow: below) {
             HStack(spacing: 0) {
-                if isEditing { _TouchRowEditControl(isChecked: canCheck ? self.isSelected : nil, delete: delete != nil).padding(.leading, side).frame(width: 38 + side - insets.leading, alignment: .leading) }
+                if edits > 0 {
+                    HStack(spacing: 18) {
+                        if deletes { _TouchRowMinus() }
+                        if checks { _TouchRowCheck(isOn: isSelected) }
+                    }
+                    .frame(width: edits, height: 22, alignment: .leading)
+                }
                 content
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if let badge { _ListRowBadge(badge: badge, isSidebar: false).padding(.leading, 8) }
                 if let disclosure { _TouchDisclosureButton(isExpanded: disclosure).padding(.leading, 8) }
-                if isEditing, reorder != nil {
-                    Image(systemName: "line.3.horizontal").foregroundStyle(.tertiary).padding(.leading, 12).accessibilityLabel("Reorder")
+                if isEditing, let reorder {
+                    _TouchRowHandle(token: reorder.token, index: reorder.index, move: reorder.move).padding(.leading, 9)
                 }
             }
             .padding(insets)
             .frame(maxWidth: .infinity, minHeight: minRowHeight ?? 52, alignment: .leading)
-            if above { Rectangle().fill(separator.topTint ?? Color.touchSeparator) }
-            if below { Rectangle().fill(separator.bottomTint ?? Color.touchSeparator) }
+            if above { _TouchRowLine(color: separator.topTint) }
+            if below { _TouchRowLine(color: separator.bottomTint) }
         }
         .background { _TouchRowGround(isSelected: isSelected, background: background, shape: shape, fills: style.hasRowGround) }
         .modifier(_ListRowEffect(shape: shape))
         .environment(\._listLabelTint, itemTint)
         .modifier(_OptionalTap(action: isEditing ? check : canCheck ? nil : select))
         .modifier(_SwipeRow(groups: swipeActions, delete: delete, isEditing: isEditing))
-        .modifier(_OptionalReorder(reorder: reorder))
+        .modifier(_OptionalReorder(reorder: isEditing ? nil : reorder))
+        .modifier(_ReorderedRow(token: reorder?.token, index: reorder?.index ?? 0))
         .modifier(_TypeSelectRow(text: typeSelect, tag: tag))
         .padding(.top, afterSection ? style.gap(after: position.previous, spacing: sectionSpacing) : position.index == 0 && style.hasRowGround && !isUnderLargeTitle ? 35 : 0)
         .padding(.bottom, position.next == .row ? rowSpacing ?? 0 : 0)
@@ -225,22 +244,182 @@ struct _TouchSectionText<Content: View>: View {
     }
 }
 
-/// Before a row's content while the list is edited: a check for a list of several selected rows, a minus to delete.
-struct _TouchRowEditControl: View {
-    let isChecked: Bool?
-    let delete: Bool
+// Before a row's content while the list is edited: a minus to delete, a check in a list of several selected rows.
+
+struct _TouchRowMinus: View {
+    var body: some View {
+        Circle().fill(Color.red)
+            .overlay { Capsule().fill(Color.white).frame(width: 11, height: 1.67) }
+            .frame(width: 22, height: 22)
+            .accessibilityElement()
+            .accessibilityLabel("Delete")
+            .accessibilityAddTraits(.isButton)
+    }
+}
+
+struct _TouchRowCheck: View {
+    let isOn: Bool
+    var body: some View {
+        ZStack {
+            if isOn {
+                Circle().fill(.tint)
+                Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.white)
+            } else {
+                Circle().strokeBorder(HierarchicalShapeStyle.tertiary, lineWidth: 1.33)
+            }
+        }
+        .frame(width: 22, height: 22)
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Reordering
+
+/// The row of a list being dragged to another place, and where it would go now.
+@Observable @MainActor
+final class RowDrag {
+    private(set) var token: Int?
+    private(set) var from = 0
+    private(set) var target = 0
+    private(set) var translation: CGFloat = 0
+    private(set) var height: CGFloat = 52
+    private var heights: [Int: CGFloat] = [:]
+    /// The rows go to their new places at once when the list has moved them.
+    private(set) var isSettling = false
+
+    func measured(_ index: Int, _ height: CGFloat) { heights[index] = height }
+
+    func begin(token: Int, index: Int) {
+        guard self.token == nil else { return }
+        self.token = token
+        from = index
+        target = index
+        translation = 0
+        height = heights[index] ?? 52
+        isSettling = false
+    }
+
+    func move(_ translation: CGFloat) {
+        guard token != nil else { return }
+        self.translation = translation
+        // Past the middle of a neighbour it takes its place.
+        var target = from, passed: CGFloat = 0
+        let step = translation > 0 ? 1 : -1
+        while let height = heights[target + step], abs(translation) > passed + height / 2 {
+            passed += height
+            target += step
+        }
+        if target != self.target { self.target = target }
+    }
+
+    func end(_ move: @escaping @MainActor (IndexSet, Int) -> Void) {
+        guard token != nil else { return }
+        let from = self.from, target = self.target
+        let range = target > from ? from + 1...target : target < from ? target...from - 1 : nil
+        let distance = range.map { $0.reduce(0) { $0 + (heights[$1] ?? height) } } ?? 0
+        withAnimation(.easeOut(duration: 0.2)) { translation = target > from ? distance : -distance } completion: { [weak self] in
+            guard let self else { return }
+            withTransaction(Transaction(animation: nil)) {
+                self.isSettling = true
+                self.token = nil
+                self.heights = [:]
+                if target != from { move(IndexSet(integer: from), target > from ? target + 1 : target) }
+            }
+        }
+    }
+
+    func offset(_ index: Int) -> CGFloat {
+        if index == from { return translation }
+        if index > from, index <= target { return -height }
+        if index < from, index >= target { return height }
+        return 0
+    }
+}
+
+struct RowDragKey: EnvironmentKey { static let defaultValue: RowDrag? = nil }
+extension EnvironmentValues {
+    var _rowDrag: RowDrag? {
+        get { self[RowDragKey.self] }
+        set { self[RowDragKey.self] = newValue }
+    }
+}
+
+/// While the list is edited: drags its row at once.
+struct _TouchRowHandle: View {
+    let token: Int
+    let index: Int
+    let move: @MainActor (IndexSet, Int) -> Void
+    @Environment(\._rowDrag) private var drag
 
     var body: some View {
-        if let isChecked {
-            Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
-                .font(.system(size: 22))
-                .foregroundStyle(isChecked ? AnyShapeStyle(.tint) : AnyShapeStyle(HierarchicalShapeStyle.tertiary))
-        } else if delete {
-            Image(systemName: "minus.circle.fill")
-                .font(.system(size: 22))
-                .foregroundStyle(.white, .red)
-                .accessibilityLabel("Delete")
+        let drag = self.drag, move = self.move, token = self.token, index = self.index
+        VStack(spacing: 5) { ForEach(0..<3, id: \.self) { _ in Capsule().fill(HierarchicalShapeStyle.tertiary).frame(height: 1.33) } }
+            .frame(width: 22, height: 22)
+            .contentShape(Rectangle().inset(by: -14))
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                    .onChanged { value in
+                        drag?.begin(token: token, index: index)
+                        drag?.move(value.translation.height)
+                    }
+                    .onEnded { _ in drag?.end(move) })
+            .accessibilityElement()
+            .accessibilityLabel("Reorder")
+    }
+}
+
+/// Not edited, a held row is dragged.
+struct _TouchReorder: ViewModifier {
+    let token: Int
+    let index: Int
+    let move: @MainActor (IndexSet, Int) -> Void
+    @Environment(\._rowDrag) private var drag
+
+    func body(content: Content) -> some View {
+        let drag = self.drag, move = self.move, token = self.token, index = self.index
+        content.modifier(_HeldRow { event in
+            switch event {
+            case .began: drag?.begin(token: token, index: index)
+            case .moved(let distance): drag?.move(distance)
+            case .ended: drag?.end(move)
+            }
+        })
+    }
+}
+
+public enum HeldDrag: Sendable { case began, moved(CGFloat), ended }
+
+struct _HeldRow: PlatformEffectModifier {
+    static var hasActions: Bool { true }
+    let action: @MainActor (HeldDrag) -> Void
+    static var pathComponent: String { "held" }
+    func effect(size: CGSize) -> DisplayEffect { .group }
+    func actions(modifier: Attribute<Self>) -> RenderActions {
+        var actions = RenderActions()
+        actions.heldDrag = { [weak modifier] event in
+            guard let modifier else { return }
+            AnyAttribute.withoutDependencies { modifier.value.action }(event)
         }
+        return actions
+    }
+}
+
+/// A row out of its place while one is dragged.
+struct _ReorderedRow: ViewModifier {
+    let token: Int?
+    let index: Int
+    @Environment(\._rowDrag) private var drag
+
+    func body(content: Content) -> some View {
+        if let token, let drag {
+            let isMoving = drag.token == token, isDragged = isMoving && drag.from == index
+            content
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { drag.measured(index, $0) }
+                .shadow(color: .black.opacity(isDragged ? 0.25 : 0), radius: 12)
+                .offset(y: isMoving ? drag.offset(index) : 0)
+                .animation(isDragged || drag.isSettling || !isMoving ? nil : .easeOut(duration: 0.2), value: isMoving ? drag.offset(index) : 0)
+                .zIndex(isDragged ? 1 : 0)
+        } else { content }
     }
 }
 
@@ -301,9 +480,11 @@ struct _SwipeRow: ViewModifier {
             content
         } else {
             content
+                .environment(\._rowSwipe, offset)
                 .offset(x: offset)
                 .background(alignment: .trailing) { actions(.trailing) }
                 .background(alignment: .leading) { actions(.leading) }
+                .clipped()
                 .modifier(_HorizontalPan(action: pan))
                 .modifier(_EditDeleteTap(isOn: isEditing && delete != nil) { settle(at: -(widths[.trailing] ?? 90)) })
                 .onChange(of: openRow?.id) { if openRow?.id != id, offset != 0 { settle(at: 0) } }
@@ -322,16 +503,19 @@ struct _SwipeRow: ViewModifier {
             _SwipeActionsLayout(isReversed: edge == .trailing) {
                 let own = groups.filter { $0.edge == edge }
                 ForEach(Array(own.enumerated()), id: \.offset) { $0.element.view }
+                    .environment(\._swipePress, own.first?.allowsFullSwipe == false ? nil : fullSwipe)
                 if edge == .trailing, showsDelete, let delete { Button("Delete", role: .destructive, action: delete) }
             }
-            .modifier(_SwipeButtons { settle(at: 0) })
+            .modifier(_SwipeButtons(edge: edge) { settle(at: 0) })
             .fixedSize()
-            .padding(edge == .leading ? .trailing : .leading, 8)
+            .padding(.horizontal, 10)
             .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { widths[edge] = $0 }
             .scaleEffect(width > 0 ? min(1, max(0.3, shown / width)) : 1, anchor: edge == .leading ? .leading : .trailing)
             .opacity(width > 0 ? min(1, shown / width) : 0)
         }
     }
+
+    @State private var fullSwipe = FullSwipe()
 
     private func settle(at target: CGFloat) {
         withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { offset = target }
@@ -352,7 +536,10 @@ struct _SwipeRow: ViewModifier {
             let end = offset + pan.velocity * 0.15
             guard has(edge), abs(offset) > 10, abs(end) > width / 2, (end > 0) == (offset > 0) else { return settle(at: 0) }
             // Swiped most of the way across: the first action is done at once.
-            if abs(offset) > pan.width * 0.6, edge == .trailing, showsDelete, let delete { settle(at: 0); return delete() }
+            if abs(offset) > pan.width * 0.6 {
+                if edge == .trailing, showsDelete, let delete { settle(at: 0); return delete() }
+                if groups.first(where: { $0.edge == edge })?.allowsFullSwipe == true, let press = fullSwipe[edge] { settle(at: 0); return press() }
+            }
             settle(at: edge == .leading ? width : -width)
         }
     }
@@ -365,6 +552,32 @@ final class SwipeRowID: Equatable { static func == (a: SwipeRowID, b: SwipeRowID
 final class OpenSwipeRow {
     private(set) var id: SwipeRowID?
     func open(_ id: SwipeRowID?) { if self.id != id { self.id = id } }
+}
+
+/// What each side's first action does, for a swipe all the way across.
+@MainActor
+final class FullSwipe {
+    private var all: [HorizontalEdge: (owner: SwipeRowID, press: @MainActor () -> Void)] = [:]
+    subscript(edge: HorizontalEdge) -> (@MainActor () -> Void)? { all[edge]?.press }
+    func set(_ edge: HorizontalEdge, owner: SwipeRowID, _ press: @escaping @MainActor () -> Void) {
+        if let shown = all[edge], shown.owner !== owner { return }
+        all[edge] = (owner, press)
+    }
+    func clear(_ edge: HorizontalEdge, owner: SwipeRowID) { if all[edge]?.owner === owner { all[edge] = nil } }
+}
+
+struct FullSwipeKey: EnvironmentKey { static let defaultValue: FullSwipe? = nil }
+struct RowSwipeKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
+extension EnvironmentValues {
+    var _swipePress: FullSwipe? {
+        get { self[FullSwipeKey.self] }
+        set { self[FullSwipeKey.self] = newValue }
+    }
+    /// How far the row is swiped aside
+    var _rowSwipe: CGFloat {
+        get { self[RowSwipeKey.self] }
+        set { self[RowSwipeKey.self] = newValue }
+    }
 }
 
 struct OpenSwipeRowKey: EnvironmentKey { static let defaultValue: OpenSwipeRow? = nil }
@@ -385,10 +598,11 @@ struct _EditDeleteTap: ViewModifier {
 
 /// Swipe actions: white on a capsule of the button's tint, red to delete.
 struct _SwipeButtons: ViewModifier {
+    let edge: HorizontalEdge
     let close: @MainActor () -> Void
     func body(content: Content) -> some View {
         content
-            .buttonStyle(_SwipeButtonStyle(close: close))
+            .buttonStyle(_SwipeButtonStyle(edge: edge, close: close))
             .tint(Color.gray)
     }
 }
@@ -413,27 +627,44 @@ struct _SwipeActionsLayout: Layout {
     }
 }
 
+/// The first action of its side is what a swipe all the way across does.
+private struct _SwipePress: ViewModifier {
+    let edge: HorizontalEdge
+    let press: @MainActor () -> Void
+    @Environment(\._swipePress) private var fullSwipe
+    @State private var owner = SwipeRowID()
+    func body(content: Content) -> some View {
+        fullSwipe?.set(edge, owner: owner, press)
+        return content.onDisappear { fullSwipe?.clear(edge, owner: owner) }
+    }
+}
+
 struct _SwipeButtonStyle: PrimitiveButtonStyle {
+    let edge: HorizontalEdge
     let close: @MainActor () -> Void
     func makeBody(configuration: Configuration) -> some View {
         let close = self.close
         Button { configuration.trigger(); close() } label: {
             configuration.label
                 .labelStyle(_SwipeLabelStyle())
-                .font(.system(size: 15, weight: .medium))
+                .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.white)
                 .lineLimit(1)
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 12)
                 .frame(minWidth: 52, minHeight: 44)
                 .background { Capsule().fill(configuration.role == .destructive ? AnyShapeStyle(Color.red) : AnyShapeStyle(.tint)) }
         }
         .buttonStyle(.plain)
+        .modifier(_SwipePress(edge: edge) { configuration.trigger() })
     }
 }
 
 struct _SwipeLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.icon.font(.system(size: 20)).accessibilityLabel(configuration.title.name ?? "")
+        HStack(spacing: 5) {
+            configuration.icon.font(.system(size: 14)).symbolVariant(.fill)
+            configuration.title
+        }
     }
 }
 

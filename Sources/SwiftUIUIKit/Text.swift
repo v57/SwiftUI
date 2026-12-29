@@ -388,7 +388,7 @@ final class TextNodeView: NodeView {
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let point = touches.first?.location(in: self), let url = link(at: point) else { return }
-        if let open = node?.actions.openURL { open(url) } else { firstAncestor(GraphHostingView.self)?.backend.openURL(url) }
+        if let open = node?.actions.openURL { open(url) } else { graphHost?.backend.openURL(url) }
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {}

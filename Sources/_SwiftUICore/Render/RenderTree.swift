@@ -253,6 +253,12 @@ public enum DisplayEffect: Equatable, Sendable {
     /// The hit-testing area of the content (`contentShape`), in the view's coordinates.
     case contentShape(Path)
     #if os(iOS)
+    /// The content shows in the platform's popover, pointing at the anchor.
+    case popover(ResolvedPopover)
+    /// The view has a menu (`RenderActions.menu`).
+    case menu(opensOnTap: Bool, isEnabled: Bool)
+    #endif
+    #if os(iOS)
     /// A bar at an edge that content scrolls under (`safeAreaBar`): the content fades there.
     case scrollEdgeBar(Edge)
     /// A list row: touches anywhere on it reach the button that fills it.
@@ -272,6 +278,17 @@ public struct ResolvedShadow: Equatable, Sendable {
 }
 
 /// Event handlers attached to a platform node. Handlers read the latest view value when they fire.
+#if os(iOS)
+public struct ResolvedPopover: Equatable, Sendable {
+    /// In the host's root
+    public var anchor: CGRect
+    public var edge: Edge
+    public var background: Color.Resolved?
+    public var item: PopoverItem
+    public var isDismissDisabled = false
+}
+#endif
+
 public struct RenderActions {
     public var primary: (@MainActor () -> Void)?
     /// Opens a link clicked in text (Markdown links), through the environment's `openURL`.
@@ -340,6 +357,12 @@ public struct RenderActions {
     /// Called once with the node's platform view when the backend has made it (UIKit: a gesture recognizer is added).
     public var attached: (@MainActor (AnyObject) -> Void)?
     #if os(iOS)
+    /// A scroll view in a sheet's card, at its top, moves the card instead
+    public var sheetDrag: (@MainActor (SheetDrag) -> SheetDrag.Answer)?
+    /// A finger held on a list's row and moved: its way up or down
+    public var heldDrag: (@MainActor (HeldDrag) -> Void)?
+    /// The view's menu (`DisplayEffect.menu`)
+    public var menu: (@MainActor () -> NativeMenu?)?
     /// A finger moving sideways (swipe actions).
     public var horizontalPan: (@MainActor (HorizontalPan) -> Void)?
     #endif

@@ -16,6 +16,19 @@ final class ScrollTargets {
     let axes: Axis.Set
     /// Scrolls so that a content-space rect is visible (anchor: where it ends up in the viewport).
     var scroll: ((CGRect, UnitPoint?) -> Void)?
+    /// Runs an action after the next update.
+    var afterUpdate: ((@escaping @MainActor () -> Void) -> Void)?
+
+    /// Where a lazy row is, is known only once those around it are built: looks again after each update.
+    func scroll(to frame: CGRect, anchor: UnitPoint?, tries: Int = 4, find: @escaping @MainActor () -> CGRect?) {
+        scroll?(frame, anchor)
+        guard tries > 0 else { return }
+        afterUpdate? { [weak self] in
+            guard let self, let now = AnyAttribute.withoutDependencies({ find() }), abs(now.minY - frame.minY) > 0.5 || abs(now.minX - frame.minX) > 0.5 else { return }
+            self.scroll(to: now, anchor: anchor, tries: tries - 1, find: find)
+        }
+    }
+
     private var frames: [AnyHashable: () -> CGRect?] = [:]
     private var resolvers: [ObjectIdentifier: (AnyHashable) -> CGRect?] = [:]
 
@@ -112,7 +125,7 @@ public struct ScrollViewProxy {
     @MainActor
     public func scrollTo<ID: Hashable>(_ id: ID, anchor: UnitPoint? = nil) {
         guard let found = box.find(AnyHashable(id)) else { return }
-        found.targets.scroll?(found.frame, anchor)
+        found.targets.scroll(to: found.frame, anchor: anchor) { [weak box] in box?.find(AnyHashable(id))?.frame }
     }
 }
 

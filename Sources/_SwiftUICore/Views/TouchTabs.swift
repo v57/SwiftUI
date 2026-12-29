@@ -223,7 +223,7 @@ struct _TouchPages: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 26)
-        .background { if background == .always || background == .interactive { Capsule().fill(Color.black.opacity(0.35)) } }
+        .background { if background == .always || background == .interactive { Capsule().fill(Color.segmentTrack) } }
         .padding(.bottom, 11)
         .accessibilityElement()
         .accessibilityLabel("Page \((entries.firstIndex { $0.tag == selected } ?? 0) + 1) of \(entries.count)")

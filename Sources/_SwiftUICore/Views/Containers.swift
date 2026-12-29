@@ -124,6 +124,7 @@ public struct ScrollView<Content: View>: View {
         contentInputs.scrollTargets = targets
         contentInputs.spaceOrigin = nil
         contentInputs.safeArea = nil
+        targets.afterUpdate = { [weak host] action in host?.enqueueAfterUpdate(action) }
         targets.scroll = { target, anchor in
             AnyAttribute.withoutDependencies {
                 let bars = under?.value ?? EdgeInsets()

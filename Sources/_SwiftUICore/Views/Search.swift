@@ -46,9 +46,10 @@ public struct SearchSuggestionsPlacement: Hashable, Sendable {
     public static let menu = SearchSuggestionsPlacement(id: 2)
 }
 public struct SearchScopeActivation: Hashable, Sendable {
-    public static let automatic = SearchScopeActivation()
-    public static let onTextEntry = SearchScopeActivation()
-    public static let onSearchPresentation = SearchScopeActivation()
+    let id: Int
+    public static let automatic = SearchScopeActivation(id: 0)
+    public static let onTextEntry = SearchScopeActivation(id: 1)
+    public static let onSearchPresentation = SearchScopeActivation(id: 2)
 }
 
 extension View {
@@ -74,7 +75,7 @@ extension View {
     }
 
     public func searchScopes<V: Hashable, S: View>(_ scope: Binding<V>, activation: SearchScopeActivation, @ViewBuilder _ scopes: () -> S) -> some View {
-        searchScopes(scope, scopes: scopes)
+        searchScopes(scope, scopes: scopes).environment(\._searchScopeActivation, activation)
     }
 
     /// The search field's text selection (`TextSelection`); recorded only.
@@ -201,6 +202,14 @@ extension View {
     public func textSelectionAffinity(_ affinity: TextSelectionAffinity) -> some View { self }
 }
 
+private struct SearchScopeActivationKey: EnvironmentKey { static let defaultValue = SearchScopeActivation.automatic }
+extension EnvironmentValues {
+    var _searchScopeActivation: SearchScopeActivation {
+        get { self[SearchScopeActivationKey.self] }
+        set { self[SearchScopeActivationKey.self] = newValue }
+    }
+}
+
 // MARK: - Searchable container
 
 /// Identifies one `searchable` so the list hosting its sidebar field can report that back.
@@ -235,9 +244,18 @@ struct _Searchable<Content: View>: View {
     @State private var token = SearchHostToken()
     @Environment(\.searchSuggestions) private var suggestions
     @Environment(\.searchScopes) private var scopes
-    @Environment(\.searchFocusRequest) private var externalFocus
+    @Environment(\._searchScopeActivation) private var activation
     @Environment(\.isSidebarColumn) private var isSidebarColumn
     @Environment(\.self) private var environment
+
+    private var showsScopes: Bool {
+        #if os(iOS)
+        // Measured: they come with the first letter.
+        activation == .onSearchPresentation || !text.wrappedValue.isEmpty
+        #else
+        true
+        #endif
+    }
 
     var body: some View {
         let text = self.text
@@ -245,7 +263,7 @@ struct _Searchable<Content: View>: View {
         let focus = $isFieldFocused
         let isPresented = self.isPresented
         let field = _SearchField(prompt: prompt, text: text)
-            .modifier(_OptionalFocus(binding: externalFocus == nil ? focus : nil))
+            .modifier(_OptionalFocus(binding: focus))
             .modifier(_SuggestionsPopover(suggestions: suggestions, isEditing: isFieldFocused || !text.wrappedValue.isEmpty, text: text) { focus.wrappedValue = false })
         VStack(spacing: 0) {
             if isSidebarColumn {
@@ -255,8 +273,14 @@ struct _Searchable<Content: View>: View {
                     .padding(.top, 9)
                     .padding(.bottom, 12)
             }
-            if let scopes, isActive {
+            if let scopes, isActive, showsScopes {
+                #if os(iOS)
+                scopes
+                    .background { Capsule().fill(_GlassStyle(glass: .regular)).padding(-2) }
+                    .padding(.horizontal, 18).padding(.top, 4).padding(.bottom, 0)
+                #else
                 scopes.padding(.horizontal, 10).padding(.bottom, 8)
+                #endif
             }
             content
                 .environment(\.isSearching, isActive)
@@ -285,6 +309,7 @@ struct _Searchable<Content: View>: View {
                 )
                 entry.search = ToolbarSearchField(prompt: prompt, text: text.wrappedValue)
                 entry.search?.isInDrawer = placement == .navigationBarDrawer
+                entry.search?.isEditing = isFieldFocused || (isPresented?.wrappedValue ?? false)
                 items.append(entry)
             }
         }

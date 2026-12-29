@@ -502,6 +502,8 @@ public struct Text: Equatable {
         modifiers = parts.count == 1 ? parts[0].modifiers : []
     }
 
+    var isStyled: Bool { !modifiers.isEmpty }
+
     func withModifiers(_ modifiers: [Modifier]) -> Text {
         var copy = self
         copy.modifiers = modifiers

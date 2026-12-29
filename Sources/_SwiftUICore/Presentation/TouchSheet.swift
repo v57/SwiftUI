@@ -71,6 +71,16 @@ struct _TouchSheet: View {
         let shift = isShort ? bottom - inset : -inset
         let anchor = scale < 1 ? height + under + shift / (1 - scale) : 0
         let whole = height + under + (growth < 1 ? 0 : 60)
+        func end(_ translation: CGFloat) {
+            let end = resting.1 - translation
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) {
+                drag = 0
+                if end < heights[0].1 / 2 { return entry.interactiveDismiss() }
+                guard let nearest = heights.min(by: { abs($0.1 - end) < abs($1.1 - end) }) else { return }
+                chosen = nearest.0
+                appearance.selectedDetent?.wrappedValue = nearest.0
+            }
+        }
         return ZStack(alignment: .top) {
             Group {
                 if isGlass { shape.fill(_GlassStyle(glass: .regular)) }
@@ -93,16 +103,19 @@ struct _TouchSheet: View {
             .gesture(
                 DragGesture(minimumDistance: 8, coordinateSpace: .global)
                     .onChanged { drag = $0.translation.height }
-                    .onEnded { value in
-                        let end = resting.1 - value.predictedEndTranslation.height
-                        withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) {
-                            drag = 0
-                            if end < heights[0].1 / 2 { return entry.interactiveDismiss() }
-                            guard let nearest = heights.min(by: { abs($0.1 - end) < abs($1.1 - end) }) else { return }
-                            chosen = nearest.0
-                            appearance.selectedDetent?.wrappedValue = nearest.0
-                        }
-                    })
+                    .onEnded { end($0.predictedEndTranslation.height) })
+            .modifier(_SheetDragModifier { event in
+                // The content scrolls once the card is at its tallest, at once where the app wants that.
+                let highest = appearance.contentInteraction == .scrolls ? 0 : resting.1 - tallest
+                switch event {
+                case .moved(let distance):
+                    drag = max(highest, distance)
+                    return .init(distance: drag)
+                case let .ended(distance, velocity):
+                    end(max(highest, distance) + velocity * 0.15)
+                    return .init(distance: 0)
+                }
+            })
             .scaleEffect(scale, anchor: UnitPoint(x: 0.5, y: anchor / max(1, height)))
             .offset(y: down)
             .transition(.move(edge: .bottom))
@@ -125,6 +138,30 @@ struct _TouchSheet: View {
         .contentShape(RoundedRectangle(cornerRadius: radius))
         .shadow(color: .black.opacity(0.2), radius: 30, y: 10)
         .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+}
+
+/// How a scroll in a sheet moves the sheet: down positive, since its start.
+public enum SheetDrag: Sendable {
+    public struct Answer: Sendable {
+        /// How far the sheet went
+        public var distance: CGFloat
+    }
+    case moved(CGFloat), ended(CGFloat, velocity: CGFloat)
+}
+
+struct _SheetDragModifier: PlatformEffectModifier {
+    static var hasActions: Bool { true }
+    static var pathComponent: String { "sheetDrag" }
+    let action: @MainActor (SheetDrag) -> SheetDrag.Answer
+    func effect(size: CGSize) -> DisplayEffect { .group }
+    func actions(modifier: Attribute<Self>) -> RenderActions {
+        var actions = RenderActions()
+        actions.sheetDrag = { [weak modifier] event in
+            guard let modifier else { return .init(distance: 0) }
+            return AnyAttribute.withoutDependencies { modifier.value.action }(event)
+        }
+        return actions
     }
 }
 

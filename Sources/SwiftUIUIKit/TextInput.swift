@@ -96,10 +96,19 @@ final class TextFieldNodeView: ControlNodeView, UITextFieldDelegate, UITextViewD
         if field.isSecureTextEntry != model.isSecure { field.isSecureTextEntry = model.isSecure }
         field.textAlignment = UIKitText.alignment(model.alignment)
         field.borderStyle = model.style == .roundedBorder ? .roundedRect : model.style == .squareBorder ? .bezel : .none
-        applyTraits(model, to: field)
+        Self.applyTraits(model, to: field)
     }
 
-    private func applyTraits(_ model: ResolvedTextField, to input: some TextTraits) {
+    /// A dialog's field
+    static func configure(_ field: UITextField, _ model: ResolvedTextField) {
+        field.text = model.text
+        field.placeholder = model.placeholder
+        field.isSecureTextEntry = model.isSecure
+        field.isEnabled = model.isEnabled
+        Self.applyTraits(model, to: field)
+    }
+
+    private static func applyTraits(_ model: ResolvedTextField, to input: some TextTraits) {
         let correction: UITextAutocorrectionType = model.isAutocorrectionDisabled ? .no : .default
         let capitals: UITextAutocapitalizationType = switch model.autocapitalization {
         case 0?: .none
@@ -131,7 +140,7 @@ final class TextFieldNodeView: ControlNodeView, UITextFieldDelegate, UITextViewD
     func textFieldDidEndEditing(_ textField: UITextField) { focusChanged(false) }
 
     private func focusChanged(_ focused: Bool) {
-        let host = firstAncestor(GraphHostingView.self)
+        let host = graphHost
         if let node { host?.graph.setFocusedNode(focused ? node : nil) }
         node?.actions.focusChanged?(focused)
         if focused { revealInScrollView() }
@@ -183,7 +192,7 @@ final class TextFieldNodeView: ControlNodeView, UITextFieldDelegate, UITextViewD
         if model.showsFindNavigator != (previous?.showsFindNavigator ?? false) {
             if model.showsFindNavigator { editor.findInteraction?.presentFindNavigator(showingReplace: false) } else { editor.findInteraction?.dismissFindNavigator() }
         }
-        applyTraits(model, to: editor)
+        Self.applyTraits(model, to: editor)
         let selected = editor.selectedRange
         let changed = editor.markedTextRange == nil && editor.text != model.text && isCurrent(model)
         if changed {
@@ -321,13 +330,21 @@ private protocol TextTraits: UIView {
     var returnKeyType: UIReturnKeyType { get set }
     var textContentType: UITextContentType! { get set }
 }
-extension KeyTextField: TextTraits {}
+extension UITextField: TextTraits {}
 extension KeyTextView: TextTraits {}
 
 /// Keys go to the view's `onKeyPress` handlers before they type.
 final class KeyTextField: UITextField {
+    override var inputAccessoryView: UIView? {
+        get { graphHost?.keyboardBar ?? super.inputAccessoryView }
+        set { super.inputAccessoryView = newValue }
+    }
+    override func becomeFirstResponder() -> Bool {
+        graphHost?.typedIn = self
+        return super.becomeFirstResponder()
+    }
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        if firstAncestor(GraphHostingView.self)?.handleKeys(presses, phase: .down, inText: true) != true { super.pressesBegan(presses, with: event) }
+        if graphHost?.handleKeys(presses, phase: .down, inText: true) != true { super.pressesBegan(presses, with: event) }
     }
 
     /// The text starts where the frame does, in the plain style too.
@@ -335,8 +352,16 @@ final class KeyTextField: UITextField {
 }
 
 final class KeyTextView: UITextView {
+    override var inputAccessoryView: UIView? {
+        get { graphHost?.keyboardBar ?? super.inputAccessoryView }
+        set { super.inputAccessoryView = newValue }
+    }
+    override func becomeFirstResponder() -> Bool {
+        graphHost?.typedIn = self
+        return super.becomeFirstResponder()
+    }
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        if firstAncestor(GraphHostingView.self)?.handleKeys(presses, phase: .down, inText: true) != true { super.pressesBegan(presses, with: event) }
+        if graphHost?.handleKeys(presses, phase: .down, inText: true) != true { super.pressesBegan(presses, with: event) }
     }
 }
 

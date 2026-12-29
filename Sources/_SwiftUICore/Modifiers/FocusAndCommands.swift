@@ -504,8 +504,13 @@ public struct MenuActionDismissBehavior: Hashable, Sendable {
 }
 
 extension View {
+    #if os(iOS)
+    public func menuOrder(_ order: MenuOrder) -> some View { environment(\._menuOrder, order) }
+    public func menuActionDismissBehavior(_ behavior: MenuActionDismissBehavior) -> some View { environment(\._menuStaysOpen, !behavior.dismisses) }
+    #else
     /// macOS menus always list items in declaration order (priority ordering is an iOS layout).
     public func menuOrder(_ order: MenuOrder) -> some View { self }
     /// NSMenu closes after an action; menus that stay open are an iOS/visionOS behavior.
     public func menuActionDismissBehavior(_ behavior: MenuActionDismissBehavior) -> some View { self }
+    #endif
 }

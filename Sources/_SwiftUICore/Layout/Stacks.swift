@@ -581,6 +581,9 @@ public struct Divider: View, Equatable {
 
     public static func _makeView(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs {
         let inputs = inputs.with(path: "Divider")
+        #if os(iOS)
+        if inputs.collectsMenu { return inputs.menuItems { [NativeMenuItem(.divider)] } }
+        #endif
         let axis = inputs.stackAxis ?? .vertical
         let tracer = inputs.tracer
         let path = inputs.path

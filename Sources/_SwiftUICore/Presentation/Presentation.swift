@@ -30,6 +30,12 @@ final class PresentationEntry {
     /// the first update has measured it.
     var deferredAnchor: Attribute<CGRect?>?
     let dismiss: @MainActor () -> Void
+    #if os(iOS)
+    /// The side of the anchor a popover is on
+    var arrowEdge = Edge.top
+    /// The bar item it points at, for the backend
+    weak var anchorItem: AnyObject?
+    #endif
     /// The content's `PresentationAppearance` (observed by the chrome): blocks or confirms
     /// interactive dismissal, sets background, corner radius and sizing.
     let appearanceBox = _PresentationAppearanceBox()
@@ -67,15 +73,16 @@ final class PresentationEntry {
 @MainActor
 final class PresentationRegistry {
     let entries: Attribute<[PresentationEntry]>
-    private var nextID = 0
+    /// One count for all: a bar item's presentations are another graph's.
+    private static var nextID = 0
 
     init(subgraph: Subgraph) {
         entries = Attribute(subgraph, value: [], isEqual: { lhs, rhs in lhs.map(\.id) == rhs.map(\.id) })
     }
 
     func makeID() -> Int {
-        nextID += 1
-        return nextID
+        Self.nextID += 1
+        return Self.nextID
     }
 
     func present(_ entry: PresentationEntry) {
@@ -107,6 +114,7 @@ extension _ViewInputs {
         isPresented: @escaping @MainActor () -> Bool,
         setPresented: @escaping @MainActor (Bool) -> Void,
         onDismiss: @escaping @MainActor () -> Void = {},
+        arrowEdge: Edge = .top,
         make: @escaping @MainActor (_ViewInputs) -> _ViewOutputs
     ) {
         let host = self.host
@@ -118,6 +126,12 @@ extension _ViewInputs {
             var env = presenterEnvironment.value
             env.dismiss = DismissAction(action: dismiss)
             env.isPresented = true
+            #if os(iOS)
+            if let presenter = host.presenter {
+                env._nativeDialogs = presenter.graph?.presentationHostDialogs
+                presenter.restore(&env)
+            }
+            #endif
             if kind == .menu || kind == .alert || kind == .confirmationDialog {
                 env.buttonDismissAction = dismiss
             }
@@ -125,11 +139,21 @@ extension _ViewInputs {
         }
         // A view's geometry is its place in its scroll view's content, if it is in one.
         let geometry = self.geometry, spaces = coordinateSpaces
+        #if os(iOS)
+        let place = Attribute<CGPoint>(subgraph, value: .zero, isEqual: { $0 == $1 })
+        #endif
         let frame = Attribute<CGRect>(subgraph, isEqual: { $0 == $1 }) {
             let offset = spaces?.globalOffset(inWindow: false) ?? .zero
+            #if os(iOS)
+            return geometry.value.frame.offsetBy(dx: offset.x + place.value.x, dy: offset.y + place.value.y)
+            #else
             return geometry.value.frame.offsetBy(dx: offset.x, dy: offset.y)
+            #endif
         }
         let entry = PresentationEntry(id: id, kind: kind, subgraph: subgraph, environment: contentEnvironment, anchor: frame, dismiss: dismiss, make: make)
+        #if os(iOS)
+        entry.arrowEdge = arrowEdge
+        #endif
         if kind == .popover || kind == .menu, AnyAttribute.withoutDependencies({ presenterEnvironment.value.isPresented }) {
             let deferred = Attribute<CGRect?>(subgraph, value: nil, isEqual: { $0 == $1 })
             entry.deferredAnchor = deferred
@@ -144,6 +168,20 @@ extension _ViewInputs {
         var wasPresented = false
         observer.onChange = { presented in
             host.enqueueAfterUpdate {
+                #if os(iOS)
+                if let presenter = host.presenter, let registry = presenter.graph?.presentations {
+                    if presented {
+                        place.setValue(presenter.place())
+                        entry.anchorItem = presenter.item
+                        registry.present(entry)
+                    } else {
+                        registry.remove(id: id)
+                        if wasPresented { onDismiss() }
+                    }
+                    wasPresented = presented
+                    return
+                }
+                #endif
                 if presented {
                     registry.present(entry)
                 } else {
@@ -155,6 +193,9 @@ extension _ViewInputs {
         }
         observer.isEager = true
         subgraph.onDestroy { [weak host] in
+            #if os(iOS)
+            if let presenter = host?.presenter, let graph = presenter.graph { return graph.enqueueAfterUpdate { graph.presentations.remove(id: id) } }
+            #endif
             host?.enqueueAfterUpdate { registry.remove(id: id) }
         }
     }
@@ -216,6 +257,8 @@ struct _PresentationContent: View {
         #if os(iOS)
         if isSheet { contentInputs = contentInputs.requesting(NavigationTitleKey.self) }
         if entry.kind == .sheet { contentInputs.navigationBarMargin = 16 }
+        // Shown in a window part of its own
+        if entry.kind == .popover { contentInputs.safeArea = nil }
         if entry.kind == .sheet, let safeArea = inputs.safeArea {
             // Only its bottom reaches the screen's edge.
             contentInputs.safeArea = Attribute<SafeArea>(inputs.subgraph, isEqual: { $0 == $1 }) {
@@ -270,6 +313,9 @@ struct _PresentationChrome: View {
     let anchor: CGRect?
     /// Under another presentation: a screen reader doesn't read it.
     var isCovered = false
+    #if os(iOS)
+    @Environment(\._nativeDialogs) private var dialogs
+    #endif
 
     var body: some View {
         chrome.accessibilityHidden(isCovered).accessibilityAddTraits(.isModal)
@@ -317,6 +363,11 @@ struct _PresentationChrome: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .transition(.identity)
+        #if os(iOS)
+        case .alert where dialogs != nil, .confirmationDialog where dialogs != nil:
+            if let dialogs { _NativeDialogPresenter(entry: entry, host: dialogs) }
+        case .popover: _TouchPopover(entry: entry, anchor: anchor)
+        #endif
         case .alert, .confirmationDialog:
             ZStack {
                 Color.black.opacity(0.2).ignoresSafeArea()
@@ -410,17 +461,19 @@ public struct _SheetModifier<SheetContent: View>: ViewModifier {
     let onDismiss: (() -> Void)?
     let content: () -> SheetContent
     let kind: PresentationEntry.Kind
+    var arrowEdge = Edge.top
     public typealias Body = Never
 
     public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
         let outputs = body(inputs)
         let source = modifier.attribute
-        let kind = AnyAttribute.withoutDependencies { source.value.kind }
+        let (kind, arrowEdge) = AnyAttribute.withoutDependencies { (source.value.kind, source.value.arrowEdge) }
         inputs.makePresentation(
             kind: kind,
             isPresented: { source.value.isPresented.wrappedValue },
             setPresented: { value in AnyAttribute.withoutDependencies { source.value.isPresented.wrappedValue = value } },
-            onDismiss: { AnyAttribute.withoutDependencies { source.peekValue?.onDismiss?() } }
+            onDismiss: { AnyAttribute.withoutDependencies { source.peekValue?.onDismiss?() } },
+            arrowEdge: arrowEdge
         ) { inputs in
             let content = Attribute<SheetContent>(inputs.subgraph)
             content.setRule { [unowned content] in
@@ -468,14 +521,14 @@ extension View {
     }
 
     public func popover<Content: View>(isPresented: Binding<Bool>, attachmentAnchor: PopoverAttachmentAnchor = .rect(.bounds), arrowEdge: Edge = .top, @ViewBuilder content: @escaping () -> Content) -> some View {
-        modifier(_SheetModifier(isPresented: isPresented, onDismiss: nil, content: content, kind: .popover))
+        modifier(_SheetModifier(isPresented: isPresented, onDismiss: nil, content: content, kind: .popover, arrowEdge: arrowEdge))
     }
 
     public func popover<Item: Identifiable, Content: View>(item: Binding<Item?>, attachmentAnchor: PopoverAttachmentAnchor = .rect(.bounds), arrowEdge: Edge = .top, @ViewBuilder content: @escaping (Item) -> Content) -> some View {
         let presented = Binding<Bool>(get: { item.wrappedValue != nil }, set: { if !$0 { item.wrappedValue = nil } })
         return modifier(_SheetModifier(isPresented: presented, onDismiss: nil, content: {
             Group { if let value = item.wrappedValue { content(value) } }
-        }, kind: .popover))
+        }, kind: .popover, arrowEdge: arrowEdge))
     }
 
     public func alert<A: View>(_ title: Text, isPresented: Binding<Bool>, @ViewBuilder actions: @escaping () -> A) -> some View {
@@ -536,11 +589,29 @@ struct _DialogContent: View {
     let message: AnyView?
     let actions: AnyView
     let vertical: Bool
+    var titleVisibility = Visibility.automatic
+    #if os(iOS)
+    @Environment(\._collectsMenu) private var isCollected
+    #endif
     @Environment(\.dialogIcon) private var icon
     @Environment(\.dialogSeverity) private var severity
     @Environment(\.dialogSuppression) private var suppression
 
     var body: some View {
+        #if os(iOS)
+        if isCollected {
+            VStack {
+                _MenuItemSource(.group) { EmptyView() } items: { if !vertical || titleVisibility == .visible { title } }
+                _MenuItemSource(.group) { EmptyView() } items: { message }
+                _MenuItemSource(.group) { EmptyView() } items: { actions }
+            }
+        } else { card }
+        #else
+        card
+        #endif
+    }
+
+    private var card: some View {
         VStack(spacing: 12) {
             if icon != nil || severity == .critical {
                 ZStack(alignment: .bottomTrailing) {
@@ -584,6 +655,9 @@ public struct Menu<Label: View, Content: View>: View {
     @Environment(\.buttonStyle) private var buttonStyle
     @Environment(\.customButtonStyle) private var customStyle
     @Environment(\.customMenuStyle) private var customMenuStyle
+    #if os(iOS)
+    @Environment(\._collectsMenu) private var collectsMenu
+    #endif
     /// Menus created from a style configuration render natively (not through the style again).
     var fromConfiguration = false
 
@@ -600,6 +674,16 @@ public struct Menu<Label: View, Content: View>: View {
     }
 
     public var body: some View {
+        #if os(iOS)
+        if collectsMenu {
+            _MenuItemSource(.submenu) { label } items: { content }
+        } else { shown }
+        #else
+        shown
+        #endif
+    }
+
+    @ViewBuilder private var shown: some View {
         if !fromConfiguration, let customMenuStyle {
             customMenuStyle.make(MenuStyleConfiguration(label: _StyleContent(label), content: _StyleContent(content)))
         } else {
@@ -607,6 +691,13 @@ public struct Menu<Label: View, Content: View>: View {
         }
     }
 
+    #if os(iOS)
+    private var nativeMenu: some View {
+        Button { primaryAction?() } label: { menuLabel }
+            .modifier(_OptionalBorderless(isBorderless: isBorderless && customStyle == nil && buttonStyle != .plain))
+            .modifier(_NativeMenuModifier(opensOnTap: true, primaryAction: primaryAction, items: { content }))
+    }
+    #else
     private var nativeMenu: some View {
         Button {
             if let primaryAction { primaryAction() } else { isPresented = true }
@@ -618,6 +709,7 @@ public struct Menu<Label: View, Content: View>: View {
             _MenuItems(content: content)
         }, kind: .menu))
     }
+    #endif
 
     /// macOS SwiftUI: with a plain or custom button style the menu is just its label, drawn by that
     /// style; borderless buttons add the indicator; otherwise it is a pull-down button showing the
@@ -728,6 +820,13 @@ struct _MenuItemButtonStyle: ButtonStyle {
 
 public struct _ContextMenuModifier<MenuContent: View>: ViewModifier {
     let menu: () -> MenuContent
+    #if os(iOS)
+    var preview: (@MainActor () -> AnyView)?
+
+    public func body(content: Content) -> some View {
+        content.modifier(_NativeMenuModifier(preview: preview, items: menu))
+    }
+    #else
     @State private var isPresented = false
 
     public func body(content: Content) -> some View {
@@ -735,6 +834,7 @@ public struct _ContextMenuModifier<MenuContent: View>: ViewModifier {
             .modifier(_SecondaryClickModifier { _ in isPresented = true })
             .modifier(_SheetModifier(isPresented: $isPresented, onDismiss: nil, content: { _MenuItems(content: menu()) }, kind: .menu))
     }
+    #endif
 }
 
 struct _SecondaryClickModifier: PlatformEffectModifier {
@@ -755,6 +855,15 @@ struct _SecondaryClickModifier: PlatformEffectModifier {
 extension View {
     public func contextMenu<M: View>(@ViewBuilder menuItems: @escaping () -> M) -> some View {
         modifier(_ContextMenuModifier(menu: menuItems))
+    }
+
+    /// `preview` shows above the menu in place of the view (iOS; elsewhere menus have no preview).
+    public func contextMenu<M: View, P: View>(@ViewBuilder menuItems: @escaping () -> M, @ViewBuilder preview: @escaping () -> P) -> some View {
+        #if os(iOS)
+        modifier(_ContextMenuModifier(menu: menuItems, preview: { AnyView(preview()) }))
+        #else
+        modifier(_ContextMenuModifier(menu: menuItems))
+        #endif
     }
 
     /// What opens a context menu (a secondary click, a long press where there is only touch), for a menu the app draws

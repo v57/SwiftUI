@@ -37,6 +37,9 @@ public struct PresentationAppearance: Equatable, @unchecked Sendable {
     var selectedDetent: Binding<PresentationDetent>?
     var dragIndicator = Visibility.automatic
     var isBackgroundInteractive = false
+    /// What a popover becomes in a narrow window
+    var compactAdaptation = PresentationAdaptation.automatic
+    var contentInteraction = PresentationContentInteraction.automatic
     #endif
 
     public init() {}
@@ -44,7 +47,7 @@ public struct PresentationAppearance: Equatable, @unchecked Sendable {
     public static func == (lhs: Self, rhs: Self) -> Bool {
         #if os(iOS)
         guard lhs.detents == rhs.detents, lhs.dragIndicator == rhs.dragIndicator, lhs.isBackgroundInteractive == rhs.isBackgroundInteractive,
-              lhs.selectedDetent?.wrappedValue == rhs.selectedDetent?.wrappedValue else { return false }
+              lhs.compactAdaptation == rhs.compactAdaptation, lhs.contentInteraction == rhs.contentInteraction, lhs.selectedDetent?.wrappedValue == rhs.selectedDetent?.wrappedValue else { return false }
         #endif
         return lhs.cornerRadius == rhs.cornerRadius && lhs.sizing == rhs.sizing && lhs.isInteractiveDismissDisabled == rhs.isInteractiveDismissDisabled
             && (lhs.dismissConfirmation == nil) == (rhs.dismissConfirmation == nil)
@@ -66,6 +69,8 @@ public struct PresentationAppearanceKey: PreferenceKey {
         value.selectedDetent = next.selectedDetent ?? value.selectedDetent
         if next.dragIndicator != .automatic { value.dragIndicator = next.dragIndicator }
         value.isBackgroundInteractive = value.isBackgroundInteractive || next.isBackgroundInteractive
+        if next.compactAdaptation != .automatic { value.compactAdaptation = next.compactAdaptation }
+        if next.contentInteraction != .automatic { value.contentInteraction = next.contentInteraction }
         #endif
     }
 }
@@ -113,9 +118,18 @@ extension View {
     #else
     public func presentationBackgroundInteraction(_ interaction: PresentationBackgroundInteraction) -> some View { self }
     #endif
+    #if os(iOS)
+    public func presentationCompactAdaptation(_ adaptation: PresentationAdaptation) -> some View { _presentationAppearance { $0.compactAdaptation = adaptation } }
+    public func presentationCompactAdaptation(horizontal: PresentationAdaptation, vertical: PresentationAdaptation) -> some View { _presentationAppearance { $0.compactAdaptation = horizontal } }
+    #else
     public func presentationCompactAdaptation(_ adaptation: PresentationAdaptation) -> some View { self }
     public func presentationCompactAdaptation(horizontal: PresentationAdaptation, vertical: PresentationAdaptation) -> some View { self }
+    #endif
+    #if os(iOS)
+    public func presentationContentInteraction(_ behavior: PresentationContentInteraction) -> some View { _presentationAppearance { $0.contentInteraction = behavior } }
+    #else
     public func presentationContentInteraction(_ behavior: PresentationContentInteraction) -> some View { self }
+    #endif
 }
 
 public struct PresentationBackgroundInteraction: Sendable {

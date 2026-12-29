@@ -286,7 +286,19 @@ public struct ControlGroup<Content: View>: View {
         self.content = _content
         self.label = AnyView(label)
     }
+    #if os(iOS)
+    @Environment(\._collectsMenu) private var collectsMenu
+
     public var body: some View {
+        if collectsMenu {
+            _MenuItemSource(.group, isRow: true) { label } items: { content }
+        } else { shown }
+    }
+    #else
+    public var body: some View { shown }
+    #endif
+
+    private var shown: some View {
         _StyledView(configuration: ControlGroupStyleConfiguration(content: _StyleContent(content), label: _StyleContent(label))) {
             AnyView(AutomaticControlGroupStyle().makeBody(configuration: $0))
         }

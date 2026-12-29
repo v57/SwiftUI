@@ -231,7 +231,9 @@ struct _TouchWheel<Options: View>: View {
                                 .visualEffect { content, geometry in
                                     let frame = geometry.frame(in: .scrollView)
                                     let turn = max(-1, min(1, (frame.midY - 108) / 108))
-                                    return content.scaleEffect(x: 1 - abs(turn) * 0.1, y: max(0.05, cos(turn * .pi / 2))).opacity(1 - Double(abs(turn)) * 0.8).offset(y: -turn * abs(turn) * 22)
+                                    // The one in the middle stands out; the others fade as they turn away.
+                                    let away = min(1, abs(frame.midY - 108) / Self.rowHeight)
+                                    return content.scaleEffect(x: 1 - abs(turn) * 0.1, y: max(0.05, cos(turn * .pi / 2.2))).opacity(1 - Double(away) * 0.55 - Double(abs(turn)) * 0.25).offset(y: -turn * abs(turn) * 22)
                                 }
                         }
                     }
@@ -252,8 +254,18 @@ struct _TouchWheel<Options: View>: View {
             }
         }
         .frame(height: 216)
-        .background { RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.segmentTrack).frame(height: 34).padding(.horizontal, 9) }
+        // Lower, it shows less of the drum.
+        .frame(minHeight: 0, idealHeight: 216, maxHeight: 216)
+        .mask {
+            VStack(spacing: 0) {
+                LinearGradient(stops: [.init(color: .clear, location: 0.3), .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom).frame(height: 34)
+                Color.black
+                LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .clear, location: 0.7)], startPoint: .top, endPoint: .bottom).frame(height: 34)
+            }
+        }
+        .background { RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.segmentTrack.opacity(0.7)).frame(height: 32).padding(.horizontal, 9) }
         .clipped()
+        .sensoryFeedback(.selection, trigger: position)
     }
 }
 
@@ -261,7 +273,17 @@ struct _TouchWheel<Options: View>: View {
 struct _TouchPickerScreen<Options: View>: View {
     let title: String
     let options: Options
-    var body: some View { List { options }.navigationTitle(title).navigationBarTitleDisplayMode(.inline) }
+    let selection: SelectionContext
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        // Choosing one goes back.
+        List {
+            _OptionRows(content: options, isSelected: selection.isSelected) {
+                selection.select($0)
+                dismiss()
+            }
+        }.navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+    }
 }
 
 // MARK: - Group box, disclosure

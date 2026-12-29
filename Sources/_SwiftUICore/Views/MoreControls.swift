@@ -1431,7 +1431,11 @@ struct _SearchFieldInput: View {
 
     var body: some View {
         TextField(prompt, text: text).textFieldStyle(.plain)
-            .environment(\.focusRequest, focus)
+            .transformEnvironment(\.focusRequest) { if let focus { $0 = focus.inside($0) } }
+            #if os(iOS)
+            .autocorrectionDisabled()
+            .environment(\._returnKey, 6) // UIReturnKeyType.search
+            #endif
             .environment(\.submitTrigger, .search)
     }
 }

@@ -223,6 +223,9 @@ public struct Button<Label: View>: View {
     let label: Label
     let role: ButtonRole?
     @Environment(\.customButtonStyle) private var customStyle
+    #if os(iOS)
+    @Environment(\._collectsMenu) private var collectsMenu
+    #endif
 
     public init(action: @escaping @MainActor () -> Void, @ViewBuilder label: () -> Label) {
         self.action = action
@@ -237,6 +240,16 @@ public struct Button<Label: View>: View {
     }
 
     public var body: some View {
+        #if os(iOS)
+        if collectsMenu {
+            _MenuItemSource(role: role, action: action) { label }
+        } else { shown }
+        #else
+        shown
+        #endif
+    }
+
+    @ViewBuilder private var shown: some View {
         if let customStyle {
             customStyle.make(action, AnyView(label), role)
         } else {
@@ -620,7 +633,21 @@ public struct Toggle<Label: View>: View {
         self.isMixed = { bindings.contains(where: \.wrappedValue) && !bindings.allSatisfy(\.wrappedValue) }
     }
 
+    #if os(iOS)
+    @Environment(\._collectsMenu) private var collectsMenu
+    #endif
+
     public var body: some View {
+        #if os(iOS)
+        if collectsMenu {
+            _MenuItemSource(isOn: isOn.wrappedValue, isMixed: isMixed?() ?? false, action: { isOn.wrappedValue.toggle() }) { label }
+        } else { shown }
+        #else
+        shown
+        #endif
+    }
+
+    @ViewBuilder private var shown: some View {
         if let customStyle {
             customStyle.make(ToggleStyleConfiguration(label: .init(content: AnyView(label)), isOn: isOn, isMixed: isMixed?() ?? false))
         } else if kind == .button {
@@ -980,6 +1007,19 @@ struct _TextInput: View {
         actions.focusChanged = { focused in
             AnyAttribute.withoutDependencies { environment.value.focusRequest?.setFocused(focused, focus) }
         }
+        #if os(iOS)
+        if inputs.collectsMenu {
+            let made = actions
+            return inputs.menuItems {
+                guard case .textField(let field) = content.value else { return [] }
+                var item = NativeMenuItem(.field)
+                item.field = field
+                item.actions = made
+                item.isEnabled = field.isEnabled
+                return [item]
+            }
+        }
+        #endif
         inputs.makePlatformNode(content: content, actions: actions)
         let services = inputs.services
         let tracer = inputs.tracer

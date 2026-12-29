@@ -5,12 +5,12 @@ import Foundation
 // message), all built on `_presentDialog`.
 
 extension View {
-    func _presentDialog(title: Text, isPresented: Binding<Bool>, isConfirmation: Bool, actions: @escaping () -> AnyView, message: (() -> AnyView)?) -> some View {
+    func _presentDialog(title: Text, isPresented: Binding<Bool>, isConfirmation: Bool, titleVisibility: Visibility = .automatic, actions: @escaping () -> AnyView, message: (() -> AnyView)?) -> some View {
         modifier(_SheetModifier(isPresented: isPresented, onDismiss: nil, content: {
             _DialogContent(title: title, message: message?(), actions: isConfirmation ? AnyView(Group {
                 actions()
                 Button("Cancel", role: .cancel) {}
-            }) : actions(), vertical: isConfirmation)
+            }) : actions(), vertical: isConfirmation, titleVisibility: titleVisibility)
         }, kind: isConfirmation ? .confirmationDialog : .alert))
     }
 
@@ -67,64 +67,64 @@ extension View {
                        message: { AnyView(Group { if let value = data.wrappedValue { message(value) } }) })
     }
     public func confirmationDialog<A: View, T>(_ title: Text, isPresented: Binding<Bool>, titleVisibility: Visibility = .automatic, presenting data: T?, @ViewBuilder actions: @escaping (T) -> A) -> some View {
-        _presentDialog(title: title, isPresented: isPresented, isConfirmation: true, actions: { AnyView(Group { if let data { actions(data) } }) }, message: nil)
+        _presentDialog(title: title, isPresented: isPresented, isConfirmation: true, titleVisibility: titleVisibility, actions: { AnyView(Group { if let data { actions(data) } }) }, message: nil)
     }
     public func confirmationDialog<A: View, M: View, T>(_ title: Text, isPresented: Binding<Bool>, titleVisibility: Visibility = .automatic, presenting data: T?, @ViewBuilder actions: @escaping (T) -> A, @ViewBuilder message: @escaping (T) -> M) -> some View {
-        _presentDialog(title: title, isPresented: isPresented, isConfirmation: true, actions: { AnyView(Group { if let data { actions(data) } }) },
+        _presentDialog(title: title, isPresented: isPresented, isConfirmation: true, titleVisibility: titleVisibility, actions: { AnyView(Group { if let data { actions(data) } }) },
                        message: { AnyView(Group { if let data { message(data) } }) })
     }
     public func confirmationDialog<A: View, T>(_ title: Text, item data: Binding<T?>, titleVisibility: Visibility = .automatic, @ViewBuilder actions: @escaping (T) -> A) -> some View {
-        _presentDialog(title: title, isPresented: _itemBinding(data), isConfirmation: true, actions: { AnyView(Group { if let value = data.wrappedValue { actions(value) } }) }, message: nil)
+        _presentDialog(title: title, isPresented: _itemBinding(data), isConfirmation: true, titleVisibility: titleVisibility, actions: { AnyView(Group { if let value = data.wrappedValue { actions(value) } }) }, message: nil)
     }
     public func confirmationDialog<A: View, M: View, T>(_ title: Text, item data: Binding<T?>, titleVisibility: Visibility = .automatic, @ViewBuilder actions: @escaping (T) -> A, @ViewBuilder message: @escaping (T) -> M) -> some View {
-        _presentDialog(title: title, isPresented: _itemBinding(data), isConfirmation: true, actions: { AnyView(Group { if let value = data.wrappedValue { actions(value) } }) },
+        _presentDialog(title: title, isPresented: _itemBinding(data), isConfirmation: true, titleVisibility: titleVisibility, actions: { AnyView(Group { if let value = data.wrappedValue { actions(value) } }) },
                        message: { AnyView(Group { if let value = data.wrappedValue { message(value) } }) })
     }
     public func confirmationDialog<A: View>(_ title: Text, isPresented: Binding<Bool>, titleVisibility: Visibility = .automatic, @ViewBuilder actions: @escaping () -> A) -> some View {
-        _presentDialog(title: title, isPresented: isPresented, isConfirmation: true, actions: { AnyView(actions()) }, message: nil)
+        _presentDialog(title: title, isPresented: isPresented, isConfirmation: true, titleVisibility: titleVisibility, actions: { AnyView(actions()) }, message: nil)
     }
     public func confirmationDialog<A: View, M: View>(_ title: Text, isPresented: Binding<Bool>, titleVisibility: Visibility = .automatic, @ViewBuilder actions: @escaping () -> A, @ViewBuilder message: @escaping () -> M) -> some View {
-        _presentDialog(title: title, isPresented: isPresented, isConfirmation: true, actions: { AnyView(actions()) }, message: { AnyView(message()) })
+        _presentDialog(title: title, isPresented: isPresented, isConfirmation: true, titleVisibility: titleVisibility, actions: { AnyView(actions()) }, message: { AnyView(message()) })
     }
     public func confirmationDialog<A: View, T>(_ titleKey: LocalizedStringKey, isPresented: Binding<Bool>, titleVisibility: Visibility = .automatic, presenting data: T?, @ViewBuilder actions: @escaping (T) -> A) -> some View {
-        _presentDialog(title: Text(titleKey), isPresented: isPresented, isConfirmation: true, actions: { AnyView(Group { if let data { actions(data) } }) }, message: nil)
+        _presentDialog(title: Text(titleKey), isPresented: isPresented, isConfirmation: true, titleVisibility: titleVisibility, actions: { AnyView(Group { if let data { actions(data) } }) }, message: nil)
     }
     public func confirmationDialog<A: View, M: View, T>(_ titleKey: LocalizedStringKey, isPresented: Binding<Bool>, titleVisibility: Visibility = .automatic, presenting data: T?, @ViewBuilder actions: @escaping (T) -> A, @ViewBuilder message: @escaping (T) -> M) -> some View {
-        _presentDialog(title: Text(titleKey), isPresented: isPresented, isConfirmation: true, actions: { AnyView(Group { if let data { actions(data) } }) },
+        _presentDialog(title: Text(titleKey), isPresented: isPresented, isConfirmation: true, titleVisibility: titleVisibility, actions: { AnyView(Group { if let data { actions(data) } }) },
                        message: { AnyView(Group { if let data { message(data) } }) })
     }
     public func confirmationDialog<A: View, T>(_ titleKey: LocalizedStringKey, item data: Binding<T?>, titleVisibility: Visibility = .automatic, @ViewBuilder actions: @escaping (T) -> A) -> some View {
-        _presentDialog(title: Text(titleKey), isPresented: _itemBinding(data), isConfirmation: true, actions: { AnyView(Group { if let value = data.wrappedValue { actions(value) } }) }, message: nil)
+        _presentDialog(title: Text(titleKey), isPresented: _itemBinding(data), isConfirmation: true, titleVisibility: titleVisibility, actions: { AnyView(Group { if let value = data.wrappedValue { actions(value) } }) }, message: nil)
     }
     public func confirmationDialog<A: View, M: View, T>(_ titleKey: LocalizedStringKey, item data: Binding<T?>, titleVisibility: Visibility = .automatic, @ViewBuilder actions: @escaping (T) -> A, @ViewBuilder message: @escaping (T) -> M) -> some View {
-        _presentDialog(title: Text(titleKey), isPresented: _itemBinding(data), isConfirmation: true, actions: { AnyView(Group { if let value = data.wrappedValue { actions(value) } }) },
+        _presentDialog(title: Text(titleKey), isPresented: _itemBinding(data), isConfirmation: true, titleVisibility: titleVisibility, actions: { AnyView(Group { if let value = data.wrappedValue { actions(value) } }) },
                        message: { AnyView(Group { if let value = data.wrappedValue { message(value) } }) })
     }
     public func confirmationDialog<A: View>(_ titleKey: LocalizedStringKey, isPresented: Binding<Bool>, titleVisibility: Visibility = .automatic, @ViewBuilder actions: @escaping () -> A) -> some View {
-        _presentDialog(title: Text(titleKey), isPresented: isPresented, isConfirmation: true, actions: { AnyView(actions()) }, message: nil)
+        _presentDialog(title: Text(titleKey), isPresented: isPresented, isConfirmation: true, titleVisibility: titleVisibility, actions: { AnyView(actions()) }, message: nil)
     }
     public func confirmationDialog<A: View, M: View>(_ titleKey: LocalizedStringKey, isPresented: Binding<Bool>, titleVisibility: Visibility = .automatic, @ViewBuilder actions: @escaping () -> A, @ViewBuilder message: @escaping () -> M) -> some View {
-        _presentDialog(title: Text(titleKey), isPresented: isPresented, isConfirmation: true, actions: { AnyView(actions()) }, message: { AnyView(message()) })
+        _presentDialog(title: Text(titleKey), isPresented: isPresented, isConfirmation: true, titleVisibility: titleVisibility, actions: { AnyView(actions()) }, message: { AnyView(message()) })
     }
     @_disfavoredOverload public func confirmationDialog<S: StringProtocol, A: View, T>(_ title: S, isPresented: Binding<Bool>, titleVisibility: Visibility = .automatic, presenting data: T?, @ViewBuilder actions: @escaping (T) -> A) -> some View {
-        _presentDialog(title: Text(title), isPresented: isPresented, isConfirmation: true, actions: { AnyView(Group { if let data { actions(data) } }) }, message: nil)
+        _presentDialog(title: Text(title), isPresented: isPresented, isConfirmation: true, titleVisibility: titleVisibility, actions: { AnyView(Group { if let data { actions(data) } }) }, message: nil)
     }
     @_disfavoredOverload public func confirmationDialog<S: StringProtocol, A: View, M: View, T>(_ title: S, isPresented: Binding<Bool>, titleVisibility: Visibility = .automatic, presenting data: T?, @ViewBuilder actions: @escaping (T) -> A, @ViewBuilder message: @escaping (T) -> M) -> some View {
-        _presentDialog(title: Text(title), isPresented: isPresented, isConfirmation: true, actions: { AnyView(Group { if let data { actions(data) } }) },
+        _presentDialog(title: Text(title), isPresented: isPresented, isConfirmation: true, titleVisibility: titleVisibility, actions: { AnyView(Group { if let data { actions(data) } }) },
                        message: { AnyView(Group { if let data { message(data) } }) })
     }
     @_disfavoredOverload public func confirmationDialog<S: StringProtocol, A: View, T>(_ title: S, item data: Binding<T?>, titleVisibility: Visibility = .automatic, @ViewBuilder actions: @escaping (T) -> A) -> some View {
-        _presentDialog(title: Text(title), isPresented: _itemBinding(data), isConfirmation: true, actions: { AnyView(Group { if let value = data.wrappedValue { actions(value) } }) }, message: nil)
+        _presentDialog(title: Text(title), isPresented: _itemBinding(data), isConfirmation: true, titleVisibility: titleVisibility, actions: { AnyView(Group { if let value = data.wrappedValue { actions(value) } }) }, message: nil)
     }
     @_disfavoredOverload public func confirmationDialog<S: StringProtocol, A: View, M: View, T>(_ title: S, item data: Binding<T?>, titleVisibility: Visibility = .automatic, @ViewBuilder actions: @escaping (T) -> A, @ViewBuilder message: @escaping (T) -> M) -> some View {
-        _presentDialog(title: Text(title), isPresented: _itemBinding(data), isConfirmation: true, actions: { AnyView(Group { if let value = data.wrappedValue { actions(value) } }) },
+        _presentDialog(title: Text(title), isPresented: _itemBinding(data), isConfirmation: true, titleVisibility: titleVisibility, actions: { AnyView(Group { if let value = data.wrappedValue { actions(value) } }) },
                        message: { AnyView(Group { if let value = data.wrappedValue { message(value) } }) })
     }
     @_disfavoredOverload public func confirmationDialog<S: StringProtocol, A: View>(_ title: S, isPresented: Binding<Bool>, titleVisibility: Visibility = .automatic, @ViewBuilder actions: @escaping () -> A) -> some View {
-        _presentDialog(title: Text(title), isPresented: isPresented, isConfirmation: true, actions: { AnyView(actions()) }, message: nil)
+        _presentDialog(title: Text(title), isPresented: isPresented, isConfirmation: true, titleVisibility: titleVisibility, actions: { AnyView(actions()) }, message: nil)
     }
     @_disfavoredOverload public func confirmationDialog<S: StringProtocol, A: View, M: View>(_ title: S, isPresented: Binding<Bool>, titleVisibility: Visibility = .automatic, @ViewBuilder actions: @escaping () -> A, @ViewBuilder message: @escaping () -> M) -> some View {
-        _presentDialog(title: Text(title), isPresented: isPresented, isConfirmation: true, actions: { AnyView(actions()) }, message: { AnyView(message()) })
+        _presentDialog(title: Text(title), isPresented: isPresented, isConfirmation: true, titleVisibility: titleVisibility, actions: { AnyView(actions()) }, message: { AnyView(message()) })
     }
     // Errors: the title is the error's description.
 

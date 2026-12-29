@@ -6,6 +6,8 @@ import _SwiftUICore
 final class ButtonNodeView: NodeView {
     private var info: ResolvedButton?
     private var glass: BackdropView?
+    override var showsPress: Bool { true }
+    override func showPressed(_ pressed: Bool) { isPressed = pressed }
     private var isPressed = false {
         didSet {
             guard isPressed != oldValue else { return }

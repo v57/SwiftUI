@@ -577,7 +577,9 @@ struct _OptionalTap: ViewModifier {
 struct _OptionalReorder: ViewModifier {
     let reorder: (token: Int, index: Int, move: @MainActor (IndexSet, Int) -> Void)?
     func body(content: Content) -> some View {
-        #if canImport(UniformTypeIdentifiers)
+        #if os(iOS)
+        if let reorder { content.modifier(_TouchReorder(token: reorder.token, index: reorder.index, move: reorder.move)) } else { content }
+        #elseif canImport(UniformTypeIdentifiers)
         if let reorder { content.modifier(_RowReorder(token: reorder.token, index: reorder.index, move: reorder.move)) } else { content }
         #else
         content
@@ -715,6 +717,8 @@ public struct List<SelectionValue: Hashable, Content: View>: View {
     @Environment(\._isRaised) private var isRaised
     @Environment(\._isOnGlass) private var isOnGlass
     @State private var openSwipeRow = OpenSwipeRow()
+    @State private var rowDrag = RowDrag()
+    @Environment(\.editMode) private var editMode
     #endif
     @Environment(\.scrollContentBackground) private var contentBackground
     @Environment(\._controlDesign) private var design
@@ -770,6 +774,12 @@ public struct List<SelectionValue: Hashable, Content: View>: View {
         .environment(\.typeSelectRegistry, typeSelect)
         #if os(iOS)
         .environment(\._openSwipeRow, openSwipeRow)
+        .environment(\._rowDrag, rowDrag)
+        // The checks of several rows are for editing them.
+        .onChange(of: editMode?.wrappedValue.isEditing == true) { _, isEditing in
+            if !isEditing, let selection, selection.toggle != nil { selection.select(nil) }
+        }
+        .transformEnvironment(\.scrollConfiguration) { $0.defaultAnchor = nil }
         #endif
         .onKeyPress(characters: .alphanumerics, phases: .down) { press in
             // Type-select: typing a row's equivalent selects it.
@@ -998,6 +1008,9 @@ public struct Section<Parent: View, Content: View, Footer: View>: View {
         // Forms draw each section as a group; elsewhere (lists, stacks) a section contributes
         // its header, content and footer as separate children.
         if inputs.groupsSections { return .unaryElement(view: view, inputs: inputs) }
+        #if os(iOS)
+        if inputs.collectsMenu { return .unaryElement(view: view, inputs: inputs) }
+        #endif
         if !inputs.flattensSections {
             let (hasHeader, hasFooter) = AnyAttribute.withoutDependencies { (view.attribute.value.header != nil, view.attribute.value.footer != nil) }
             var nodes: [ViewList.Node] = []
@@ -1033,7 +1046,9 @@ public struct Section<Parent: View, Content: View, Footer: View>: View {
         } else {
             nodes.append(element(.sectionGap) { _ in EmptyView() })
         }
-        let rows = Content._makeViewList(view: view.project(inputs) { $0.content }, inputs: inputs).list
+        var rowInputs = inputs
+        rowInputs.isInSection = true
+        let rows = Content._makeViewList(view: view.project(inputs) { $0.content }, inputs: rowInputs).list
         nodes.append(.nested(.index(1), rows))
         #if os(iOS)
         if hasFooter { nodes.append(element(.footer) { _TouchSectionText(content: $0.footer, role: .footer) }) }
@@ -1046,7 +1061,19 @@ public struct Section<Parent: View, Content: View, Footer: View>: View {
         return _ViewListOutputs(list: ViewList(nodes: nodes))
     }
 
+    #if os(iOS)
+    @Environment(\._collectsMenu) private var collectsMenu
+
     public var body: some View {
+        if collectsMenu {
+            _MenuItemSource(.group) { header } items: { content }
+        } else { shown }
+    }
+    #else
+    public var body: some View { shown }
+    #endif
+
+    @ViewBuilder private var shown: some View {
         if listContext?.isForm == true, !formUsesColumns {
             // Grouped form section (macOS 26): bold header, rounded card with a hairline border,
             // trailing footer; 10pt between them and from the card edges.
@@ -1256,8 +1283,21 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
 
     #if os(iOS)
     @Namespace private var segments
+    @Environment(\._collectsMenu) private var collectsMenu
+    @Environment(\.listContext) private var listContext
+    @Environment(\.tint) private var tint
 
     public var body: some View {
+        if collectsMenu {
+            let choices = _MenuChoices(content: content, selection: .single(selection))
+            switch style {
+            case .menu: _MenuItemSource(.submenu) { label } items: { choices }
+            default: _MenuItemSource(.group, isPalette: style == .palette) { EmptyView() } items: { choices }
+            }
+        } else { shown }
+    }
+
+    @ViewBuilder private var shown: some View {
         let context = SelectionContext.single(selection)
         let segments = self.segments
         switch style {
@@ -1275,17 +1315,21 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
             .padding(2)
             .background(Capsule().fill(Color.segmentTrack))
         case .radioGroup, .inline:
-            VStack(alignment: .leading, spacing: 0) { options }
+            if listContext != nil {
+                _InlinePicker(label: labelsHidden ? nil : label, options: options)
+            } else {
+                _TouchWheel(options: content, selection: context)
+            }
         case .wheel:
             _TouchWheel(options: content, selection: context)
         case .navigationLink:
-            NavigationLink { _TouchPickerScreen(title: _labelName(label) ?? "", options: options) } label: {
+            NavigationLink { _TouchPickerScreen(title: _labelName(label) ?? "", options: content, selection: context) } label: {
                 _FormLabeledRow { _TouchLabel(content: label) } control: { choice.foregroundStyle(.secondary) }
             }
         default:
             // Alone, a picker is only its choice; a list's row names it.
             if isInForm, !labelsHidden {
-                _FormLabeledRow { _TouchLabel(content: label) } control: { menuButton.foregroundStyle(.secondary) }
+                _FormLabeledRow { _TouchLabel(content: label) } control: { menuButton.foregroundStyle(tint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(HierarchicalShapeStyle.secondary)) }
             } else {
                 menuButton
             }
@@ -1305,22 +1349,12 @@ public struct Picker<Label: View, SelectionValue: Hashable, Content: View>: View
 
     private var menuButton: some View {
         let context = SelectionContext.single(selection)
-        return Button { menuPresented = true } label: { _TouchPickerLabel(choice: choice) }
+        return Button {} label: { _TouchPickerLabel(choice: choice) }
             .environment(\.buttonStyle, isInForm ? .plain : .borderless)
             .environment(\.customButtonStyle, nil)
             .environment(\._fillsRow, true)
             ._named(after: label)
-            .modifier(_SheetModifier(isPresented: $menuPresented, onDismiss: nil, content: {
-                _ListTransformView(content: content, transform: { list, inputs in
-                    list.wrapped(in: inputs.subgraph) { traits, subgraph in
-                        makeObservedAttribute(subgraph, of: _MenuOptionModifier.self) {
-                            let tag = traits.value(TagTraitKey.self)
-                            return _MenuOptionModifier(isSelected: context.isSelected(tag), select: { context.select(tag) })
-                        }
-                    }
-                }, layout: AnyLayout(_VStackLayout(alignment: .leading, spacing: 0)))
-                .frame(minWidth: 140, alignment: .leading)
-            }, kind: .menu))
+            .modifier(_NativeMenuModifier(opensOnTap: true, items: { _MenuChoices(content: content, selection: context) }))
     }
     #else
     public var body: some View {
@@ -1416,6 +1450,38 @@ struct _OptionRows<Content: View>: View {
 
     static func _makeView(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs {
         inputs.makeLayoutContainer(layout: inputs.constant(_VStackLayout(alignment: .leading, spacing: 12)), list: rows(view: view, inputs: inputs.listInputs))
+    }
+}
+#endif
+
+#if os(iOS)
+/// `pickerStyle(.inline)` in a list: in a section its label and its choices are rows like the others there, between
+/// sections it is one itself, named by its label.
+struct _InlinePicker<Label: View, Options: View>: View {
+    let label: Label?
+    let options: Options
+
+    var body: some View {
+        label
+        options
+    }
+
+    static func _makeViewList(view: _GraphValue<Self>, inputs: _ViewListInputs) -> _ViewListOutputs {
+        if inputs.flattensSections, !inputs.isInSection {
+            return Section<Label, Options, EmptyView>._makeViewList(view: view.project(inputs) { Section(optionalHeader: $0.label, content: $0.options) }, inputs: inputs)
+        }
+        return _ViewListOutputs(list: ViewList(nodes: [
+            .nested(.index(0), Label?._makeViewList(view: view.project(inputs) { $0.label }, inputs: inputs).list),
+            .nested(.index(1), Options._makeViewList(view: view.project(inputs) { $0.options }, inputs: inputs).list),
+        ]))
+    }
+}
+
+extension Section where Footer == EmptyView {
+    init(optionalHeader: Parent?, content: Content) {
+        header = optionalHeader
+        self.content = content
+        footer = nil
     }
 }
 #endif

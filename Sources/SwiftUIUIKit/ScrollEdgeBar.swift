@@ -10,6 +10,8 @@ final class ScrollEdgeBar {
     let edge: Edge
     private var interaction: (any UIInteraction)?
     private weak var scroller: UIView?
+    /// A bar with a title has an edge, one of only buttons doesn't.
+    var hasWords = false { didSet { if hasWords != oldValue { (scroller as? ScrollNodeView)?.isUnderWords = hasWords } } }
 
     init(view: UIView, edge: Edge) {
         self.view = view
@@ -49,7 +51,7 @@ final class ScrollEdgeBar {
     }
 
     private func connect() {
-        guard #available(iOS 26.0, *), let view, view.window != nil, let host = view.firstAncestor(GraphHostingView.self) else { return }
+        guard #available(iOS 26.0, *), let view, view.window != nil, let host = view.graphHost else { return }
         var container = view.superview, found: UIView?
         while let current = container, current !== host, found == nil {
             found = host.scrollView(at: edge, of: view, in: current)
@@ -57,6 +59,7 @@ final class ScrollEdgeBar {
         }
         guard found !== scroller else { return }
         scroller = found
+        if edge == .top { (found as? ScrollNodeView)?.isUnderWords = hasWords }
         // A new one for each: with another scroll view, an old one still goes by the first.
         if let interaction { view.removeInteraction(interaction) }
         interaction = nil

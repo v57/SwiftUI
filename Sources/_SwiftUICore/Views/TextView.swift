@@ -9,6 +9,15 @@ extension Text: View {
     public static func _makeView(view: _GraphValue<Text>, inputs: _ViewInputs) -> _ViewOutputs {
         let inputs = inputs.with(path: "Text")
         let environment = inputs.environment
+        #if os(iOS)
+        if inputs.collectsMenu {
+            return inputs.menuItems {
+                var item = NativeMenuItem(.words)
+                item.title = view.attribute.value.plainString
+                return [item]
+            }
+        }
+        #endif
         // Relative dates and timers re-resolve every second while shown.
         var clock: Attribute<Date>?
         if AnyAttribute.withoutDependencies({ view.attribute.value.isTimeDependent }) {

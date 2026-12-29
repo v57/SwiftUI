@@ -77,8 +77,12 @@ final class ScrollNodeView: NodeView, UIScrollViewDelegate {
             lastRequest = model.scrollRequestID
             // Stops a throw first, which would take the offset back.
             if scrollView.isDecelerating { scrollView.setContentOffset(scrollView.contentOffset, animated: false) }
-            scrollView.contentOffset = target
-            reportedOffset = target
+            if node?.contentAnimation != nil, window != nil, UIView.areAnimationsEnabled {
+                scrollView.setContentOffset(target, animated: true)
+            } else {
+                scrollView.contentOffset = target
+                reportedOffset = target
+            }
         } else if !appliedInitialAnchor, let anchor = model.initialAnchor, bounds.width > 0, bounds.height > 0, model.contentSize.width > 0, model.contentSize.height > 0 {
             // `defaultScrollAnchor`: starts there once the content has a size.
             appliedInitialAnchor = true
@@ -95,14 +99,33 @@ final class ScrollNodeView: NodeView, UIScrollViewDelegate {
     private func applyEdgeEffects(_ effects: ScrollEdgeEffects) {
         guard effects != edgeEffects, #available(iOS 26.0, *) else { return }
         edgeEffects = effects
+        showEdgeEffects(effects)
+    }
+
+    var isUnderWords = false {
+        didSet { if isUnderWords != oldValue, #available(iOS 26.0, *), let edgeEffects { showEdgeEffects(edgeEffects) } }
+    }
+
+    @available(iOS 26.0, *)
+    private func showEdgeEffects(_ effects: ScrollEdgeEffects) {
         let leftToRight = effectiveUserInterfaceLayoutDirection == .leftToRight
         for (edge, effect) in [
             (Edge.Set.top, scrollView.topEdgeEffect), (.bottom, scrollView.bottomEdgeEffect),
             (.leading, leftToRight ? scrollView.leftEdgeEffect : scrollView.rightEdgeEffect), (.trailing, leftToRight ? scrollView.rightEdgeEffect : scrollView.leftEdgeEffect),
         ] {
-            effect.isHidden = effects.hidden.contains(edge)
-            effect.style = effects.hard.contains(edge) ? .hard : effects.soft.contains(edge) ? .soft : .automatic
+            effect.isHidden = effects.hidden.contains(edge) || edge == .top && isAtTop
+            effect.style = effects.hard.contains(edge) ? .hard : effects.soft.contains(edge) ? .soft : edge == .top && isUnderWords ? .hard : .automatic
         }
+    }
+
+    /// Nothing is under a bar at the top then: a bar with only words would show its edge all the same.
+    private var isAtTop = true
+
+    private func updateTopEffect() {
+        guard #available(iOS 26.0, *), isAtTop != (scrollView.contentOffset.y <= 0.5) else { return }
+        isAtTop.toggle()
+        let isHidden = isAtTop || edgeEffects?.hidden.contains(.top) == true
+        UIView.animate(withDuration: 0.2) { self.scrollView.topEdgeEffect.isHidden = isHidden }
     }
 
     var nativeScrollView: UIScrollView { scrollView }
@@ -149,11 +172,12 @@ final class ScrollNodeView: NodeView, UIScrollViewDelegate {
     }
 
     private func report() {
+        updateTopEffect()
         let offset = scrollView.contentOffset
         guard offset != reportedOffset else { return }
         reportedOffset = offset
         node?.actions.scrolled?(offset)
-        for bar in firstAncestor(GraphHostingView.self)?.navigationBars.allObjects ?? [] { bar.scrolled(self) }
+        for bar in graphHost?.navigationBars.allObjects ?? [] { bar.scrolled(self) }
     }
 
     var scrolledOffset: CGPoint { scrollView.contentOffset }
@@ -169,12 +193,50 @@ final class ScrollNodeView: NodeView, UIScrollViewDelegate {
     // MARK: UIScrollViewDelegate
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        if !isApplying { report() }
+        if !isApplying {
+            moveSheet()
+            report()
+        }
     }
 
-    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { node?.actions.scrollPhase?(.interacting) }
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        let isAtTop = scrollView.contentOffset.y <= 0 && model?.axes.contains(.vertical) == true
+        sheet = isAtTop ? sheetAround.map { ($0, scrollView.panGestureRecognizer.translation(in: nil).y, 0) } : nil
+        node?.actions.scrollPhase?(.interacting)
+    }
+
+    // MARK: In a sheet
+
+    /// The card a drag from the top moves instead, the finger's place then, and how far the card went
+    private var sheet: (card: EffectNodeView, start: CGFloat, distance: CGFloat)?
+
+    private var sheetAround: EffectNodeView? {
+        var view = superview
+        while let current = view {
+            if let effect = current as? EffectNodeView, effect.sheetDrag != nil { return effect }
+            view = current.superview
+        }
+        return nil
+    }
+
+    private func moveSheet() {
+        guard let sheet, scrollView.isTracking, scrollView.isDragging else { return }
+        let moved = scrollView.panGestureRecognizer.translation(in: nil).y - sheet.start
+        let distance = sheet.card.sheetDrag?(.moved(moved)).distance ?? 0
+        self.sheet?.distance = distance
+        let rest = CGPoint(x: scrollView.contentOffset.x, y: max(0, distance - moved))
+        if scrollView.contentOffset != rest { scrollView.contentOffset = rest }
+    }
 
     func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
+        if let sheet {
+            self.sheet = nil
+            if sheet.distance != 0 {
+                // UIKit's velocity is the content's, in points a millisecond.
+                _ = sheet.card.sheetDrag?(.ended(sheet.distance, velocity: -velocity.y * 1000))
+                if scrollView.contentOffset.y <= 0 { targetContentOffset.pointee.y = 0 }
+            }
+        }
         guard model?.snaps == true, let target = node?.actions.scrollSnapTarget?(targetContentOffset.pointee) else { return }
         targetContentOffset.pointee = target
     }

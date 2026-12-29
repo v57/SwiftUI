@@ -41,6 +41,8 @@ public final class UIKitBackend: RenderBackend {
         case .scrollView: view = ScrollNodeView()
         case .effect(.maskSource): view = MaskSourceNodeView()
         case .effect(.blur): view = BlurNodeView()
+        case .effect(.popover): view = PopoverNodeView()
+        case .effect(.menu(opensOnTap: true, _)): view = MenuNodeView()
         case .effect, .empty: view = EffectNodeView()
         case .datePicker: view = DatePickerNodeView()
         case .colorWell: view = ColorWellNodeView()
@@ -398,6 +400,9 @@ extension UIView {
         while let presented = controller?.presentedViewController, !presented.isBeingDismissed { controller = presented }
         return controller
     }
+
+    /// The host the view is drawn by, also from a popover's content.
+    var graphHost: GraphHostingView? { firstAncestor(GraphHostingView.self) ?? firstAncestor(NodeView.self)?.backend?.host }
 
     func firstAncestor<T: UIView>(_ type: T.Type) -> T? {
         var view: UIView? = self

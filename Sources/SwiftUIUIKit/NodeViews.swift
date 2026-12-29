@@ -84,6 +84,10 @@ class NodeView: UIView {
         for case let child as NodeView in childContainer.subviews where childContainer === self { child.place() }
     }
 
+    /// Whether the view looks different while it is pressed (a menu's button presses what it is over).
+    var showsPress: Bool { false }
+    func showPressed(_ pressed: Bool) {}
+
     /// Lays out what the view holds itself for its new size (not the renderer's children).
     func layoutContents() {}
 

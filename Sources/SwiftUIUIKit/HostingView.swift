@@ -36,9 +36,11 @@ open class GraphHostingView: UIView {
         addSubview(root)
         backend.host = self
         graph = makeGraph(backend)
+        let dialogs = DialogPresenter(host: self)
         graph.setEnvironment {
             $0._controlDesign = .modern
             $0.toggleStyle = .switch
+            $0._nativeDialogs = dialogs
         }
         graph.clock = { CACurrentMediaTime() }
         graph.onNeedsUpdate = { [weak self] in self?.scheduleUpdate() }
@@ -169,6 +171,10 @@ open class GraphHostingView: UIView {
     }
 
     private var hasLaidOut = false
+    /// What the screen shows over the keyboard
+    var keyboardBar: UIView? { didSet { if keyboardBar !== oldValue { typedIn?.reloadInputViews() } } }
+    weak var typedIn: UIView?
+
     /// The keyboard's frame on the screen
     private static var keyboardFrame: CGRect?
     var isKeyboardShown: Bool { Self.keyboardFrame != nil }

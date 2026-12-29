@@ -181,6 +181,15 @@ extension Image: View {
         let resolved = Attribute<ResolvedImage>(inputs.subgraph, isEqual: { $0 == $1 }) {
             view.attribute.value.resolve(in: environment.value)
         }
+        #if os(iOS)
+        if inputs.collectsMenu {
+            return inputs.menuItems {
+                var item = NativeMenuItem(.picture)
+                item.image = resolved.value
+                return [item]
+            }
+        }
+        #endif
         inputs.makeLeafPlatformNode { .image(resolved.value) }
         let services = inputs.services
         let tracer = inputs.tracer
