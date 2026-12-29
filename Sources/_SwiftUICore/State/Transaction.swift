@@ -191,7 +191,7 @@ public struct Transaction: @unchecked Sendable {
     public var animation: Animation?
     public var disablesAnimations = false
     public var isContinuous = false
-    var completions: [@MainActor () -> Void] = []
+    var completions: [AnimationCompletion] = []
     /// Custom values (`TransactionKey`, `@Entry` in `extension Transaction`).
     var values: [ObjectIdentifier: Any] = [:]
 
@@ -201,30 +201,77 @@ public struct Transaction: @unchecked Sendable {
         get { values[ObjectIdentifier(key)] as? Key.Value ?? Key.defaultValue }
         set { values[ObjectIdentifier(key)] = newValue }
     }
-    public init(animation: Animation?) { self.animation = animation }
+    public init(animation: Animation?) {
+        self.animation = animation
+        isExplicit = true
+    }
+    /// `withAnimation(nil)` is an update of its own too.
+    private var isExplicit = false
 
     var isEmpty: Bool { animation == nil && !disablesAnimations && completions.isEmpty }
 
     public mutating func addAnimationCompletion(criteria: AnimationCompletionCriteria = .logicallyComplete, _ completion: @escaping @MainActor () -> Void) {
-        completions.append(completion)
+        completions.append(AnimationCompletion(completion))
     }
 
     /// The transaction of the change currently being applied.
     @MainActor static var current = Transaction()
 
     /// Merges another pending change into this one (the latest animation wins).
-    mutating func merge(_ other: Transaction) {
+    @MainActor mutating func merge(_ other: Transaction) {
+        if other.isExplicit { isExplicit = true }
         if other.animation != nil { animation = other.animation }
         if other.disablesAnimations { disablesAnimations = true }
-        completions.append(contentsOf: other.completions)
+        if !other.values.isEmpty { values.merge(other.values) { $1 } }
+        for completion in other.completions where !completions.contains(where: { $0 === completion }) {
+            completion.holds += 1
+            completions.append(completion)
+        }
+    }
+
+    /// Whether changes made in either can be applied together.
+    func isSame(as other: Transaction) -> Bool {
+        animation == other.animation && isExplicit == other.isExplicit && disablesAnimations == other.disablesAnimations && values.isEmpty && other.values.isEmpty
+            && completions.elementsEqual(other.completions, by: ===)
+    }
+}
+
+/// What `withAnimation` runs when its animations end: once, however many changes and graphs it touched, and also when it
+/// changed nothing.
+final class AnimationCompletion: @unchecked Sendable {
+    private let action: @MainActor () -> Void
+    /// The graphs that still have changes or animations of the transaction
+    @MainActor var holds = 0
+    @MainActor private var isDone = false
+
+    init(_ action: @escaping @MainActor () -> Void) { self.action = action }
+
+    @MainActor func release(_ run: (@escaping @MainActor () -> Void) -> Void) {
+        holds -= 1
+        finish(run)
+    }
+
+    @MainActor func finish(_ run: (@escaping @MainActor () -> Void) -> Void) {
+        guard holds <= 0, !isDone else { return }
+        isDone = true
+        run(action)
     }
 }
 
 @MainActor
 public func withTransaction<Result>(_ transaction: Transaction, _ body: () throws -> Result) rethrows -> Result {
     let saved = Transaction.current
+    // What changed before is an update of its own.
+    ViewGraph.flushChanges(before: transaction)
     Transaction.current = transaction
-    defer { Transaction.current = saved }
+    defer {
+        Transaction.current = saved
+        if ViewGraph.hasObservedChange { ViewGraph.flushChanges(before: saved) }
+        for completion in transaction.completions where completion.holds == 0 && !saved.completions.contains(where: { $0 === completion }) {
+            // Nothing changed.
+            DispatchQueue.main.async { MainActor.assumeIsolated { completion.finish { $0() } } }
+        }
+    }
     return try body()
 }
 

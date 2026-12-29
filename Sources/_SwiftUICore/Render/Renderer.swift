@@ -281,12 +281,24 @@ final class NodeAnimation {
         var content: RenderContent
         let animation: Animation
         let start: Double
+        var group: CompletionGroup?
     }
 
     private var baseFrame: CGRect
     private var baseContent: RenderContent
     private var layers: [Layer]
-    var group: CompletionGroup?
+    private var settled: [CompletionGroup] = []
+
+    /// An interrupted animation completes when it would have by itself.
+    func finishGroups(at now: Double, _ run: (@escaping @MainActor () -> Void) -> Void) {
+        for group in settled { group.finishOne(run) }
+        settled.removeAll()
+        for index in layers.indices {
+            guard let group = layers[index].group, layers[index].animation.sample(at: now - layers[index].start).finished else { continue }
+            layers[index].group = nil
+            group.finishOne(run)
+        }
+    }
 
     /// The newest layer's target (kept current by non-animated retargets).
     var toFrame: CGRect {
@@ -299,7 +311,7 @@ final class NodeAnimation {
     }
 
     init(fromFrame: CGRect, fromContent: RenderContent, toFrame: CGRect, toContent: RenderContent, animation: Animation, start: Double, group: CompletionGroup?, previous: NodeAnimation? = nil) {
-        let layer = Layer(frame: toFrame, content: toContent, animation: animation, start: start)
+        let layer = Layer(frame: toFrame, content: toContent, animation: animation, start: start, group: group)
         if let previous {
             baseFrame = previous.baseFrame
             baseContent = previous.baseContent
@@ -309,9 +321,9 @@ final class NodeAnimation {
             baseContent = fromContent
             layers = [layer]
         }
-        self.group = group
         // Bound rapid retargeting: the oldest (nearly settled) layers complete at once.
         while layers.count > 64 {
+            if let group = layers[0].group { settled.append(group) }
             baseFrame = layers[0].frame
             baseContent = layers[0].content
             layers.removeFirst()
@@ -407,12 +419,12 @@ struct TransitionAnimation {
 @MainActor
 final class CompletionGroup {
     var remaining = 0
-    let completions: [@MainActor () -> Void]
-    init(completions: [@MainActor () -> Void]) { self.completions = completions }
+    let completions: [AnimationCompletion]
+    init(completions: [AnimationCompletion]) { self.completions = completions }
 
     func finishOne(_ run: (@escaping @MainActor () -> Void) -> Void) {
         remaining -= 1
-        if remaining == 0 { for completion in completions { run(completion) } }
+        if remaining == 0 { for completion in completions { completion.release(run) } }
     }
 }
 
@@ -557,7 +569,8 @@ public final class Renderer {
         return resolved.disablesAnimations ? nil : resolved.animation
     }
 
-    private func groupForCommit() -> CompletionGroup? {
+    /// What an animation started in this update belongs to: count it in `remaining`.
+    func groupForCommit() -> CompletionGroup? {
         if let completionGroup { return completionGroup }
         guard !transaction.completions.isEmpty else { return nil }
         let group = CompletionGroup(completions: transaction.completions)
@@ -568,7 +581,6 @@ public final class Renderer {
     /// Applies all pending changes to the backend.
     public func commit() {
         let now = clock()
-        completionGroup = nil
         backend.willCommit()
         var movedContent = !needsChildSync.isEmpty || !removed.isEmpty
         if !movedContent { for node in pending where node.needsFrame { movedContent = true; break } }
@@ -684,11 +696,11 @@ public final class Renderer {
             if frameChanged { tracer.record(.renderFrame, node.path) }
             if let animation = animation(for: node), created[ObjectIdentifier(node)] == nil {
                 let group = groupForCommit()
-                if node.animation?.group == nil { group?.remaining += 1 }
+                group?.remaining += 1
                 // Earlier animations keep running (non-interpolable content simply takes the
                 // newest value), so the frame keeps its motion.
                 let interrupted = node.animation
-                node.animation = NodeAnimation(fromFrame: node.frame, fromContent: node.content, toFrame: node.targetFrame, toContent: node.targetContent, animation: animation, start: now, group: group ?? interrupted?.group, previous: interrupted)
+                node.animation = NodeAnimation(fromFrame: node.frame, fromContent: node.content, toFrame: node.targetFrame, toContent: node.targetContent, animation: animation, start: now, group: group, previous: interrupted)
                 animating[ObjectIdentifier(node)] = node
                 if contentChanged, !RenderContent.canInterpolate(node.content, node.targetContent) {
                     node.content = node.targetContent
@@ -724,11 +736,9 @@ public final class Renderer {
         }
         stashedContainers.removeAll()
 
-        if let completionGroup, completionGroup.remaining == 0 {
-            for completion in completionGroup.completions { schedule(completion) }
-        } else if completionGroup == nil, !transaction.completions.isEmpty {
-            for completion in transaction.completions { schedule(completion) }
-        }
+        // Nothing it changed animates.
+        if completionGroup?.remaining ?? 0 == 0 { for completion in transaction.completions { completion.release(schedule) } }
+        completionGroup = nil
     }
 
     private func syncChildren(of container: RenderNode, _ children: [RenderNode]? = nil) {
@@ -774,12 +784,12 @@ public final class Renderer {
             }
             var active = false
             if let running = node.animation {
+                running.finishGroups(at: now, schedule)
                 let sample = running.value(at: now)
                 if sample.finished {
                     node.animation = nil
                     node.frame = node.targetFrame
                     node.content = node.targetContent
-                    running.group?.finishOne(schedule)
                 } else {
                     node.frame = sample.frame
                     node.content = sample.content

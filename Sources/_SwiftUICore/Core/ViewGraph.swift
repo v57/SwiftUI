@@ -97,9 +97,14 @@ public final class ViewGraph: AttributeGraphDelegate {
         }
         self.environment = Attribute(rootSubgraph, value: rootEnvironment)
         graph.delegate = self
+        renderer.schedule = { [weak self] action in self?.afterUpdate.append(action) }
         animationTime = Attribute(rootSubgraph, value: 0, isEqual: { $0 == $1 })
-        graph.willChangeSource = { [unowned self] in
-            if !Transaction.current.isEmpty { pendingTransaction.merge(Transaction.current) }
+        graph.willChangeSource = { [weak self] in
+            guard let self else { return }
+            let transaction = Transaction.current
+            flushChanges(before: transaction)
+            pendingTransaction.merge(transaction)
+            if !Self.changed.contains(where: { $0.graph === self }) { Self.changed.append(WeakGraph(graph: self)) }
         }
 
         let root = Attribute<Root>(rootSubgraph, value: rootView)
@@ -232,6 +237,52 @@ public final class ViewGraph: AttributeGraphDelegate {
 
     public var needsUpdate: Bool { graph.hasPendingUpdates || renderer.hasPendingChanges || !afterUpdate.isEmpty }
 
+    // Each transaction's changes are an update of their own, as in SwiftUI (measured): those of `x = 1` right before a
+    // `withAnimation { x = 2 }` are evaluated and shown first, so the animation starts from them, and a change after it
+    // doesn't animate. What the updates enqueue (onChange, onAppear) runs after the last one.
+
+    private struct WeakGraph { weak var graph: ViewGraph? }
+    /// The graphs with changes since their last update
+    private static var changed: [WeakGraph] = []
+    /// A graph is evaluated or committed right now: nothing can be flushed.
+    private static var isEvaluating = false
+
+    /// Observation reports a view's first change only: what follows the transaction would go into its update unseen.
+    static var hasObservedChange = false
+
+    static func flushChanges(before transaction: Transaction) {
+        hasObservedChange = false
+        guard !changed.isEmpty, !isEvaluating else { return }
+        for entry in changed { entry.graph?.flushChanges(before: transaction) }
+        changed.removeAll { $0.graph?.graph.hasPendingUpdates != true }
+    }
+
+    private func flushChanges(before transaction: Transaction) {
+        guard !Self.isEvaluating, !isTornDown, graph.hasPendingUpdates, !pendingTransaction.isSame(as: transaction) else { return }
+        let wasUpdating = isUpdating
+        isUpdating = true
+        evaluate()
+        isUpdating = wasUpdating
+        onNeedsUpdate?()
+    }
+
+    private func evaluate() {
+        currentTransaction = pendingTransaction
+        pendingTransaction = Transaction()
+        updateSequence += 1
+        renderer.transaction = currentTransaction
+        let wasEvaluating = Self.isEvaluating
+        Self.isEvaluating = true
+        // A host updated from another graph's rule (a representable that shows a hosting view) reads for itself.
+        AnyAttribute.withoutDependencies {
+            graph.update()
+            renderer.commit()
+        }
+        Self.isEvaluating = wasEvaluating
+        currentTransaction = Transaction()
+        renderer.transaction = Transaction()
+    }
+
     /// Brings the graph up to date, commits render changes, then runs deferred actions
     /// (onAppear, onChange, ...). Repeats while actions caused further changes.
     public func update() {
@@ -245,19 +296,8 @@ public final class ViewGraph: AttributeGraphDelegate {
         defer { isUpdating = false }
         guard !isTornDown else { return }
         var passes = 0
-        renderer.schedule = { [unowned self] action in afterUpdate.append(action) }
         repeat {
-            currentTransaction = pendingTransaction
-            pendingTransaction = Transaction()
-            updateSequence += 1
-            renderer.transaction = currentTransaction
-            // A host updated from another graph's rule (a representable that shows a hosting view) reads for itself.
-            AnyAttribute.withoutDependencies {
-                graph.update()
-                renderer.commit()
-            }
-            currentTransaction = Transaction()
-            renderer.transaction = Transaction()
+            evaluate()
             let actions = afterUpdate
             afterUpdate.removeAll()
             AnyAttribute.withoutDependencies {

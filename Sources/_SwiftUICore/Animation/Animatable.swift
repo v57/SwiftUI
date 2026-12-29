@@ -128,6 +128,7 @@ private final class AnimatorState<Data: VectorArithmetic> {
         var delta: Data
         var animation: Animation
         var start: Double
+        var group: CompletionGroup?
     }
     var target: Data?
     var layers: [Layer] = []
@@ -154,6 +155,7 @@ private func makeAnimator<A: Animatable>(_ source: Attribute<A>, host: ViewGraph
     let state = AnimatorState<A.AnimatableData>()
     subgraph.onDestroy { [weak host] in
         if state.isRunning { host?.animatorStopped() }
+        if let host { for layer in state.layers { layer.group?.finishOne(host.renderer.schedule) } }
         state.layers.removeAll()
     }
     let attribute = Attribute<A>(subgraph) {
@@ -167,20 +169,23 @@ private func makeAnimator<A: Animatable>(_ source: Attribute<A>, host: ViewGraph
                 if !state.isRunning { host.animatorStarted() }
                 var delta = target
                 delta -= previous
-                state.layers.append(AnimatorState.Layer(delta: delta, animation: animation, start: host.now))
+                let group = host.renderer.groupForCommit()
+                group?.remaining += 1
+                state.layers.append(AnimatorState.Layer(delta: delta, animation: animation, start: host.now, group: group))
                 // Bound rapid retargeting: the oldest layers settle immediately.
-                if state.layers.count > 24 { state.layers.removeFirst(state.layers.count - 24) }
-            } else {
-                if state.isRunning { host.animatorStopped() }
-                state.layers.removeAll()
+                while state.layers.count > 24 { state.layers.removeFirst().group?.finishOne(host.renderer.schedule) }
             }
+            // A plain change moves the value at once, and what runs goes on around it (measured).
         }
         guard state.isRunning else { return value }
         let time = host.animationTime.value
         var presented = target
         state.layers.removeAll { layer in
             let (progress, finished) = layer.animation.sample(at: time - layer.start)
-            if finished { return true }
+            if finished {
+                layer.group?.finishOne(host.renderer.schedule)
+                return true
+            }
             var remaining = layer.delta
             remaining.scale(by: 1 - progress)
             presented -= remaining

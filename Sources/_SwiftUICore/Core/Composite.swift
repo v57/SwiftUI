@@ -49,7 +49,10 @@ func observingChanges<R>(invalidating attribute: AnyAttribute, _ body: () -> R) 
 nonisolated func invalidateOnMain(_ attribute: AnyAttribute?) {
     guard let attribute else { return }
     if isOnMainQueue {
-        MainActor.assumeIsolated { attribute.invalidate() }
+        MainActor.assumeIsolated {
+            if !Transaction.current.isEmpty { ViewGraph.hasObservedChange = true }
+            attribute.invalidate()
+        }
     } else {
         DispatchQueue.main.async { attribute.invalidate() }
     }
