@@ -65,8 +65,16 @@ struct _TouchToggleButton<Label: View>: View {
     let isOn: Binding<Bool>
     let label: Label
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\._isInBar) private var isInBar
 
     var body: some View {
+        if isInBar {
+            Button { isOn.wrappedValue.toggle() } label: { label }
+                .environment(\._toggleButtonIsOn, isOn.wrappedValue)
+        } else { onPage }
+    }
+
+    @ViewBuilder private var onPage: some View {
         let isOn = self.isOn
         Button { isOn.wrappedValue.toggle() } label: {
             label

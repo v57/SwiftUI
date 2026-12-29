@@ -100,8 +100,9 @@ final class HostedBarItem {
             label.getRed(&b.0, green: &b.1, blue: &b.2, alpha: &b.3)
             return abs(a.0 - b.0) + abs(a.1 - b.1) + abs(a.2 - b.2) < 0.02 ? nil : made
         }
-        let isFilled = content.button?.style == .borderedProminent || content.button?.isOn == true
-        if #available(iOS 26.0, *) { item.style = isFilled ? .prominent : .plain }
+        let isOn = content.button?.isOn == true, isFilled = content.button?.style == .borderedProminent || isOn
+        if #available(iOS 26.0, *) { item.style = isFilled && !isOn ? .prominent : .plain }
+        item.isSelected = isOn
         item.tintColor = isFilled ? own(content.button?.tint) : content.isEnabled ? own(content.color) ?? own(content.button?.tint) : nil
         guard let menuNode = content.menuNode, let model = menuNode.actions.menu?() else {
             item.menu = nil

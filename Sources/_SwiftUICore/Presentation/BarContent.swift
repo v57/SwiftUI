@@ -24,6 +24,7 @@ public final class GraphPresenter {
             target.labelStyleBox = environment.labelStyleBox
             target.font = environment.font
             target.imageScale = environment.imageScale
+            target._isInBar = false
             target.toggleStyle = environment.toggleStyle
             target.menuIndicatorVisibility = environment.menuIndicatorVisibility
             if environment._barTintIsDefault { target.tint = nil }
@@ -39,6 +40,7 @@ public struct PopoverItem: Equatable, @unchecked Sendable {
 }
 
 private struct BarTintKey: EnvironmentKey { static let defaultValue = false }
+private struct IsInBarKey: EnvironmentKey { static let defaultValue = false }
 
 extension EnvironmentValues {
     /// The bar tints the item, not the app.
@@ -47,10 +49,17 @@ extension EnvironmentValues {
         set { self[BarTintKey.self] = newValue }
     }
 
+    /// A bar's item: it draws what is on.
+    var _isInBar: Bool {
+        get { self[IsInBarKey.self] }
+        set { self[IsInBarKey.self] = newValue }
+    }
+
     /// What views in a bar look like: symbols a little larger, labels only their icon, toggles as buttons.
     public mutating func _applyBarStyle() {
         if font == nil { font = .body.weight(.medium) }
         imageScale = .large
+        _isInBar = true
         if labelStyleBox == nil {
             let style = IconOnlyLabelStyle()
             labelStyleBox = AnyLabelStyleBox(make: { AnyView(style.makeBody(configuration: $0)) }, identity: ObjectIdentifier(IconOnlyLabelStyle.self), style: style)

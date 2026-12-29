@@ -350,7 +350,7 @@ extension Button: _ToolbarButtonConvertible {
         }
         #if os(iOS)
         // A tint, a style or a shortcut is the hosted view's to draw or to answer.
-        guard environment._barTintIsDefault, environment.buttonStyle == .automatic, environment.customButtonStyle == nil, environment.font == nil, environment.foregroundStyle == nil, environment.keyboardShortcut == nil else { return nil }
+        guard environment._barTintIsDefault, environment.tint == .primary, environment.buttonStyle == .automatic, environment.customButtonStyle == nil, environment.font == nil, environment.foregroundStyle == nil, environment.keyboardShortcut == nil else { return nil }
         if let text = label as? Text, text.isStyled { return nil }
         return ToolbarButton(title: title, systemImage: image, isEnabled: environment.isEnabled, isDestructive: role == .destructive, isProminent: role == .confirm, action: action)
         #else
