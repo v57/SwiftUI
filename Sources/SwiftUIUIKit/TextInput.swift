@@ -6,8 +6,11 @@ import _SwiftUICore
 final class TextFieldNodeView: ControlNodeView, UITextFieldDelegate, UITextViewDelegate {
     private var model: ResolvedTextField?
     private var wantsFocus = false
-    /// The text the binding holds; a change of the view's own isn't put back over the typing.
+    /// Selection changes the model asked for aren't reported back.
     private var isApplying = false
+    /// UIKit types waiting keys whenever its text is asked for, also in the middle of an update: the text that update
+    /// shows is older than the typing, and must not replace it.
+    private var typedDuringUpdate = false
 
     private var field: KeyTextField? { control as? KeyTextField }
     private var editor: KeyTextView? { control as? KeyTextView }
@@ -24,6 +27,20 @@ final class TextFieldNodeView: ControlNodeView, UITextFieldDelegate, UITextViewD
             applyField(model)
         }
         updateFocus(model)
+    }
+
+    private func typed(_ text: String) {
+        if let graph = firstAncestor(GraphHostingView.self)?.graph, graph.isUpdating || isApplying, !typedDuringUpdate {
+            typedDuringUpdate = true
+            DispatchQueue.main.async { [weak self, weak graph] in
+                guard let self else { return }
+                self.typedDuringUpdate = false
+                if let graph, graph.needsUpdate { graph.update() }
+                // More typing in that update settles after it. The app may have kept another text than the typed one.
+                if !self.typedDuringUpdate, let model = self.model, let backend = self.backend { self.apply(.textField(model), backend: backend) }
+            }
+        }
+        node?.actions.setText?(text)
     }
 
     private func updateFocus(_ model: ResolvedTextField) {
@@ -61,7 +78,7 @@ final class TextFieldNodeView: ControlNodeView, UITextFieldDelegate, UITextViewD
         if field.font != font { field.font = font }
         field.textColor = color(model.color)
         // Text being composed (Japanese, Chinese) stays until it's done.
-        if field.text != model.text, field.markedTextRange == nil {
+        if field.markedTextRange == nil, field.text != model.text, !typedDuringUpdate {
             let selection = field.selectedTextRange
             field.text = model.text
             if let selection, field.isFirstResponder { field.selectedTextRange = selection }
@@ -98,8 +115,8 @@ final class TextFieldNodeView: ControlNodeView, UITextFieldDelegate, UITextViewD
     }
 
     @objc private func edited() {
-        guard !isApplying, let field else { return }
-        node?.actions.setText?(field.text ?? "")
+        guard let field else { return }
+        typed(field.text ?? "")
     }
 
     func textFieldDidBeginEditing(_ textField: UITextField) { focusChanged(true) }
@@ -159,7 +176,7 @@ final class TextFieldNodeView: ControlNodeView, UITextFieldDelegate, UITextViewD
             if model.showsFindNavigator { editor.findInteraction?.presentFindNavigator(showingReplace: false) } else { editor.findInteraction?.dismissFindNavigator() }
         }
         applyTraits(model, to: editor)
-        let changed = editor.text != model.text && editor.markedTextRange == nil
+        let changed = editor.markedTextRange == nil && editor.text != model.text && !typedDuringUpdate
         if changed {
             let selection = editor.selectedRange
             editor.text = model.text
@@ -168,11 +185,11 @@ final class TextFieldNodeView: ControlNodeView, UITextFieldDelegate, UITextViewD
         let isStyled = styledText.map {
             $0.font == model.font && $0.color == model.color && $0.runs == model.foregroundRuns && $0.styles == model.styleRuns && $0.spacing == model.lineSpacing && $0.alignment == model.alignment
         } ?? false
-        if changed || !isStyled {
+        if changed || !isStyled, !typedDuringUpdate {
             styledText = (model.font, model.color, model.foregroundRuns, model.styleRuns, model.lineSpacing, model.alignment)
             style(editor, model)
         }
-        if let selection = model.selection {
+        if let selection = model.selection, !typedDuringUpdate {
             let range = NSRange(location: selection.lowerBound, length: selection.count)
             if editor.selectedRange != range, range.upperBound <= editor.textStorage.length { editor.selectedRange = range }
         }
@@ -261,12 +278,16 @@ final class TextFieldNodeView: ControlNodeView, UITextFieldDelegate, UITextViewD
     func textViewDidChange(_ textView: UITextView) {
         placeholderLabel?.isHidden = !textView.text.isEmpty
         // A new line's height comes with the next measurement: no scrolling meanwhile.
-        guard !isApplying else { return }
-        node?.actions.setText?(textView.text)
+        typed(textView.text)
+        if isApplying { reportSelection(textView) }
     }
 
     func textViewDidChangeSelection(_ textView: UITextView) {
-        guard !isApplying, model?.tracksSelection == true else { return }
+        if !isApplying { reportSelection(textView) }
+    }
+
+    private func reportSelection(_ textView: UITextView) {
+        guard model?.tracksSelection == true else { return }
         let range = textView.selectedRange
         node?.actions.setSelection?(range.location..<(range.location + range.length))
     }
