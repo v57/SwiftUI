@@ -230,6 +230,8 @@ public struct RenderActions {
     public var openURL: (@MainActor (URL) -> Void)?
     public var setBool: (@MainActor (Bool) -> Void)?
     public var setText: (@MainActor (String) -> Void)?
+    /// The text the binding holds now, newer than the content's while an update runs.
+    public var currentText: (@MainActor () -> String?)?
     /// The text view's selection changed (UTF-16 offsets).
     public var setSelection: (@MainActor (Range<Int>) -> Void)?
     public var setDouble: (@MainActor (Double) -> Void)?

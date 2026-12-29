@@ -8,9 +8,6 @@ final class TextFieldNodeView: ControlNodeView, UITextFieldDelegate, UITextViewD
     private var wantsFocus = false
     /// Selection changes the model asked for aren't reported back.
     private var isApplying = false
-    /// UIKit types waiting keys whenever its text is asked for, also in the middle of an update: the text that update
-    /// shows is older than the typing, and must not replace it.
-    private var typedDuringUpdate = false
 
     private var field: KeyTextField? { control as? KeyTextField }
     private var editor: KeyTextView? { control as? KeyTextView }
@@ -30,17 +27,29 @@ final class TextFieldNodeView: ControlNodeView, UITextFieldDelegate, UITextViewD
     }
 
     private func typed(_ text: String) {
-        if let graph = firstAncestor(GraphHostingView.self)?.graph, graph.isUpdating || isApplying, !typedDuringUpdate {
-            typedDuringUpdate = true
-            DispatchQueue.main.async { [weak self, weak graph] in
-                guard let self else { return }
-                self.typedDuringUpdate = false
-                if let graph, graph.needsUpdate { graph.update() }
-                // More typing in that update settles after it. The app may have kept another text than the typed one.
-                if !self.typedDuringUpdate, let model = self.model, let backend = self.backend { self.apply(.textField(model), backend: backend) }
-            }
-        }
         node?.actions.setText?(text)
+        // The app may keep another text than the typed one (a limit on its length), which changes nothing it shows.
+        guard let kept = node?.actions.currentText?(), kept != text else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            // Every view around has the new text by then, the outermost first.
+            var hosts: [GraphHostingView] = [], view = self.superview
+            while let current = view {
+                if let host = current as? GraphHostingView { hosts.append(host) }
+                view = current.superview
+            }
+            for host in hosts.reversed() where host.graph.needsUpdate && !host.graph.isUpdating { host.graph.update() }
+            guard let model = self.model, let backend = self.backend else { return }
+            self.apply(.textField(model), backend: backend)
+        }
+    }
+
+    /// Whether the model has the text the app holds now. UIKit types waiting keys whenever its text is asked for, also
+    /// while views update: what they show then is older than the typing, and must not replace it. An update with the
+    /// newer text follows.
+    private func isCurrent(_ model: ResolvedTextField) -> Bool {
+        guard let text = node?.actions.currentText?() else { return true }
+        return text == model.text
     }
 
     private func updateFocus(_ model: ResolvedTextField) {
@@ -78,8 +87,7 @@ final class TextFieldNodeView: ControlNodeView, UITextFieldDelegate, UITextViewD
         if field.font != font { field.font = font }
         field.textColor = color(model.color)
         // Text being composed (Japanese, Chinese) stays until it's done.
-        if field.markedTextRange == nil, field.text != model.text, !typedDuringUpdate {
-            let selection = field.selectedTextRange
+        if case let selection = field.selectedTextRange, field.markedTextRange == nil, field.text != model.text, isCurrent(model) {
             field.text = model.text
             if let selection, field.isFirstResponder { field.selectedTextRange = selection }
         }
@@ -176,20 +184,20 @@ final class TextFieldNodeView: ControlNodeView, UITextFieldDelegate, UITextViewD
             if model.showsFindNavigator { editor.findInteraction?.presentFindNavigator(showingReplace: false) } else { editor.findInteraction?.dismissFindNavigator() }
         }
         applyTraits(model, to: editor)
-        let changed = editor.markedTextRange == nil && editor.text != model.text && !typedDuringUpdate
+        let selected = editor.selectedRange
+        let changed = editor.markedTextRange == nil && editor.text != model.text && isCurrent(model)
         if changed {
-            let selection = editor.selectedRange
             editor.text = model.text
-            editor.selectedRange = NSRange(location: min(selection.location, editor.textStorage.length), length: 0)
+            editor.selectedRange = NSRange(location: min(selected.location, editor.textStorage.length), length: 0)
         }
         let isStyled = styledText.map {
             $0.font == model.font && $0.color == model.color && $0.runs == model.foregroundRuns && $0.styles == model.styleRuns && $0.spacing == model.lineSpacing && $0.alignment == model.alignment
         } ?? false
-        if changed || !isStyled, !typedDuringUpdate {
+        if changed || !isStyled, isCurrent(model) {
             styledText = (model.font, model.color, model.foregroundRuns, model.styleRuns, model.lineSpacing, model.alignment)
             style(editor, model)
         }
-        if let selection = model.selection, !typedDuringUpdate {
+        if let selection = model.selection, isCurrent(model) {
             let range = NSRange(location: selection.lowerBound, length: selection.count)
             if editor.selectedRange != range, range.upperBound <= editor.textStorage.length { editor.selectedRange = range }
         }

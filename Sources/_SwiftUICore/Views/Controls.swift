@@ -886,6 +886,10 @@ struct _TextInput: View {
             guard let viewAttribute else { return }
             AnyAttribute.withoutDependencies { viewAttribute.value.text.wrappedValue = value }
         }
+        actions.currentText = { [weak viewAttribute] in
+            guard let viewAttribute else { return nil }
+            return AnyAttribute.withoutDependencies { viewAttribute.value.text.wrappedValue }
+        }
         actions.setSelection = { [weak viewAttribute] offsets in
             guard let viewAttribute else { return }
             AnyAttribute.withoutDependencies {
