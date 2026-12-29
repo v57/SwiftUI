@@ -1,7 +1,7 @@
 # SwiftUI
 
 A re-implementation of SwiftUI in Swift — same API, same update semantics — with pluggable
-platform backends: **AppKit** (macOS), **GTK 3** (Linux), **Android** and **WinUI 3** (Windows).
+platform backends: **AppKit** (macOS), **UIKit** (iOS, iPadOS), **GTK 3** (Linux), **Android** and **WinUI 3** (Windows).
 
 ```swift
 import SwiftUI
@@ -29,6 +29,7 @@ import SwiftUI
 | `Sources/SwiftUIGraph` | Dependency engine: attributes, subgraphs, push-dirty / pull / equality cut-off |
 | `Sources/_SwiftUICore` | SwiftUI API, view graph, identity, state & observation, layout, render tree |
 | `Sources/SwiftUIAppKit` | macOS backend (`NSHostingView`, App runner) |
+| `Sources/SwiftUIUIKit`, `iOS/` | iPhone and iPad backend (`UIHostingController`, App runner), build scripts, the UI driver |
 | `Sources/SwiftUIGtk` | Linux backend (GTK 3: cairo/Pango drawing, native text entry; `Linux/scripts/vm`) |
 | `Sources/SwiftUIAndroid`, `Android/` | Android backend: Swift renderer + JNI, Kotlin host, build scripts |
 | `Sources/SwiftUIWinUI`, `Windows/` | Windows backend: Swift renderer + C exports, C# WinUI 3 host, build scripts |
@@ -73,7 +74,7 @@ against both Apple SwiftUI and this SwiftUI):
 * **Styling** — colors, gradients (linear/radial/angular/elliptical), materials (as translucent
   fills), shapes (trim, inset, stroke styles, transforms), opacity/clip/shadow/scale/rotation.
 
-Not implemented by design: shaders, blur and compositing filters, Apple-only views (Maps, Photos,
+Not implemented by design: shaders, Apple-only views (Maps,
 ...). SwiftData is a stand-in off Apple platforms (`@Model`, containers and contexts over a JSON file;
 `@Query` through SwiftUI), below.
 
@@ -84,7 +85,7 @@ Linux, Windows or Android (on Apple platforms the real framework is used); add t
 
 | Library | Purpose | Platforms | Import |
 |---------|---------|-----------|--------|
-| [SwiftUI](docs/SwiftUI.md) | SwiftUI's API with the platform's backend; also gives Combine, UniformTypeIdentifiers, CoreTransferable, CoreGraphics and SwiftUIPortability off Apple platforms | macOS (AppKit), Linux (GTK 3), Windows (WinUI 3), Android | `import SwiftUI` |
+| [SwiftUI](docs/SwiftUI.md) | SwiftUI's API with the platform's backend; also gives Combine, UniformTypeIdentifiers, CoreTransferable, CoreGraphics and SwiftUIPortability off Apple platforms | macOS (AppKit), iOS and iPadOS (UIKit), Linux (GTK 3), Windows (WinUI 3), Android | `import SwiftUI` |
 | [SwiftUIHeadless](docs/SwiftUIHeadless.md) | `TestHost`: views in memory for tests, with deterministic updates and text metrics | all of the above | `import SwiftUIHeadless` |
 | [SwiftUICharts](docs/SwiftUICharts.md) | A subset of Swift Charts drawn with `Canvas` | all of the above | `import SwiftUICharts` |
 | [Charts](docs/SwiftUICharts.md) | `SwiftUICharts` under Apple's module name (shares its page) | Linux, Windows, Android | `import Charts` |

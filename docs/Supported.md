@@ -3,7 +3,7 @@
 What works today, on which backend, and what doesn't. The API follows Apple's names and signatures, so the question
 is rarely "does it compile" and more often "does it do the same thing everywhere".
 
-<!-- platforms: macos linux windows android=partial -->
+<!-- platforms: macos ios linux windows android=partial -->
 
 ## The backends
 
@@ -13,7 +13,7 @@ is rarely "does it compile" and more often "does it do the same thing everywhere
 | Linux | GTK 3 | v57's apps build and run on it (tested on Ubuntu 24.04 and 26.04, arm64). Window chrome is a `GtkHeaderBar` with the toolbar; the app's commands form a menu bar. |
 | Windows | WinUI 3 | v57's apps build and run on it (Windows 11, arm64 and x64), through a C# host that loads the app's DLL. |
 | Android | Android views | The Kotlin host runs this repository's Demo and Gallery apps on an arm64 device (Android 9 and later). Less exercised than GTK and WinUI. |
-| iOS, iPadOS | none | Use Apple's SwiftUI. |
+| iOS, iPadOS 17+ | UIKit | v57's eleven iPhone and iPad apps build from their own Xcode projects and run on it, checked in the Simulator next to the same app on Apple's SwiftUI (iOS 27). Lists, bars, sheets, menus and controls look and move as Apple's; what is missing is in [BACKENDS.md](BACKENDS.md#uikit-iphone-and-ipad--swiftuiuikit). |
 
 ## The same behaviour as Apple's
 

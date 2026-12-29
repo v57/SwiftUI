@@ -1,6 +1,6 @@
 # SwiftUI architecture
 
-SwiftUI re-implements SwiftUI in Swift for AppKit, GTK, WinUI and Android. The goal is to be
+SwiftUI re-implements SwiftUI in Swift for AppKit, UIKit, GTK, WinUI and Android. The goal is to be
 **source compatible** with SwiftUI and **behaviourally equivalent**, including how much work an
 update does: body evaluations must match SwiftUI exactly, and layout/render work must be equal or
 less. Both claims are verified against Apple's SwiftUI by the parity harness (`docs/PARITY.md`).
@@ -15,7 +15,7 @@ less. Both claims are verified against Apple's SwiftUI by the parity harness (`d
 │  geometry attributes · render sinks ─► render tree (RenderNode) ─► Renderer.commit │
 └────────────────────────────────────────────────────────────────────────────────────┘
 ┌─ SwiftUIGraph ───────────┐   ┌─ backends (RenderBackend + PlatformServices) ───────┐
-│ Attribute, Subgraph,      │   │ SwiftUIAppKit  · SwiftUIHeadless (tests)          │
+│ Attribute, Subgraph,      │   │ SwiftUIAppKit · SwiftUIUIKit · SwiftUIHeadless    │
 │ push-dirty / pull / cutoff│   │ SwiftUIGtk · SwiftUIWinUI · SwiftUIAndroid        │
 └───────────────────────────┘   └──────────────────────────────────────────────────────┘
 ```

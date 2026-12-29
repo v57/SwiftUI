@@ -1,15 +1,14 @@
 # SwiftUI
 
 The `SwiftUI` product is the module an app imports. It is a re-implementation of Apple's SwiftUI API in Swift, with
-the same update semantics, and a backend per platform: AppKit on macOS, GTK 3 on Linux, WinUI 3 on Windows and
+the same update semantics, and a backend per platform: AppKit on macOS, UIKit on iPhone and iPad, GTK 3 on Linux, WinUI 3 on Windows and
 Android views on Android. An app writes `import SwiftUI` as it would on a Mac, and the same source builds against
 Apple's framework on Apple platforms and against this package elsewhere.
 
-<!-- platforms: macos linux windows android=partial -->
+<!-- platforms: macos ios linux windows android=partial -->
 
-It is not a port of every Apple framework. Apple-only views (Maps, Photos, ...), shaders, blur and compositing
-filters are left out by design, and there is no UIKit backend: on iOS and iPadOS an app uses Apple's
-SwiftUI. How the view graph, identity and layout work is in [ARCHITECTURE.md](../ARCHITECTURE.md).
+It is not a port of every Apple framework. Apple-only views (Maps, ...) and shaders are left out by
+design. How the view graph, identity and layout work is in [ARCHITECTURE.md](../ARCHITECTURE.md).
 
 Other libraries in this package: [SwiftUIHeadless](SwiftUIHeadless.md) (testing views),
 [SwiftUICharts](SwiftUICharts.md), and stand-ins for Apple frameworks off Apple platforms
@@ -236,7 +235,9 @@ Apple platforms: built for macOS, a module named like an SDK one would shadow it
 
 - **macOS** (14+): the AppKit backend is the most complete one. The test suites, including the AppKit tests and the
   parity tests, run here, and the parity data is recorded here against Apple's SwiftUI.
-- **iOS and iPadOS**: no backend. Use Apple's SwiftUI.
+- **iOS and iPadOS** (17+): the UIKit backend, with the look of the system it runs on (measured on iOS 27).
+  `iOS/scripts/build-app` builds an app's own Xcode project on it with nothing in the project changed; notes are in
+  [BACKENDS.md](BACKENDS.md#uikit-iphone-and-ipad--swiftuiuikit).
 - **Linux**: GTK 3 backend, tested on Ubuntu 24.04 (Swift 6.3) and 26.04 (Swift 6.4.1) on arm64. v57's apps build
   for it from their `App/` packages. Window chrome is a `GtkHeaderBar` with the toolbar, and the app's commands form
   a menu bar; GTK notes are in [BACKENDS.md](BACKENDS.md#gtk-3-linux--swiftuigtk).

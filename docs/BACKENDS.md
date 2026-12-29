@@ -1,4 +1,4 @@
-# Writing a backend (GTK, WinUI, Android, …)
+# Writing a backend (UIKit, GTK, WinUI, Android, …)
 
 A backend is a module that depends on `_SwiftUICore` and provides three things.
 
@@ -85,6 +85,50 @@ WinUI Swift lists the elements by node id (`swiftui_inspect`) and the C# host pl
 * **Android**: never test on an emulator (see the user's global instructions) — use a device over
   adb. The backend talks to Android views through JNI (e.g. swift-java); keep the `RenderNode`
   → `android.view.View` mapping on the UI thread.
+
+## UIKit (iPhone and iPad) — `SwiftUIUIKit`
+
+The core lays out and draws; UIKit gives what a person would miss if it were redrawn: scroll views, text input,
+switches, sliders, pickers, menus, popovers, glass, bar buttons, the keyboard. Views that look different on a touch
+screen are written in the core under `#if os(iOS)` (`TouchList`, `TouchTable`, `TouchSplitView`, `Presentation/`).
+
+* **Bars belong to their container.** Each navigation stack, split view column and sheet has its own bar
+  (`NavigationBar.swift`), and the page's scroll view gets its height as a content inset. The bar's glass items are
+  UIKit's own bar buttons when an item is a plain button, menu or toggle, else hosted views (`BarItems.swift`). The
+  blur under a bar is `ScrollEdgeBar`. Tab bars, bottom toolbars, search and keyboard toolbars work the same way.
+* **Lists and forms** are drawn by the core with the system's metrics (cards 16pt from the edges, rows at least 52pt,
+  separators, headers, swipe actions, edit mode, reordering). A dragged row lands on the row the finger is over.
+* **iPad**: a split view shows its sidebar at 320pt (three columns: 280 and 340), the detail runs on under it, the tab
+  bar becomes a pill in the bar's row, sheets are 580 × 660 cards, and `Table` has its columns (one in a narrow width).
+* **Sheets, alerts, dialogs, menus and popovers**: sheets float, with detents and a grabber; alerts and dialogs are
+  glass cards; menus and popovers are UIKit's, built from the views that describe them (`NativeMenus.swift`).
+* **A drag gesture in a scroll view keeps the finger**, and the scroll view stays put, once the gesture is
+  recognised; a drag after a long press only from then on (`RenderActions.dragDistance`).
+* **Bridging**: `UIViewRepresentable`, `UIViewControllerRepresentable` and `UIHostingController` have Apple's names
+  and signatures, so an app's own UIKit code compiles unchanged.
+
+### An app on it
+
+```bash
+iOS/scripts/build-demo Demo <scratch path>
+iOS/scripts/build-app <App.xcworkspace> <scheme> <scratch path> <derived data path>
+```
+
+`build-app` builds an app's own Xcode project for the Simulator with this package's modules ahead of the SDK's and
+prints the app's path. The app loads the library from where it was built, so a change inside this package needs only
+`build-app --library "" <scratch path> ""` and a relaunch; after a change to a public type, build the app again.
+
+### Checking it against Apple's
+
+`iOS/scripts/steps <UDID> <derived data> <App.app> <steps file> <out folder>` runs a file of steps (`launch`, `tap`,
+`type`, `drag`, `shot`, `rotate`, `dark`; listed in `iOS/Driver/Steps/Steps.swift`) through XCUITest and writes the
+pictures. Run the same steps on the app built with Apple's SwiftUI and compare the two folders.
+
+### Not there yet
+
+`UIHostingConfiguration`, `sidebarAdaptable` tab views, dragging a split view's dividers, `tabViewBottomAccessory` and
+`tabBarMinimizeBehavior`, pinned headers in plain lists, merging in `GlassEffectContainer`, the zoom navigation
+transition, the back swipe following the finger, and right-to-left layouts.
 
 ## GTK 3 (Linux) — `SwiftUIGtk`
 
