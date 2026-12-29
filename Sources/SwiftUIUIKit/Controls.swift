@@ -127,6 +127,8 @@ final class ButtonNodeView: NodeView {
         repeatTimer = nil
     }
 
+    override var canActivate: Bool { true }
+
     override func activate() -> Bool {
         guard info?.isEnabled == true, let primary = node?.actions.primary else { return false }
         primary()

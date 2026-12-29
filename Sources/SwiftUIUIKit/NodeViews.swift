@@ -133,6 +133,15 @@ class NodeView: UIView {
     /// A touch may start in a child outside the view's bounds.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { hitTest(point, with: event) != nil }
 
+    /// A tap on a button or a tap target is its own: a tap recognizer around it (on the window, say) doesn't get it, as
+    /// with UIKit's controls and SwiftUI's gestures.
+    override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+        guard canActivate, recognizer.view !== self, let tap = recognizer as? UITapGestureRecognizer,
+              tap.numberOfTapsRequired == 1, tap.numberOfTouchesRequired == 1, !tap.buttonMask.contains(.secondary)
+        else { return super.gestureRecognizerShouldBegin(recognizer) }
+        return false
+    }
+
     // MARK: Colour filters
 
     /// The filters of the effects around the view.
@@ -228,6 +237,35 @@ class NodeView: UIView {
         (.startsMediaSession, .startsMediaSession), (.allowsDirectInteraction, .allowsDirectInteraction), (.causesPageTurn, .causesPageTurn),
     ]
 
+    /// The one button or link in an element that does nothing itself (a row that also drags): the element is it too.
+    private var innerControl: NodeView? {
+        guard isAccessibilityElement, accessibilityProperties?.children != .ignore else { return nil }
+        var found: [NodeView] = []
+        func visit(_ view: UIView) {
+            for child in view.subviews where found.count < 2 && !child.isHidden && !child.accessibilityElementsHidden {
+                if let node = child as? NodeView, node.isAccessibilityElement || node.canActivate {
+                    if node.canActivate { found.append(node) }
+                } else {
+                    visit(child)
+                }
+            }
+        }
+        visit(self)
+        return found.count == 1 ? found[0] : nil
+    }
+
+    /// Whether `activate` does something.
+    var canActivate: Bool { false }
+
+    override var accessibilityTraits: UIAccessibilityTraits {
+        get {
+            let own = super.accessibilityTraits
+            guard isAccessibilityElement, !canActivate, own.isDisjoint(with: [.button, .link, .toggleButton]), let inner = innerControl else { return own }
+            return own.union(inner.accessibilityTraits).subtracting(.staticText)
+        }
+        set { super.accessibilityTraits = newValue }
+    }
+
     /// An element without a label reads what is in it.
     override var accessibilityLabel: String? {
         get {
@@ -254,7 +292,9 @@ class NodeView: UIView {
     /// Does what a tap does; false when a tap does nothing.
     func activate() -> Bool { false }
 
-    override func accessibilityActivate() -> Bool { performAccessibilityAction(.standard(.default)) || activate() }
+    override func accessibilityActivate() -> Bool {
+        performAccessibilityAction(.standard(.default)) || activate() || innerControl?.activate() == true
+    }
     override func accessibilityIncrement() { _ = performAccessibilityAction(.adjust(.increment)) }
     override func accessibilityDecrement() { _ = performAccessibilityAction(.adjust(.decrement)) }
     override func accessibilityPerformEscape() -> Bool { performAccessibilityAction(.standard(.escape)) }
