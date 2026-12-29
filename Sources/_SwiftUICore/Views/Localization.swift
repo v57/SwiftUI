@@ -289,8 +289,8 @@ enum LocalizedTextResolver {
     }
 
     /// What a conversion reads: an object (`%@`), a whole number, a floating-point number, or something else (`%s`,
-    /// `%p`, `%n`: never passed by interpolation).
-    enum ArgumentKind { case object, integer, floatingPoint, other }
+    /// `%p`, `%n`: never passed by interpolation). `number` is either kind of number, for a plural's variable.
+    enum ArgumentKind { case object, integer, floatingPoint, number, other }
 
     /// The arguments `format`'s conversions read, by index (positional `%2$@` included); nil when it can't tell.
     static func conversions(in format: String) -> [(index: Int, kind: ArgumentKind)]? {
@@ -311,6 +311,14 @@ enum LocalizedTextResolver {
                 j += 1
             }
             if j > i, j < scalars.count, scalars[j] == "$" { position = digits - 1; i = j + 1 }
+            // A plural's variable (`%#@count@`): Foundation reads its number and picks the form from the .stringsdict.
+            if i + 1 < scalars.count, scalars[i] == "#", scalars[i + 1] == "@" {
+                guard let end = scalars[(i + 2)...].firstIndex(of: "@") else { return nil }
+                result.append((position ?? next, .number))
+                if position == nil { next += 1 }
+                i = end + 1
+                continue
+            }
             while i < scalars.count, "-+ #0123456789.*'hlqLzjt".unicodeScalars.contains(scalars[i]) {
                 if scalars[i] == "*" { return nil }
                 i += 1
@@ -335,13 +343,15 @@ enum LocalizedTextResolver {
     /// specifier than its key, a count passed where text goes): Foundation off Apple platforms crashes on an `%@` given
     /// a number. Then each conversion is filled with its argument as text, and the mismatch is logged once.
     static func checkedFormat(_ format: String, arguments: [CVarArg]) -> String {
+        let integers: [Any.Type] = [Int64.self, UInt64.self, Int.self, Int32.self, UInt.self, UInt32.self]
         if let conversions = conversions(in: format), conversions.allSatisfy({ conversion in
             guard arguments.indices.contains(conversion.index) else { return false }
             // Exact types: on Apple platforms `is` bridges a number to NSNumber, which `%@` can't read from an integer.
             let type = type(of: arguments[conversion.index])
             switch conversion.kind {
             case .object: return type == String.self || type is AnyObject.Type
-            case .integer: return [Int64.self, UInt64.self, Int.self, Int32.self, UInt.self, UInt32.self].contains { $0 == type }
+            case .integer: return integers.contains { $0 == type }
+            case .number: return type == Double.self || type == Float.self || integers.contains { $0 == type }
             case .floatingPoint: return type == Double.self || type == Float.self
             case .other: return false
             }

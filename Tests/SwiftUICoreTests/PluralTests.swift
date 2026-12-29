@@ -106,6 +106,26 @@ struct PluralTests {
         #expect(String(format: format.resolved { $0 == 0 ? 5 : nil }, 5 as Int64, "Cart") == "Cart: 5 items")
     }
 
+    #if canImport(Darwin)
+    /// Foundation's own plurals: a format with a plural's variable is left to it.
+    @MainActor
+    @Test func foundationPicksTheFormInAText() throws {
+        let bundle = FileManager.default.temporaryDirectory.appendingPathComponent("Plurals-\(UUID().uuidString).bundle")
+        defer { try? FileManager.default.removeItem(at: bundle) }
+        let english = bundle.appendingPathComponent("en.lproj")
+        try FileManager.default.createDirectory(at: english, withIntermediateDirectories: true)
+        let table: [String: Any] = ["%lld hosts %@": [
+            "NSStringLocalizedFormatKey": "%#@value@ %2$@",
+            "value": ["NSStringFormatSpecTypeKey": "NSStringPluralRuleType", "NSStringFormatValueTypeKey": "lld", "one": "%lld host", "other": "%lld hosts"],
+        ]]
+        try PropertyListSerialization.data(fromPropertyList: table, format: .xml, options: 0).write(to: english.appendingPathComponent("Localizable.stringsdict"))
+        let strings = try #require(Bundle(url: bundle))
+        for (count, text) in [(1, "1 host up"), (5, "5 hosts up")] {
+            #expect(Text("\(count) hosts \("up")", bundle: strings).resolve(in: EnvironmentValues()).string == text)
+        }
+    }
+    #endif
+
     @Test func readsTablesInBundles() throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("plurals-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
