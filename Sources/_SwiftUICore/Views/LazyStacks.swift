@@ -66,7 +66,29 @@ final class ScrollTargets {
 
 @MainActor
 final class ScrollProxyBox {
-    weak var targets: ScrollTargets?
+    /// The scroll views in what the box is for, one inside another too, the outermost first.
+    private var all: [WeakTargets] = []
+    /// A `ScrollViewReader`'s around a `scrollPosition`
+    weak var outer: ScrollProxyBox?
+
+    private struct WeakTargets { weak var targets: ScrollTargets? }
+
+    /// The first scroll view: the one `scrollPosition` is for.
+    var targets: ScrollTargets? { all.first { $0.targets != nil }?.targets }
+
+    func add(_ targets: ScrollTargets) {
+        all.removeAll { $0.targets == nil }
+        all.append(WeakTargets(targets: targets))
+        outer?.add(targets)
+    }
+
+    /// The scroll view with a view of that id, and where the view is.
+    func find(_ id: AnyHashable) -> (targets: ScrollTargets, frame: CGRect)? {
+        for entry in all {
+            if let targets = entry.targets, let frame = targets.frame(for: id) { return (targets, frame) }
+        }
+        return nil
+    }
 }
 
 struct ScrollProxyBoxKey: EnvironmentKey { static let defaultValue: ScrollProxyBox? = nil }
@@ -89,8 +111,8 @@ public struct ScrollViewProxy {
 
     @MainActor
     public func scrollTo<ID: Hashable>(_ id: ID, anchor: UnitPoint? = nil) {
-        guard let targets = box.targets, let frame = targets.frame(for: AnyHashable(id)) else { return }
-        targets.scroll?(frame, anchor)
+        guard let found = box.find(AnyHashable(id)) else { return }
+        found.targets.scroll?(found.frame, anchor)
     }
 }
 

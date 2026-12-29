@@ -372,9 +372,11 @@ struct _ScrollPositionModifier<ID: Hashable>: ViewModifier {
     @Binding var id: ID?
     let anchor: UnitPoint?
     @State private var box = ScrollProxyBox()
+    @Environment(\.scrollProxyBox) private var outer
     @State private var reported: ID?
 
     func body(content: Content) -> some View {
+        let _ = box.outer = outer
         content
             .environment(\.scrollProxyBox, box)
             .onChange(of: id, initial: true) { _, newValue in
@@ -456,10 +458,12 @@ struct _ScrollPositionBindingModifier: ViewModifier {
     @Binding var position: ScrollPosition
     let anchor: UnitPoint?
     @State private var box = ScrollProxyBox()
+    @Environment(\.scrollProxyBox) private var outer
     @State private var geometry: ScrollGeometry?
     @State private var lastRequest = -1
 
     func body(content: Content) -> some View {
+        let _ = box.outer = outer
         content
             .environment(\.scrollProxyBox, box)
             .onScrollGeometryChange(for: ScrollGeometry.self, of: { $0 }) { _, new in

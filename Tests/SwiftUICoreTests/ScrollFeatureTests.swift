@@ -51,6 +51,62 @@ struct ScrollFeatureTests {
         #expect(box.written.allSatisfy { $0 == "first" || $0 == "second" })
     }
 
+    /// Panes with ids of their own (Component's scenarios), in a view the scroll view gets as one.
+    @Test func scrollPositionNamesExplicitIDs() {
+        final class Box { var id: String?; var written: [String?] = [] }
+        struct Pane: ViewModifier { func body(content: Content) -> some View { content.frame(width: 100).clipped() } }
+        struct Pages<Panes: View>: View {
+            let box: Box
+            @ViewBuilder let panes: Panes
+            @State private var pane: String?
+            var body: some View {
+                GeometryReader { _ in
+                    ScrollView(.horizontal) { HStack(spacing: 0) { panes }.scrollTargetLayout() }
+                        .scrollTargetBehavior(.paging)
+                        .scrollPosition(id: $pane)
+                        .onChange(of: pane) { box.written.append(pane) }
+                }
+                Button("second") { pane = "second" }
+            }
+        }
+        let box = Box()
+        let host = TestHost(Pages(box: box) {
+            VStack { Text("a").id("x"); ForEach(["p", "q"], id: \.self) { Text($0) } }.modifier(Pane()).id("first")
+            ScrollView { Text("b").id("y") }.modifier(Pane()).id("second")
+        }, size: CGSize(width: 100, height: 100))
+        host.flush()
+        #expect(box.written.allSatisfy { $0 == "first" })
+        host.tap("second")
+        #expect(box.written.last == "second")
+        guard case .scrollView(let model) = scrollNode(host).content else { Issue.record("no scroll view"); return }
+        #expect(model.requestedOffset?.x == 100)
+    }
+
+    /// A reader scrolls whichever of its scroll views has the id, also one with a `scrollPosition` of its own.
+    @Test func readerScrollsTheScrollViewWithTheID() {
+        struct Lists: View {
+            @State private var id: Int?
+            var body: some View {
+                ScrollViewReader { proxy in
+                    ScrollView { Text("top").id("top"); Color.red.frame(height: 500); Text("a").id("a") }.frame(height: 50)
+                    ScrollView { ForEach(0..<50, id: \.self) { Text("\($0)") } }.scrollPosition(id: $id).frame(height: 50)
+                    Button("first") { proxy.scrollTo("a") }
+                    Button("second") { proxy.scrollTo(30) }
+                }
+            }
+        }
+        let host = TestHost(Lists(), size: CGSize(width: 100, height: 200))
+        host.flush()
+        func offsets() -> [CGFloat] {
+            host.allViews.compactMap { if case .scrollView(let model) = $0.content { model.requestedOffset?.y ?? 0 } else { nil } }
+        }
+        #expect(offsets() == [0, 0])
+        host.tap("first")
+        #expect(offsets()[0] > 0 && offsets()[1] == 0)
+        host.tap("second")
+        #expect(offsets()[1] > 0)
+    }
+
     @Test func scrollConfigurationReachesScrollView() {
         let host = TestHost(
             ScrollView { Text("x") }

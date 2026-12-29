@@ -145,7 +145,7 @@ public struct ScrollView<Content: View>: View {
         }
         targetsRef.targets = targets
         if let box = AnyAttribute.withoutDependencies({ environment.value.scrollProxyBox }) {
-            box.targets = targets
+            box.add(targets)
         }
         let isHorizontal = AnyAttribute.withoutDependencies { axes.value } == .horizontal
         let list = Content._makeViewList(view: view.project(inputs) { $0.content }, inputs: contentInputs.listInputs)
