@@ -354,6 +354,25 @@ public struct Text: Equatable {
         case design(Font.Design)
         case link(URL)
         case width(CGFloat)
+
+        enum Kind { case font, color, weight, strikethrough, underline, tracking, baselineOffset, background, link, width }
+
+        /// What it sets, where the first modifier that does decides.
+        var kind: Kind? {
+            switch self {
+            case .font: .font
+            case .color, .style: .color
+            case .weight: .weight
+            case .strikethrough: .strikethrough
+            case .underline: .underline
+            case .tracking: .tracking
+            case .baselineOffset: .baselineOffset
+            case .background: .background
+            case .link: .link
+            case .width: .width
+            case .italic, .monospacedDigit, .design: nil
+            }
+        }
     }
 
     var storage: Storage
@@ -522,7 +541,7 @@ public struct Text: Equatable {
         adding(.style(AnyShapeStyle(style)))
     }
     public func fontWeight(_ weight: Font.Weight?) -> Text { adding(.weight(weight)) }
-    public func bold(_ isActive: Bool = true) -> Text { isActive ? adding(.weight(.bold)) : self }
+    public func bold(_ isActive: Bool = true) -> Text { adding(.weight(isActive ? .bold : nil)) }
     public func bold() -> Text { adding(.weight(.bold)) }
     public func italic(_ isActive: Bool = true) -> Text { isActive ? adding(.italic) : self }
     public func italic() -> Text { adding(.italic) }
@@ -579,7 +598,7 @@ public struct Text: Equatable {
             var runs: [ResolvedText.Run] = []
             for part in parts {
                 var partText = part
-                partText.modifiers = modifiers + part.modifiers
+                partText.modifiers = part.modifiers + modifiers
                 runs.append(contentsOf: partText.resolve(in: environment).effectiveRuns)
             }
             var result = base
@@ -592,9 +611,9 @@ public struct Text: Equatable {
 
     /// The colour the text's own modifiers give it, if any.
     func ownColor(in environment: EnvironmentValues) -> Color.Resolved? {
-        for modifier in modifiers.reversed() {
+        for modifier in modifiers {
             switch modifier {
-            case .color(let color?): return color.resolve(in: environment)
+            case .color(let color): return color?.resolve(in: environment)
             case .style(let style): return style._resolveColor(in: environment)
             default: continue
             }
@@ -605,7 +624,10 @@ public struct Text: Equatable {
     private func resolveStyle(in environment: EnvironmentValues, modifiers: [Modifier]) -> ResolvedText {
         // The font first: a weight holds whichever side of `.font()` it is on.
         var font = environment._fontOverrides.font(environment.font)
-        for case .font(let value) in modifiers { font = environment._fontOverrides.applied(to: value ?? environment.font ?? .defaultFont) }
+        for case .font(let value) in modifiers {
+            font = environment._fontOverrides.applied(to: value ?? environment.font ?? .defaultFont)
+            break
+        }
         var color: Color.Resolved? = nil
         var strikethroughStyle = environment.textStrikethrough
         var underlineStyle = environment.textUnderline
@@ -614,14 +636,18 @@ public struct Text: Equatable {
         var baselineOffset: CGFloat = environment._textBaselineOffset ?? 0
         var background: Color.Resolved?
         var link: URL?
+        // The first of a kind counts (`Text("…").bold().fontWeight(.light)` is bold), except that a design changes what
+        // the one before made of the font.
+        var settled: Set<Modifier.Kind> = []
         for modifier in modifiers {
+            if let kind = modifier.kind, !settled.insert(kind).inserted { continue }
             switch modifier {
             case .font: break
             case .color(let value): color = value?.resolve(in: environment)
             case .style(let style):
                 color = style._resolveColor(in: environment)
                 if case .gradient(let g) = style._resolvePaint(in: environment) { gradient = g } else { gradient = nil }
-            case .weight(let weight): font = font.weight(weight ?? .regular)
+            case .weight(let weight): if let weight { font = font.weight(weight) }
             case .italic: font = font.italic()
             case .strikethrough(let value): strikethroughStyle = value
             case .underline(let value): underlineStyle = value
@@ -633,6 +659,7 @@ public struct Text: Equatable {
             case .width(let value): font.widthValue = value
             case .link(let url):
                 link = url
+                settled.insert(.color)
                 color = Color.accentColor.resolve(in: environment)
             }
         }
