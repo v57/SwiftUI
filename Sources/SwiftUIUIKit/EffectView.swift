@@ -392,7 +392,7 @@ final class EffectNodeView: NodeView {
         case .began:
             dragStart = y
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            drag(.began)
+            drag(.began(recognizer.location(in: self).y - bounds.midY))
         case .changed: drag(.moved(y - dragStart))
         case .ended, .cancelled, .failed: drag(.ended)
         default: break

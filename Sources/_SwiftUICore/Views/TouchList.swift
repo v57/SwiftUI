@@ -326,26 +326,30 @@ final class RowDrag {
     private var heights: [Int: CGFloat] = [:]
     /// The rows go to their new places at once when the list has moved them.
     private(set) var isSettling = false
+    /// Where in the row the finger holds it
+    private var grip: CGFloat = 26
 
     func measured(_ index: Int, _ height: CGFloat) { heights[index] = height }
 
-    func begin(token: Int, index: Int) {
+    /// `grip` is from the row's middle.
+    func begin(token: Int, index: Int, grip: CGFloat) {
         guard self.token == nil else { return }
         self.token = token
         from = index
         target = index
         translation = 0
         height = heights[index] ?? 52
+        self.grip = height / 2 + grip
         isSettling = false
     }
 
     func move(_ translation: CGFloat) {
         guard token != nil else { return }
         self.translation = translation
-        // Past the middle of a neighbour it takes its place.
-        var target = from, passed: CGFloat = 0
+        // It takes the place of the row the finger is over.
+        var target = from, passed = translation > 0 ? height - grip : grip
         let step = translation > 0 ? 1 : -1
-        while let height = heights[target + step], abs(translation) > passed + height / 2 {
+        while let height = heights[target + step], abs(translation) > passed {
             passed += height
             target += step
         }
@@ -390,6 +394,8 @@ struct _TouchRowHandle: View {
     let index: Int
     let move: @MainActor (IndexSet, Int) -> Void
     @Environment(\._rowDrag) private var drag
+    @GestureState private var isHeld = false
+    @State private var middle: CGFloat = 0
 
     var body: some View {
         let drag = self.drag, move = self.move, token = self.token, index = self.index
@@ -398,11 +404,14 @@ struct _TouchRowHandle: View {
             .contentShape(Rectangle().inset(by: -14))
             .highPriorityGesture(
                 DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                    .updating($isHeld) { _, isHeld, _ in isHeld = true }
                     .onChanged { value in
-                        drag?.begin(token: token, index: index)
+                        drag?.begin(token: token, index: index, grip: value.startLocation.y - middle)
                         drag?.move(value.translation.height)
-                    }
-                    .onEnded { _ in drag?.end(move) })
+                    })
+            .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).midY }) { if !isHeld { middle = $0 } }
+            // Let go, or taken away by a call or an alert.
+            .onChange(of: isHeld) { if !$1 { drag?.end(move) } }
             .accessibilityElement()
             .accessibilityLabel("Reorder")
     }
@@ -419,7 +428,7 @@ struct _TouchReorder: ViewModifier {
         let drag = self.drag, move = self.move, token = self.token, index = self.index
         content.modifier(_HeldRow { event in
             switch event {
-            case .began: drag?.begin(token: token, index: index)
+            case .began(let grip): drag?.begin(token: token, index: index, grip: grip)
             case .moved(let distance): drag?.move(distance)
             case .ended: drag?.end(move)
             }
@@ -427,7 +436,8 @@ struct _TouchReorder: ViewModifier {
     }
 }
 
-public enum HeldDrag: Sendable { case began, moved(CGFloat), ended }
+/// `began`'s is where the finger is, from the view's middle.
+public enum HeldDrag: Sendable { case began(CGFloat), moved(CGFloat), ended }
 
 struct _HeldRow: PlatformEffectModifier {
     static var hasActions: Bool { true }
