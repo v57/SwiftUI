@@ -119,7 +119,7 @@ enum UIKitText {
         }
         // No word alone on the last line, as in SwiftUI on iOS
         paragraph.lineBreakStrategy = .standard
-        paragraph.lineSpacing = text.lineSpacing
+        paragraph.lineSpacing = text.lineSpacing + styleLeading(text.font)
         paragraph.allowsDefaultTighteningForTruncation = text.allowsTightening
         paragraph.alignment = alignment(text.alignment)
         let result = NSMutableAttributedString()
@@ -196,16 +196,36 @@ enum UIKitText {
 
     static func lineHeight(_ text: ResolvedText) -> CGFloat { font(text.font).lineHeight }
 
+    /// The room a text style has between its lines beyond the font's own height (measured: body's lines are 22 apart at
+    /// 17 points, 20.33 high). A font of a given size has none.
+    static func styleLeading(_ resolved: Font.Resolved) -> CGFloat {
+        guard let style = resolved.textStyle else { return 0 }
+        let (size, pitch): (CGFloat, CGFloat) = switch style {
+        case .largeTitle: (34, 41)
+        case .title: (28, 34)
+        case .title2: (22, 28)
+        case .title3: (20, 25)
+        case .headline, .body: (17, 22)
+        case .callout: (16, 21)
+        case .subheadline: (15, 20)
+        case .footnote: (13, 18)
+        case .caption: (12, 16)
+        case .caption2: (11, 13)
+        default: (17, 22)
+        }
+        return max(0, pitch * resolved.size / size - font(resolved).lineHeight)
+    }
+
     static func measure(_ original: ResolvedText, width: CGFloat) -> CGSize {
         let text = original.scaled(by: fittingScale(original, width: width))
         var rect = attributedString(text).boundingRect(
             with: CGSize(width: max(width, 1), height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], context: nil)
         if let minimumLines = text.minimumLines, minimumLines > 1 {
-            rect.size.height = max(rect.height, CGFloat(minimumLines) * lineHeight(text))
+            rect.size.height = max(rect.height, CGFloat(minimumLines) * lineHeight(text) + CGFloat(minimumLines - 1) * (text.lineSpacing + styleLeading(text.font)))
         }
         var usedWidth = min(rect.width, width)
         if let limit = text.lineLimit {
-            let maxHeight = CGFloat(limit) * lineHeight(text) + CGFloat(limit - 1) * text.lineSpacing
+            let maxHeight = CGFloat(limit) * lineHeight(text) + CGFloat(limit - 1) * (text.lineSpacing + styleLeading(text.font))
             if rect.height > maxHeight + 0.5 {
                 // Truncated text uses the whole proposed width (the last line ends in "…").
                 rect.size.height = maxHeight
