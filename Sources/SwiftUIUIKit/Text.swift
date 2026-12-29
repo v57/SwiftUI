@@ -262,7 +262,7 @@ final class TextNodeView: NodeView {
         fittedWidth = nil
         string = UIKitText.attributedString(text)
         hasLinks = text.link != nil || text.runs.contains { $0.link != nil }
-        if accessibilityProperties == nil { setDefaultAccessibility() }
+        updateAccessibility()
         setNeedsDisplay()
     }
 

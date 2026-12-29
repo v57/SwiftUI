@@ -99,12 +99,56 @@ public struct AccessibilityProperties: Equatable, @unchecked Sendable {
 }
 
 
-/// Properties waiting in the view inputs for the next platform node.
+extension AccessibilityProperties {
+    /// The properties of an element inside a view with `outer`'s, which says the last word (as the outer of two modifiers does).
+    public func inside(_ outer: AccessibilityProperties) -> AccessibilityProperties {
+        var merged = self
+        merged.label = outer.label ?? label
+        merged.value = outer.value ?? value
+        merged.hint = outer.hint ?? hint
+        merged.identifier = outer.identifier ?? identifier
+        merged.addedTraits = addedTraits.subtracting(outer.removedTraits).union(outer.addedTraits)
+        merged.removedTraits = removedTraits.subtracting(outer.addedTraits).union(outer.removedTraits)
+        if outer.sortPriority != 0 { merged.sortPriority = outer.sortPriority }
+        merged.headingLevel = outer.headingLevel ?? headingLevel
+        if !outer.inputLabels.isEmpty { merged.inputLabels = outer.inputLabels }
+        merged.actions = outer.actions + actions.filter { action in !outer.actions.contains { $0.kind == action.kind } }
+        merged.respondsToUserInteraction = outer.respondsToUserInteraction ?? respondsToUserInteraction
+        merged.textContentType = outer.textContentType ?? textContentType
+        merged.customContent = outer.customContent + customContent
+        merged.activationPoint = outer.activationPoint ?? activationPoint
+        merged.isDisabled = isDisabled || outer.isDisabled
+        return merged
+    }
+
+    /// Whether they say something of the view, so one without elements in it becomes an element.
+    public var describesElement: Bool {
+        label != nil || value != nil || !traits.subtracting(.isModal).isEmpty || !actions.isEmpty
+    }
+}
+
+/// An accessibility modifier waiting in the view inputs for the next platform node, with those around it.
 @MainActor
 final class AccessibilityAttachment {
-    let properties: Attribute<AccessibilityProperties>
+    let edit: @MainActor (inout AccessibilityProperties) -> Void
+    let outer: AccessibilityAttachment?
     var isConsumed = false
-    init(properties: Attribute<AccessibilityProperties>) { self.properties = properties }
+
+    init(outer: AccessibilityAttachment?, edit: @escaping @MainActor (inout AccessibilityProperties) -> Void) {
+        self.outer = outer.flatMap { $0.isConsumed ? nil : $0 }
+        self.edit = edit
+    }
+
+    /// What the modifiers say together, from the innermost out.
+    var properties: AccessibilityProperties {
+        var properties = AccessibilityProperties()
+        var attachment: AccessibilityAttachment? = self
+        while let current = attachment {
+            current.edit(&properties)
+            attachment = current.outer
+        }
+        return properties
+    }
 }
 
 // MARK: - Modifier
@@ -118,17 +162,11 @@ public struct _AccessibilityModifier: ViewModifier {
 
     public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs, body: @escaping @MainActor (_ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
         var inputs = inputs
-        let parent = inputs.accessibility.flatMap { $0.isConsumed ? nil : $0.properties }
         let source = modifier.attribute
         let latest: @MainActor () -> _AccessibilityModifier = { [weak source] in
             AnyAttribute.withoutDependencies { source?.value ?? _AccessibilityModifier(edit: { _, _ in }, _handlerBox: nil) }
         }
-        let properties = Attribute<AccessibilityProperties>(inputs.subgraph, isEqual: { $0 == $1 }) {
-            var properties = parent?.value ?? AccessibilityProperties()
-            source.value.edit(&properties, latest)
-            return properties
-        }
-        inputs.accessibility = AccessibilityAttachment(properties: properties)
+        inputs.accessibility = AccessibilityAttachment(outer: inputs.accessibility) { source.value.edit(&$0, latest) }
         return body(inputs)
     }
 }
@@ -142,7 +180,7 @@ extension View {
     func _accessibilityAction(_ kind: AccessibilityActionHandler.Kind, handler: @escaping @MainActor () -> Void) -> some View {
         modifier(_AccessibilityModifier(edit: { properties, latest in
             properties.actions.removeAll { $0.kind == kind }
-            properties.actions.append(AccessibilityActionHandler(kind: kind) { latest()._handler?() })
+            properties.actions.insert(AccessibilityActionHandler(kind: kind) { latest()._handler?() }, at: 0)
         }, handler: handler))
     }
 }
@@ -186,8 +224,8 @@ extension View {
 
     public func accessibilityElement(children: AccessibilityChildBehavior = .ignore) -> some View { _accessibility { $0.children = children } }
 
-    public func accessibilityAddTraits(_ traits: AccessibilityTraits) -> some View { _accessibility { $0.addedTraits.formUnion(traits) } }
-    public func accessibilityRemoveTraits(_ traits: AccessibilityTraits) -> some View { _accessibility { $0.removedTraits.formUnion(traits) } }
+    public func accessibilityAddTraits(_ traits: AccessibilityTraits) -> some View { _accessibility { $0.addedTraits.formUnion(traits); $0.removedTraits.subtract(traits) } }
+    public func accessibilityRemoveTraits(_ traits: AccessibilityTraits) -> some View { _accessibility { $0.removedTraits.formUnion(traits); $0.addedTraits.subtract(traits) } }
     public func accessibilitySortPriority(_ priority: Double) -> some View { _accessibility { $0.sortPriority = priority } }
     public func accessibilityHeading(_ level: AccessibilityHeadingLevel) -> some View {
         _accessibility { $0.headingLevel = level; $0.addedTraits.insert(.isHeader) }

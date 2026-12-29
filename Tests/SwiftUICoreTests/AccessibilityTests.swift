@@ -15,6 +15,26 @@ struct AccessibilityTests {
         #expect(properties.traits == .isButton)
     }
 
+    /// As recorded from SwiftUI: of two modifiers the outer one says the last word, and its actions come first.
+    @Test func theOuterModifierWins() throws {
+        let host = TestHost(VStack {
+            Text("a").accessibilityLabel("in").accessibilityLabel("out").accessibilityAction(named: "In") {}.accessibilityAction(named: "Out") {}
+            Text("b").accessibilityAddTraits(.isHeader).accessibilityRemoveTraits(.isHeader)
+            Text("c").accessibilityRemoveTraits(.isHeader).accessibilityAddTraits(.isHeader)
+        })
+        let first = try #require(host.view(withText: "a")?.accessibility)
+        #expect(first.label == "out" && first.actions.map(\.kind) == [.named("Out"), .named("In")])
+        #expect(host.view(withText: "b")?.accessibility?.traits == [])
+        #expect(host.view(withText: "c")?.accessibility?.traits == .isHeader)
+
+        // The same across views: what a stack says is about each element in it.
+        var inner = AccessibilityProperties(), outer = AccessibilityProperties()
+        (inner.label, inner.value, inner.addedTraits) = ("in", "kept", .isHeader)
+        (outer.label, outer.removedTraits) = ("out", .isHeader)
+        let merged = inner.inside(outer)
+        #expect(merged.label == "out" && merged.value == "kept" && merged.traits == [])
+    }
+
     @Test func stacksBecomeGroupElements() throws {
         let host = TestHost(VStack { Text("A"); Text("B") }.accessibilityElement(children: .combine).accessibilityLabel("Pair"))
         let group = try #require(host.allViews.first { $0.accessibility?.children == .combine })

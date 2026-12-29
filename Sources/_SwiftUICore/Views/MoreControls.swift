@@ -376,7 +376,8 @@ struct _IconAndTitle<Icon: View, Title: View>: View {
 
     var body: some View {
         HStack(spacing: spacing) {
-            if let reservedWidth { icon.frame(width: reservedWidth) } else { icon }
+            // The title says it all, as in SwiftUI.
+            if let reservedWidth { icon.accessibilityHidden(true).frame(width: reservedWidth) } else { icon.accessibilityHidden(true) }
             title
         }
     }

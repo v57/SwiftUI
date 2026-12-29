@@ -190,7 +190,7 @@ class FlippedView: NSView {
     }
 
     private func performAccessibilityAction(_ kind: AccessibilityActionHandler.Kind) -> Bool {
-        guard let handler = accessibilityProperties?.actions.last(where: { $0.kind == kind }) else { return false }
+        guard let handler = accessibilityProperties?.actions.first(where: { $0.kind == kind }) else { return false }
         handler.perform()
         return true
     }

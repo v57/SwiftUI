@@ -222,50 +222,100 @@ class NodeView: UIView {
 
     // MARK: Accessibility
 
-    /// Properties from accessibility modifiers (nil: the view's own).
+    /// Properties from accessibility modifiers on the view (nil: the view's own).
+    private var ownAccessibility: AccessibilityProperties?
+    /// Those and the ones of modifiers around it, as the element last got them.
     private(set) var accessibilityProperties: AccessibilityProperties?
+    /// Whether the view is an element without modifiers.
+    private var isElementByItself = false
+    private var readsAccessibility = false
 
     /// The view that stands for this node (a wrapped control, if any).
     var accessibilityTarget: UIView { self }
+    /// Whether modifiers on the view are about it, not the elements in it.
+    var isAccessibilityContainer: Bool { false }
 
     /// What the view is to VoiceOver without modifiers.
     func setDefaultAccessibility() { isAccessibilityElement = false }
 
-    func applyAccessibility(_ properties: AccessibilityProperties?) {
+    final func applyAccessibility(_ properties: AccessibilityProperties?) {
+        ownAccessibility = properties
+        accessibilityElementsHidden = properties?.isHidden ?? false
+        updateAccessibility()
+    }
+
+    /// The view's content changed, so what it is without modifiers may have. Those around it are looked at when asked for
+    /// (`isAccessibilityElement`).
+    final func updateAccessibility() { setAccessibility(ownAccessibility) }
+
+    /// Like SwiftUI's, a modifier around several elements says it of each: no element is made of them unless
+    /// `accessibilityElement(children:)` does, and that takes the modifiers around it for itself.
+    private func aroundAccessibility(_ own: AccessibilityProperties?) -> AccessibilityProperties? {
+        var properties = own
+        if own?.children == nil, isAccessibilityContainer { return own }
+        var view = superview
+        while let current = view {
+            if current is GraphHostingView { break }
+            if let node = current as? NodeView {
+                if node.isElementByItself || node.isAccessibilityContainer { break }
+                if let outer = node.ownAccessibility {
+                    if outer.children != nil { break }
+                    properties = (properties ?? AccessibilityProperties()).inside(outer)
+                }
+            }
+            view = current.superview
+        }
+        return properties
+    }
+
+    private func setAccessibility(_ properties: AccessibilityProperties?) {
+        let last = accessibilityProperties
         accessibilityProperties = properties
         let target = accessibilityTarget
-        accessibilityElementsHidden = properties?.isHidden ?? false
-        guard let properties else {
-            if target === self { setDefaultAccessibility() }
-            return
-        }
-        let traits = properties.traits
         if target === self {
             setDefaultAccessibility()
-            if properties.children == .contain {
-                isAccessibilityElement = false
+            isElementByItself = super.isAccessibilityElement
+            accessibilityContainerType = .none
+        }
+        guard let properties else {
+            if target !== self, last != nil { Self.describe(target, by: AccessibilityProperties(), last: last) }
+            return
+        }
+        if target === self {
+            let isContainer = properties.children == .contain || properties.children == nil && isAccessibilityContainer
+            // A text or a picture has no elements to contain.
+            if isContainer, !isElementByItself {
+                super.isAccessibilityElement = false
                 accessibilityContainerType = .semanticGroup
-            } else if properties.children != nil || properties.label != nil || properties.value != nil || !traits.subtracting(.isModal).isEmpty || !properties.actions.isEmpty {
-                isAccessibilityElement = true
+            } else if properties.children != nil, properties.children != .contain {
+                super.isAccessibilityElement = true
             }
         }
-        if let label = properties.label { target.accessibilityLabel = label }
-        if let isOn = properties.isOn { target.accessibilityValue = isOn ? "1" : "0" } else if let value = properties.value { target.accessibilityValue = value }
-        target.accessibilityHint = properties.hint
-        if let identifier = properties.identifier { target.accessibilityIdentifier = identifier }
+        Self.describe(target, by: properties, last: last)
+    }
+
+    /// Tells UIKit what modifiers say of an element.
+    private static func describe(_ target: UIView, by properties: AccessibilityProperties, last: AccessibilityProperties?) {
+        let isNode = target is NodeView
+        if properties.label != nil || last?.label != nil && !isNode { target.accessibilityLabel = properties.label }
+        if let isOn = properties.isOn { target.accessibilityValue = isOn ? "1" : "0" } else if properties.value != nil || last?.value != nil { target.accessibilityValue = properties.value }
+        if properties.hint != nil || last?.hint != nil { target.accessibilityHint = properties.hint }
+        if properties.identifier != nil || last?.identifier != nil { target.accessibilityIdentifier = properties.identifier }
         if !properties.inputLabels.isEmpty { target.accessibilityUserInputLabels = properties.inputLabels }
         if let responds = properties.respondsToUserInteraction { target.accessibilityRespondsToUserInteraction = responds }
-        var native = target.accessibilityTraits
+        let before = target.accessibilityTraits
+        var native = before
         for (trait, value) in Self.traits {
             if properties.addedTraits.contains(trait) { native.insert(value) }
-            if properties.removedTraits.contains(trait) { native.remove(value) }
+            else if properties.removedTraits.contains(trait) || last?.addedTraits.contains(trait) == true && !isNode { native.remove(value) }
         }
-        if properties.isOn != nil || traits.contains(.isToggle) { native.insert(.toggleButton) }
+        if properties.isOn != nil || properties.traits.contains(.isToggle) { native.insert(.toggleButton) }
         if properties.headingLevel != nil { native.insert(.header) }
-        if properties.isDisabled { native.insert(.notEnabled) } else if target === self { native.remove(.notEnabled) }
+        if properties.isDisabled { native.insert(.notEnabled) }
         if properties.actions.contains(where: { if case .adjust = $0.kind { true } else { false } }) { native.insert(.adjustable) }
-        target.accessibilityTraits = native
-        target.accessibilityViewIsModal = traits.contains(.isModal)
+        if isNode, properties.actions.contains(where: { $0.kind == .standard(.default) }) { native.insert(.button) }
+        if native != before { target.accessibilityTraits = native }
+        target.accessibilityViewIsModal = properties.traits.contains(.isModal)
         let custom = properties.actions.compactMap { handler -> UIAccessibilityCustomAction? in
             let name: String
             switch handler.kind {
@@ -277,7 +327,7 @@ class NodeView: UIView {
             let perform = handler.perform
             return UIAccessibilityCustomAction(name: name) { _ in MainActor.assumeIsolated { perform() }; return true }
         }
-        target.accessibilityCustomActions = custom.isEmpty ? nil : custom
+        if !custom.isEmpty || last?.actions.isEmpty == false { target.accessibilityCustomActions = custom.isEmpty ? nil : custom }
     }
 
     private static let traits: [(AccessibilityTraits, UIAccessibilityTraits)] = [
@@ -287,52 +337,64 @@ class NodeView: UIView {
         (.startsMediaSession, .startsMediaSession), (.allowsDirectInteraction, .allowsDirectInteraction), (.causesPageTurn, .causesPageTurn),
     ]
 
-    /// The one button or link in an element that does nothing itself (a row that also drags): the element is it too.
-    private var innerControl: NodeView? {
-        guard isAccessibilityElement, accessibilityProperties?.children != .ignore else { return nil }
+    /// The elements an element is made of (a button's label, a combined stack), of which only it is heard.
+    private var elementsInside: [NodeView] {
+        guard super.isAccessibilityElement, accessibilityProperties?.children != .ignore else { return [] }
         var found: [NodeView] = []
         func visit(_ view: UIView) {
-            for child in view.subviews where found.count < 2 && !child.isHidden && !child.accessibilityElementsHidden {
-                if let node = child as? NodeView, node.isAccessibilityElement || node.canActivate {
-                    if node.canActivate || !node.accessibilityTraits.isDisjoint(with: [.button, .link, .toggleButton]) { found.append(node) }
-                } else {
-                    visit(child)
-                }
+            for child in view.subviews where !child.isHidden && !child.accessibilityElementsHidden && child.alpha > 0 {
+                if let node = child as? NodeView, node.isAccessibilityElement { found.append(node) } else { visit(child) }
             }
         }
         visit(self)
-        return found.count == 1 ? found[0] : nil
+        return found
     }
 
-    /// The one control (a field, a switch, a slider) in a view that is an element only for what modifiers say of it: they
-    /// say it of the control, which VoiceOver works with as itself.
-    private var soleControl: UIView? {
-        var found: UIView?, count = 0
-        func visit(_ view: UIView) {
-            for child in view.subviews where count < 2 && !child.isHidden && !child.accessibilityElementsHidden {
-                if let control = (child as? ControlNodeView)?.control {
-                    found = control
-                    count += 1
-                } else if let node = child as? NodeView, node.isAccessibilityElement {
-                    found = nil
-                    count += 1
-                } else {
-                    visit(child)
-                }
+    /// The buttons and links in a combined element: it does what the first does, and names the others' actions.
+    private func controls(of elements: [NodeView]) -> [NodeView] {
+        guard !isElementByItself else { return [] }
+        return elements.filter { $0.canActivate || !$0.accessibilityTraits.isDisjoint(with: [.button, .link, .toggleButton]) }
+    }
+
+    /// The words of an element made of others: of several buttons those of the first, pictures' only where there are no others.
+    private func words(of elements: [NodeView]) -> (parts: [String], image: NodeView?) {
+        let others = controls(of: elements).dropFirst()
+        var parts: [String] = [], images: [NodeView] = []
+        for node in elements where !others.contains(node) {
+            guard let text = node.accessibilityLabel, !text.isEmpty else { continue }
+            if node is ImageNodeView, node.accessibilityProperties?.label == nil { images.append(node) } else { parts.append(text) }
+        }
+        if parts.isEmpty { return (images.compactMap(\.accessibilityLabel), images.count == 1 ? images[0] : nil) }
+        return (parts, nil)
+    }
+
+    /// Whether the view has elements in it (also ones hidden from VoiceOver: what modifiers say is about those).
+    private var hasElementsInside: Bool {
+        func visit(_ view: UIView) -> Bool {
+            view.subviews.contains { child in
+                if child.isHidden { return false }
+                if child.accessibilityElementsHidden || child.isAccessibilityElement { return true }
+                if let node = child as? NodeView, node.accessibilityContainerType == .semanticGroup { return true }
+                return visit(child)
             }
         }
-        visit(self)
-        return count == 1 ? found : nil
+        return visit(self)
     }
 
     override var isAccessibilityElement: Bool {
         get {
-            guard super.isAccessibilityElement else { return false }
-            guard let properties = accessibilityProperties, properties.children == nil, !canActivate, let control = soleControl else { return true }
-            if let label = properties.label { control.accessibilityLabel = label }
-            if let hint = properties.hint { control.accessibilityHint = hint }
-            if let identifier = properties.identifier { control.accessibilityIdentifier = identifier }
-            return false
+            // UIKit asks each view this before anything else and before what is in it: modifiers around the view may have
+            // changed since the last time.
+            if !readsAccessibility {
+                readsAccessibility = true
+                defer { readsAccessibility = false }
+                let properties = aroundAccessibility(ownAccessibility)
+                if properties != accessibilityProperties { setAccessibility(properties) }
+            }
+            if ownAccessibility?.isHidden == true { return false }
+            if super.isAccessibilityElement { return true }
+            guard accessibilityTarget === self, let own = ownAccessibility, own.children == nil, own.describesElement, !isAccessibilityContainer else { return false }
+            return !hasElementsInside
         }
         set { super.isAccessibilityElement = newValue }
     }
@@ -343,31 +405,49 @@ class NodeView: UIView {
     override var accessibilityTraits: UIAccessibilityTraits {
         get {
             let own = super.accessibilityTraits
-            guard isAccessibilityElement, !canActivate, own.isDisjoint(with: [.button, .link, .toggleButton]), let inner = innerControl else { return own }
-            return own.union(inner.accessibilityTraits).subtracting(.staticText)
+            guard accessibilityProperties?.children == .combine, !isElementByItself else { return own }
+            let inside = elementsInside
+            if let first = controls(of: inside).first { return own.union(first.accessibilityTraits).subtracting(.staticText) }
+            let words = inside.filter { !($0 is ImageNodeView) }
+            return (words.isEmpty ? inside : words).reduce(own) { $0.union($1.accessibilityTraits) }
         }
         set { super.accessibilityTraits = newValue }
     }
 
-    /// An element without a label reads what is in it.
+    override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
+        get {
+            let own = super.accessibilityCustomActions, inside = elementsInside
+            guard !inside.isEmpty else { return own }
+            let actions = controls(of: inside).compactMap { node in
+                node.accessibilityLabel.map { label in
+                    UIAccessibilityCustomAction(name: label) { [weak node] _ in MainActor.assumeIsolated { node?.accessibilityActivate() ?? false } }
+                }
+            } + inside.flatMap { $0.accessibilityCustomActions ?? [] }
+            return actions.isEmpty ? own : (own ?? []) + actions
+        }
+        set { super.accessibilityCustomActions = newValue }
+    }
+
+    /// An element without a label reads what is in it. A label on what isn't an element is about those in it.
     override var accessibilityLabel: String? {
         get {
-            if let label = super.accessibilityLabel, !label.isEmpty { return label }
-            guard isAccessibilityElement, accessibilityProperties?.children != .ignore else { return nil }
-            var parts: [String] = []
-            func visit(_ view: UIView) {
-                for child in view.subviews where !child.isHidden && !child.accessibilityElementsHidden && child.alpha > 0 {
-                    if child.isAccessibilityElement, let text = child.accessibilityLabel, !text.isEmpty { parts.append(text) } else { visit(child) }
-                }
+            guard super.isAccessibilityElement else {
+                return accessibilityContainerType != .none || isAccessibilityElement ? super.accessibilityLabel : nil
             }
-            visit(self)
+            if let label = super.accessibilityLabel, !label.isEmpty { return label }
+            let parts = words(of: elementsInside).parts
             return parts.isEmpty ? nil : parts.joined(separator: ", ")
         }
         set { super.accessibilityLabel = newValue }
     }
 
+    override var accessibilityIdentifier: String? {
+        get { super.accessibilityIdentifier ?? words(of: elementsInside).image?.accessibilityIdentifier }
+        set { super.accessibilityIdentifier = newValue }
+    }
+
     final func performAccessibilityAction(_ kind: AccessibilityActionHandler.Kind) -> Bool {
-        guard let handler = accessibilityProperties?.actions.last(where: { $0.kind == kind }) else { return false }
+        guard let handler = accessibilityProperties?.actions.first(where: { $0.kind == kind }) else { return false }
         handler.perform()
         return true
     }
@@ -376,7 +456,7 @@ class NodeView: UIView {
     func activate() -> Bool { false }
 
     override func accessibilityActivate() -> Bool {
-        performAccessibilityAction(.standard(.default)) || activate() || innerControl?.accessibilityActivate() == true
+        performAccessibilityAction(.standard(.default)) || activate() || controls(of: elementsInside).first?.accessibilityActivate() == true
     }
     override func accessibilityIncrement() { _ = performAccessibilityAction(.adjust(.increment)) }
     override func accessibilityDecrement() { _ = performAccessibilityAction(.adjust(.decrement)) }

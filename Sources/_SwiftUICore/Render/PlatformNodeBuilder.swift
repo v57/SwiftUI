@@ -73,8 +73,7 @@ extension _ViewInputs {
         subgraph.onDestroy { renderer.remove(node) }
         if let attachment = accessibility, !attachment.isConsumed {
             attachment.isConsumed = true
-            let properties = attachment.properties
-            let sink = Attribute<AccessibilityProperties>(subgraph, isEqual: { $0 == $1 }) { properties.value }
+            let sink = Attribute<AccessibilityProperties>(subgraph, isEqual: { $0 == $1 }) { attachment.properties }
             sink.onChange = { renderer.setAccessibility(node, $0) }
             sink.isEager = true
         }

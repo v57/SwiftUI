@@ -96,9 +96,31 @@ final class ImageNodeView: NodeView {
         imageView.tintColor = UIKitImages.isTinted(image) ? image.tint.map { UIColor($0) } : nil
         // Symbol animations only run on views in a window (added again on attach).
         if window != nil { SymbolEffects.update(imageView, from: previous?.symbolEffects ?? [], to: image.symbolEffects) }
+        updateAccessibility()
         imageView.isHidden = image.redactedColor != nil
         showPlaceholder(image.redactedColor)
         layoutContents()
+    }
+
+    /// Like SwiftUI's, an image is an element named by its symbol or file.
+    override func setDefaultAccessibility() {
+        guard let resolved, !resolved.isDecorative else { return super.setDefaultAccessibility() }
+        isAccessibilityElement = true
+        accessibilityTraits = .image
+        // UIKit looks a symbol's name up only once a screen reader asks.
+        accessibilityLabel = resolved.label
+        if case .system(let name) = resolved.source { accessibilityIdentifier = name }
+    }
+
+    override var accessibilityLabel: String? {
+        get {
+            if let label = super.accessibilityLabel { return label }
+            if case .named(let name)? = resolved?.source { return name }
+            // UIKit names symbols in lower case.
+            guard case .system? = resolved?.source else { return imageView.image?.accessibilityLabel }
+            return imageView.image?.accessibilityLabel?.capitalized
+        }
+        set { super.accessibilityLabel = newValue }
     }
 
     private var appliedFilter: ColorFilterChain?

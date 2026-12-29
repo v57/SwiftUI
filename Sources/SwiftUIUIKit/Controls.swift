@@ -15,7 +15,7 @@ final class ButtonNodeView: NodeView {
         info = button
         updateLook()
         layoutContents()
-        if accessibilityProperties == nil { setDefaultAccessibility() }
+        updateAccessibility()
     }
 
     override func setDefaultAccessibility() {

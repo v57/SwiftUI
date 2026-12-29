@@ -65,7 +65,7 @@ final class EffectNodeView: NodeView {
         }
         if case .effect(.mask) = content {} else if mask != nil { mask = nil }
         updateInteractions()
-        if accessibilityProperties == nil { setDefaultAccessibility() }
+        updateAccessibility()
     }
 
     private var clipPath: CGPath?
@@ -334,10 +334,11 @@ final class EffectNodeView: NodeView {
     override var canActivate: Bool { actions?.primary != nil || actions?.pointerTakesTap == true }
 
     override func setDefaultAccessibility() {
-        let taps = canActivate
         // A styled button is one element, named by its label. A tap gesture around other elements leaves them to be found.
-        isAccessibilityElement = actions?.primary != nil && actions?.pressed != nil
-        accessibilityTraits = taps ? .button : .none
+        let isButton = actions?.primary != nil && actions?.pressed != nil
+        isAccessibilityElement = isButton
+        accessibilityLabel = nil
+        accessibilityTraits = isButton ? .button : .none
     }
 
     // MARK: Menus, drags and drops

@@ -32,13 +32,10 @@ extension Text: View {
             let geometry = inputs.geometry
             // A drawing says nothing: the text stays what the element reads.
             var inputs = inputs
-            let outer = inputs.accessibility.flatMap { $0.isConsumed ? nil : $0.properties }
-            inputs.accessibility = AccessibilityAttachment(properties: Attribute<AccessibilityProperties>(inputs.subgraph, isEqual: { $0 == $1 }) {
-                var properties = outer?.value ?? AccessibilityProperties()
-                properties.label = properties.label ?? resolved.value.string
-                if properties.traits.isEmpty { properties.addedTraits = .isStaticText }
-                return properties
-            })
+            inputs.accessibility = AccessibilityAttachment(outer: inputs.accessibility) {
+                $0.label = resolved.value.string
+                $0.addedTraits = .isStaticText
+            }
             inputs.makeLeafPlatformNode(actions: actions) {
                 let text = resolved.value
                 guard let renderer = environment.value.textRenderer else { return .text(text) }

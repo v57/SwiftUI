@@ -9,11 +9,11 @@ extension Image {
     public init(uiImage: UIImage) { self.init(_platformImage: PlatformImage(object: uiImage, size: uiImage.size)) }
 
     public init(_ cgImage: CGImage, scale: CGFloat, orientation: Image.Orientation = .up, label: Text) {
-        self.init(decorative: cgImage, scale: scale, orientation: orientation)
+        self = Image(uiImage: UIImage(cgImage: cgImage, scale: scale, orientation: UIImage.Orientation(orientation)))._labeled(label)
     }
 
     public init(decorative cgImage: CGImage, scale: CGFloat, orientation: Image.Orientation = .up) {
-        self.init(uiImage: UIImage(cgImage: cgImage, scale: scale, orientation: UIImage.Orientation(orientation)))
+        self = Image(uiImage: UIImage(cgImage: cgImage, scale: scale, orientation: UIImage.Orientation(orientation)))._labeled(nil)
     }
 }
 
