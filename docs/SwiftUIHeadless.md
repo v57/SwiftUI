@@ -5,7 +5,7 @@ buttons, type into its fields and read what it shows. Updates run only when the 
 fixed metrics (0.5 × the point size per character, 1.2 × the point size per line), so the results are the same on
 every machine and platform. This package's own core and parity tests run on it.
 
-<!-- platforms: macos linux windows android=partial -->
+<!-- platforms: macos linux windows android -->
 
 ## Purpose
 

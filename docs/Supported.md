@@ -3,7 +3,7 @@
 What works today, on which backend, and what doesn't. The API follows Apple's names and signatures, so the question
 is rarely "does it compile" and more often "does it do the same thing everywhere".
 
-<!-- platforms: macos ios linux windows android=partial -->
+<!-- platforms: macos ios linux windows android -->
 
 ## The backends
 
@@ -12,7 +12,7 @@ is rarely "does it compile" and more often "does it do the same thing everywhere
 | macOS 14+ | AppKit | The most complete one. All test suites run here, including the parity tests against Apple's SwiftUI. |
 | Linux | GTK 3 | v57's apps build and run on it (tested on Ubuntu 24.04 and 26.04, arm64). Window chrome is a `GtkHeaderBar` with the toolbar; the app's commands form a menu bar. |
 | Windows | WinUI 3 | v57's apps build and run on it (Windows 11, arm64 and x64), through a C# host that loads the app's DLL. |
-| Android | Android views | The Kotlin host runs this repository's Demo and Gallery apps on an arm64 device (Android 9 and later). Less exercised than GTK and WinUI. |
+| Android | Android views | v57's apps build and run on it (arm64, Android 9 and later), through a Kotlin host that loads the app's library. Tested on one tablet, with phone layouts in a phone-size window. |
 | iOS, iPadOS 17+ | UIKit | v57's eleven iPhone and iPad apps build from their own Xcode projects and run on it, checked in the Simulator next to the same app on Apple's SwiftUI (iOS 27). Lists, bars, sheets, menus and controls look and move as Apple's; what is missing is in [BACKENDS.md](BACKENDS.md#uikit-iphone-and-ipad--swiftuiuikit). |
 
 ## The same behaviour as Apple's
@@ -56,10 +56,10 @@ These run on every backend, since SwiftUI lays out and draws them itself:
 | A `Settings` scene's window | the app menu | **Edit ▸ Preferences…** (Ctrl+,) | not in a menu | no |
 | `ShareLink` | the share sheet | copies to the clipboard | copies to the clipboard | the share sheet |
 | Symbol effects (`symbolEffect`) | yes | no effect | no effect | no effect |
-| Dropping files from other apps (`onDrop`, `dropDestination`) | yes | no | no | no |
+| Dropping files from other apps (`onDrop`, `dropDestination`) | yes | no | no | yes |
 | `textEditorLineNumbers` (an addition) | ignored | yes | ignored | ignored |
 | A native view inside SwiftUI | `NSViewRepresentable` | `GtkWidgetRepresentable` | no | no |
-| Raw input for a view (an addition) | no | `onGtkInput` | `onWinUIInput` | no |
+| Raw input for a view (an addition) | no | `onGtkInput` | `onWinUIInput` | on an `AndroidSurfaceView` |
 | Script mode (drive the app from a file) | no | yes | a subset | no |
 | Element channel for test tools (`SWIFTUI_INSPECT=1`) | no | yes | yes | no |
 

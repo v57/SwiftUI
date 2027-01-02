@@ -5,7 +5,7 @@ builds unchanged on Linux, Windows and Android. It re-exports swift-crypto's `Cr
 API (hashes, HMAC, AES-GCM, ChaChaPoly, HKDF, P256 / P384 / P521, Curve25519), and adds `SecureEnclave` keys sealed
 to the device's user.
 
-<!-- platforms: linux windows android=partial -->
+<!-- platforms: linux windows android -->
 
 ## Purpose
 
@@ -46,7 +46,7 @@ if SecureEnclave.isAvailable {
 Everything in swift-crypto's `Crypto` (see its documentation), plus:
 
 - `SecureEnclave.isAvailable`: whether keys can be sealed to the device (always on Windows; on Linux when a Secret
-  Service answers; never on Android).
+  Service answers; on Android when the Android Keystore does).
 - `SecureEnclave.P256.Signing.PrivateKey`: `init(compactRepresentable:accessControl:authenticationContext:)` makes a
   key, `init(dataRepresentation:authenticationContext:)` reopens one from its blob (both throw); `dataRepresentation`,
   `publicKey`, `signature(for:)` (data or a digest, throws).
@@ -57,8 +57,8 @@ Everything in swift-crypto's `Crypto` (see its documentation), plus:
 
 A key's `dataRepresentation` is its private key sealed to this device's user: DPAPI on Windows; on Linux AES-GCM
 under a 256-bit key kept in the user's Secret Service login collection (made on first use, see
-[SecretService](SecretService.md)). The blob opens only on the same machine for the same account. When sealing fails,
-`dataRepresentation` is empty.
+[SecretService](SecretService.md)); on Android the same, with a key only the Android Keystore opens. The blob opens
+only on the same machine for the same account. When sealing fails, `dataRepresentation` is empty.
 
 ## Platform notes
 
@@ -66,7 +66,8 @@ under a 256-bit key kept in the user's Secret Service login collection (made on 
 - **Linux**: needs `libsecret-1-dev` to build. `SecureEnclave` needs a running Secret Service (GNOME Keyring,
   KWallet, KeePassXC); without one `isAvailable` is false and the initializers throw `unavailable`.
 - **Windows**: `SecureEnclave` seals with DPAPI.
-- **Android**: swift-crypto's API only; `SecureEnclave.isAvailable` is false.
+- **Android**: `SecureEnclave` seals under a key that [SecretService](SecretService.md) keeps and only the
+  Android Keystore opens.
 
 ## Testing
 

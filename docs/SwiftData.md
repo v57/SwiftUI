@@ -5,7 +5,7 @@ fetches with predicates and sort descriptors. SwiftUI's side (`@Query`, `.modelC
 with [`import SwiftUI`](SwiftUI.md). Code that writes `import SwiftData` builds unchanged on Linux, Windows and
 Android.
 
-<!-- platforms: linux windows android=partial -->
+<!-- platforms: linux windows android -->
 
 ## Purpose
 

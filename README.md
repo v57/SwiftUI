@@ -90,12 +90,12 @@ Linux, Windows or Android (on Apple platforms the real framework is used); add t
 | [SwiftUICharts](docs/SwiftUICharts.md) | A subset of Swift Charts drawn with `Canvas` | all of the above | `import SwiftUICharts` |
 | [Charts](docs/SwiftUICharts.md) | `SwiftUICharts` under Apple's module name (shares its page) | Linux, Windows, Android | `import Charts` |
 | [CryptoKit](docs/CryptoKit.md) | swift-crypto, plus `SecureEnclave` keys sealed to the device's user | Linux, Windows, Android | `import CryptoKit` |
-| [Network](docs/Network.md) | `NWConnection` (TCP, TLS, UDP) and `NWListener` on sockets | Linux, Windows (Android: no TLS) | `import Network` |
+| [Network](docs/Network.md) | `NWConnection` (TCP, TLS, UDP) and `NWListener` on sockets | Linux, Windows, Android | `import Network` |
 | [SwiftData](docs/SwiftData.md) | `@Model`, containers and contexts over a JSON file | Linux, Windows, Android | `import SwiftData` |
 | [os](docs/os.md) | `Logger`, `os_log`, signposts (dropped) and `OSAllocatedUnfairLock` | Linux, Windows, Android | `import os` |
 | [SQLite3](docs/SQLite3.md) | SQLite's C API | Linux, Windows, Android | `import SQLite3` |
 | [SwiftUIPortability](docs/SwiftUIPortability.md) | Foundation API swift-corelibs-foundation lacks, `ChildProcess`, `DirectoryWatcher` | Linux, Windows, Android | `import SwiftUIPortability` |
-| [SecretService](docs/SecretService.md) | Secrets in the freedesktop Secret Service (libsecret) | Linux | `import SecretService` |
+| [SecretService](docs/SecretService.md) | Secrets in the freedesktop Secret Service (libsecret), on Android under the Android Keystore | Linux, Android | `import SecretService` |
 
 `_SwiftUICore` is also a product: the platform-independent core the backends build on. Apps don't import it;
 `SwiftUI` and `SwiftUIHeadless` re-export it. `Demo` and `ReferenceApp2` are sample executables.

@@ -4,7 +4,7 @@ Off Apple platforms the `os` product stands in for the Swift API of Apple's unif
 `OSLog`, `os_log`, `OSSignposter` and `OSAllocatedUnfairLock`. Code that writes `import os` builds unchanged on
 Linux, Windows and Android.
 
-<!-- platforms: linux windows android=partial -->
+<!-- platforms: linux windows android -->
 
 ## Purpose
 
@@ -62,7 +62,8 @@ are private unless marked `.public`; integers, `Double`s and booleans are public
 ## Platform notes
 
 - **macOS, iOS**: not built. Use Apple's `os`.
-- **Linux, Android**: standard error.
+- **Linux**: standard error.
+- **Android**: standard error, which SwiftUI's host sends to logcat (tag `SwiftUI.stdout`).
 - **Windows**: standard error and the debugger.
 
 ## Testing

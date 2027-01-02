@@ -82,8 +82,8 @@ WinUI Swift lists the elements by node id (`swiftui_inspect`) and the C# host pl
 * **CoreGraphics types**: `CGFloat/CGSize/CGPoint/CGRect` come from Foundation on non-Apple
   platforms; sources import `CoreGraphics` conditionally.
 * **Observation** ships with the Swift toolchain on all platforms.
-* **Android**: never test on an emulator (see the user's global instructions) — use a device over
-  adb. The backend talks to Android views through JNI (e.g. swift-java); keep the `RenderNode`
+* **Android**: test on a device over adb; the scripts skip emulators. The backend talks to Android views
+  through JNI (`CSwiftUIAndroid`, and the Kotlin host in `Android/swiftui`); keep the `RenderNode`
   → `android.view.View` mapping on the UI thread.
 
 ## UIKit (iPhone and iPad) — `SwiftUIUIKit`

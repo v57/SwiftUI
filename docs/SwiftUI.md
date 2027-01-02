@@ -5,7 +5,7 @@ the same update semantics, and a backend per platform: AppKit on macOS, UIKit on
 Android views on Android. An app writes `import SwiftUI` as it would on a Mac, and the same source builds against
 Apple's framework on Apple platforms and against this package elsewhere.
 
-<!-- platforms: macos ios linux windows android=partial -->
+<!-- platforms: macos ios linux windows android -->
 
 It is not a port of every Apple framework. Apple-only views (Maps, ...) and shaders are left out by
 design. How the view graph, identity and layout work is in [ARCHITECTURE.md](../ARCHITECTURE.md).
@@ -170,6 +170,9 @@ physical device; it skips emulators). `--no-install` only builds; `-c release` s
 - **Element channel.** With `SWIFTUI_INSPECT=1` an app on Linux or Windows answers its visible elements as JSON on a
   local socket or named pipe that only the same user can open. It is off unless the variable is set. The protocol
   is in [BACKENDS.md](BACKENDS.md#4-the-element-channel-for-test-tools).
+- **Android.** `Android/scripts/access <package>` lists what a screen reader finds in the app in front and acts on it
+  (`click`, `set:<text>`, …), on release builds too; `dump` writes a debug build's view tree to a file, and
+  `device shot <file.png>` takes a screenshot. What an app prints goes to logcat under `SwiftUI.stdout`.
 - **Logging.** `SWIFTUI_GTK_DEBUG=1|2|3` logs clicks, render-tree dumps and updates on GTK; `SWIFTUI_GTK_DARK=1|0`
   overrides the theme's dark preference; `SWIFTUI_DEBUG_RAW=1` logs raw input on WinUI.
 - **Test machines.** `Linux/scripts/vm` and `Windows/scripts/vm` drive a Linux or Windows VM from a Mac over SSH
@@ -244,9 +247,9 @@ Apple platforms: built for macOS, a module named like an SDK one would shadow it
 - **Windows**: WinUI 3 backend with a C# host, on Windows 11 arm64 and x64 (Swift 6.4, .NET 10). v57's apps build
   for it from their `App/` packages; Markdown's release build is checked in a Windows VM. Each app keeps its own
   defaults (from the `Info.plist` that `build-app.ps1` stages).
-- **Android**: the Kotlin host and backend run this repository's Demo and Gallery apps on an arm64 device. It is
-  less exercised than GTK and WinUI. `Image(systemName:)` draws Material Symbols for SF Symbols names on Android,
-  Linux and Windows.
+- **Android**: Android views with a Kotlin host, on arm64 devices with Android 9 and later. v57's apps build for it
+  from their `App/` packages and run on it, tested on one tablet, with phone layouts in a phone-size window.
+- `Image(systemName:)` draws Material Symbols for SF Symbols names on Android, Linux and Windows.
 
 ## Testing
 

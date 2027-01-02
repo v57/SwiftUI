@@ -2,9 +2,9 @@
 
 Off Apple platforms the `Network` product stands in for the part of Apple's Network framework that apps use for
 plain connections: `NWConnection` (TCP with optional TLS, connected UDP), `NWListener` (TCP), endpoints and
-parameters. Code that writes `import Network` builds unchanged on Linux and Windows.
+parameters. Code that writes `import Network` builds unchanged on Linux, Windows and Android.
 
-<!-- platforms: linux windows android=partial -->
+<!-- platforms: linux windows android -->
 
 ## Purpose
 
@@ -76,7 +76,7 @@ connection.start(queue: .main)
   `NWEndpoint.Port` (integer literals, `.any`, `.http`, `.https`), `NWError` (`.posix`, `.dns`, `.tls`) with
   Apple's POSIX code names (`NWPOSIXErrorCode`).
 
-**TLS over other streams** (Linux and Windows, not Apple API)
+**TLS over other streams** (not Apple API)
 
 - `TLSSession.connect(serverName:alpn:allowUntrusted:write:read:)`: TLS over any byte stream, such as an SSH channel
   (`write` sends bytes, `read` returns the next ones, empty at the end). Then `encrypt(_:)`, `decrypt(read:)` and
@@ -86,16 +86,15 @@ Each connection runs on a thread of its own with blocking sockets (Winsock or BS
 the connection's queue.
 
 TLS checks the server's certificate and name against the system's roots (SChannel on Windows, OpenSSL with
-`/etc/ssl/certs` on Linux). A verify block set with `sec_protocol_options_set_verify_block` replaces that check, and
-decides alone whether to trust the server.
+`/etc/ssl/certs` on Linux, the system's `SSLEngine` on Android). A verify block set with
+`sec_protocol_options_set_verify_block` replaces that check, and decides alone whether to trust the server.
 
 ## Platform notes
 
 - **macOS, iOS**: not built. Use Apple's Network framework.
 - **Linux**: TLS on OpenSSL (link `libssl` and `libcrypto`; `libssl-dev` to build).
 - **Windows**: TLS on SChannel.
-- **Android**: the product is built when cross-compiling, but there is no TLS backend: TLS connections fail, and
-  `TLSSession` has no public API.
+- **Android**: TLS on the system's `SSLEngine`, with the certificates Android trusts.
 
 ## Testing
 

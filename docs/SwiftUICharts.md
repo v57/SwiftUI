@@ -4,7 +4,7 @@
 with numeric, date or categorical values, explicit scales and simple axes. Off Apple platforms the `Charts` product
 re-exports it under Apple's module name, so code that writes `import Charts` builds unchanged.
 
-<!-- platforms: macos linux windows android=partial -->
+<!-- platforms: macos linux windows android -->
 
 ## Purpose
 

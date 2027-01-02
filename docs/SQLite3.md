@@ -3,7 +3,7 @@
 Off Apple platforms the `SQLite3` product stands in for Apple's `SQLite3` module: the SQLite C API, so code that
 writes `import SQLite3` builds unchanged on Linux, Windows and Android.
 
-<!-- platforms: linux windows=partial android=partial -->
+<!-- platforms: linux windows=partial android -->
 
 ## Purpose
 
@@ -47,8 +47,10 @@ documentation.
 - **macOS, iOS**: not built. Use the SDK's `SQLite3`.
 - **Linux**: the system's SQLite (`libsqlite3-dev` to build). It is built with column metadata, as Apple's is, so
   `sqlite3_column_table_name` and friends answer.
-- **Windows, Android**: the Swift toolchain's SQLite (swift-toolchain-sqlite). It has no column metadata:
+- **Windows**: the Swift toolchain's SQLite (swift-toolchain-sqlite). It has no column metadata:
   `sqlite3_column_table_name`, `sqlite3_column_database_name` and `sqlite3_column_origin_name` always return nil.
+- **Android**: the same SQLite, which `Android/scripts/swift-android` (and so `build-app`) builds with column metadata,
+  so these functions answer.
 
 ## Testing
 

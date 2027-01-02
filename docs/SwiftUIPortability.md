@@ -4,7 +4,7 @@
 written for Apple platforms builds on Linux, Windows and Android: the Trash, the user's well-known folders, file
 bookmarks, file coordination, item providers, `String(localized:)`, and a few types SwiftUI's API mentions. It also
 has two tools for things Foundation does badly off Apple platforms: `ChildProcess` (Windows, Linux) and
-`DirectoryWatcher` (Linux).
+`DirectoryWatcher` (Linux, Android).
 
 <!-- platforms: linux windows android=partial -->
 
@@ -30,7 +30,7 @@ shows:
 
 ```swift
 import Foundation
-#if os(Linux) || os(Windows)
+#if os(Linux) || os(Windows) || os(Android)
 import SwiftUIPortability
 #endif
 
@@ -51,7 +51,8 @@ let status = git.waitUntilExit()
 **Foundation additions** (off Apple platforms; Apple's own API on Apple platforms)
 
 - `FileManager.trashItem(at:resultingItemURL:)`: the Recycle Bin on Windows, the freedesktop.org trash
-  (`$XDG_DATA_HOME/Trash`, by default `~/.local/share/Trash`) elsewhere.
+  (`$XDG_DATA_HOME/Trash`, by default `~/.local/share/Trash`) on Linux. On Android the user's files go to the system's
+  trash, and the app's own to a trash inside the app.
 - `URL.documentsDirectory`, `applicationSupportDirectory`, `cachesDirectory`, `downloadsDirectory`,
   `desktopDirectory`, `moviesDirectory`, `musicDirectory`, `picturesDirectory`, `libraryDirectory`.
 - `URL.bookmarkData(options:includingResourceValuesForKeys:relativeTo:)` and
@@ -84,7 +85,7 @@ once every holder of the child's descriptors is gone.
   `write(_:)`, `closeInput()`, `waitUntilExit()` (128 + the signal's number when a signal ended it on Linux),
   `terminate()` (the whole process group on Linux), `processIdentifier`.
 
-**DirectoryWatcher** (Linux)
+**DirectoryWatcher** (Linux, Android)
 
 Watches folder trees with inotify, as FSEvents streams do on macOS.
 
@@ -101,7 +102,7 @@ Watches folder trees with inotify, as FSEvents streams do on macOS.
 - **macOS, iOS**: the module is empty and the product isn't defined.
 - **Linux**: everything above.
 - **Windows**: everything but `DirectoryWatcher`.
-- **Android**: the Foundation additions; no `ChildProcess` or `DirectoryWatcher`.
+- **Android**: everything but `ChildProcess`.
 
 ## Testing
 
